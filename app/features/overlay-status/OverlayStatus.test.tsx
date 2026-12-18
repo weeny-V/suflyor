@@ -195,4 +195,46 @@ describe("OverlayStatus: transcript and STT errors", () => {
     expect(text).toContain("ограничил запросы");
     expect(text).toContain("через 10 с");
   });
+
+  test("first reconnecting render uses the real time, not the time since mount", () => {
+    vi.useFakeTimers();
+    useEngine.setState({ ...open, notice: "listeningInterrupted" });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    act(() => void vi.advanceTimersByTime(10 * 60 * 1000));
+    const status = screen.getByRole("status");
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => {});
+    observer.observe(status, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
+    act(() =>
+      useEngine.getState().apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 10 }),
+    );
+    for (const r of observer.takeRecords()) {
+      if (r.type === "characterData") seen.push(r.oldValue ?? "");
+      else r.addedNodes.forEach((n) => seen.push(n.textContent ?? ""));
+    }
+    seen.push(status.textContent ?? "");
+    observer.disconnect();
+    expect(seen.some((t) => t.includes("через 10 с"))).toBe(true);
+    expect(seen.some((t) => /через (\d{3,}) с/.test(t))).toBe(false);
+  });
+
+  test("the countdown timer is gone after leaving reconnecting and after unmount", () => {
+    vi.useFakeTimers();
+    useEngine.setState({
+      ...open,
+      stt: { ...initialView.stt, them: { state: "reconnecting", provider: "soniox", retryIn: 5 } },
+    });
+    const { unmount } = render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(vi.getTimerCount()).toBe(1);
+    act(() =>
+      useEngine.getState().apply({ type: "stt.state", source: "them", state: "live", provider: "soniox" }),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+    act(() =>
+      useEngine.getState().apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 5 }),
+    );
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

@@ -10,16 +10,16 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-/** Whole seconds left until `target` (ms since epoch), re-rendered every second; never below 0. */
+/** Whole seconds left until `target` (ms since epoch), read from the clock at render time and
+ * never below 0. The interval only forces a re-render each second while `active`. */
 function useCountdown(active: boolean, target: number): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [, setTick] = useState(0);
   useEffect(() => {
     if (!active) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(id);
   }, [active, target]);
-  return Math.max(0, Math.ceil((target - now) / 1000));
+  return Math.max(0, Math.ceil((target - Date.now()) / 1000));
 }
 
 export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
