@@ -16,12 +16,14 @@ RETRYABLE: frozenset[SttErrorKind] = frozenset({"rate_limit", "network", "failed
 @dataclass(frozen=True)
 class SttUpdate:
     """One provider message. `final` became final now and is appended to the utterance;
-    `pending` is the whole current non-final tail. `end_ms` is in stream time."""
+    `pending` is the whole current non-final tail. `end_ms` and `start_ms` (start of the
+    text in this message, if the provider gives it) are in stream time."""
 
     final: str
     pending: str
     lang: str | None
     end_ms: int | None
+    start_ms: int | None = None
 
 
 @dataclass(frozen=True)

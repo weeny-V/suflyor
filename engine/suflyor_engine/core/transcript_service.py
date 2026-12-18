@@ -108,6 +108,8 @@ class TranscriptService:
         self._stop = asyncio.Event()
         # a stream is open: stop() then finishes it instead of cancelling the task
         self._live = False
+        # the open stream has delivered an event: only then do backoff and error streak reset
+        self._healthy = False
         self._buf = bytearray()  # audio not yet sent, ends at _audio_end
         self._audio = asyncio.Event()
         self._t0 = 0.0  # session start
@@ -132,7 +134,9 @@ class TranscriptService:
         async with self._lock:
             if self._running:
                 return
-            self._task = None  # a task that ended on a bad key or no balance
+            old, self._task = self._task, None  # ended: bad key, no balance or a crash
+            if old is not None and not old.cancelled() and old.exception() is not None:
+                log.error("stt task failed", exc_info=old.exception())
             provider = self._provider_of()
             try:  # Credential Manager is blocking I/O: keep it off the event loop
                 key = await asyncio.to_thread(self._keys.get, provider)
@@ -221,6 +225,18 @@ class TranscriptService:
     # --- stream lifecycle ---------------------------------------------
 
     async def _run(self, connect: SttConnect, key: str, provider: str) -> None:
+        try:
+            await self._run_loop(connect, key, provider)
+        except Exception as e:  # task boundary: a bug must not leave the UI on "live"
+            log.exception("stt %s service crashed", provider)
+            self._sink.error(
+                "STT_FAILED",
+                {"provider": provider},
+                self._describe(self._as_stt_error(e)),
+            )
+            self._set_state("stopped", provider)
+
+    async def _run_loop(self, connect: SttConnect, key: str, provider: str) -> None:
         attempt = 0
         streak = False  # an error was already reported for the current run of failures
         while not self._stop.is_set():
@@ -232,10 +248,11 @@ class TranscriptService:
                 log.exception("stt %s connect failed unexpectedly", provider)
                 err = self._as_stt_error(e)
             else:
-                attempt, streak = 0, False
                 failure = await self._serve(stream, provider)
                 if failure is None:
                     return  # stopped
+                if self._healthy:  # a stream that opens and dies at once is no recovery
+                    attempt, streak = 0, False
                 err = failure
             debug = self._describe(err)
             log.warning("stt %s stream error: %s", provider, debug)
@@ -278,17 +295,19 @@ class TranscriptService:
     async def _serve(self, stream: SttStream, provider: str) -> SttError | None:
         """Run one open stream. Returns None when stopped, the failure otherwise."""
         self._live = True
-        self._offset_ms = round(
-            (self._audio_end - len(self._buf) / BYTES_PER_S - self._t0) * 1000
-        )
-        self._set_state("live", provider)
-        if self._buf:
-            self._audio.set()
-        sender = asyncio.create_task(self._send_loop(stream))
-        receiver = asyncio.create_task(self._recv_loop(stream))
-        stopper = asyncio.create_task(self._stop.wait())
-        tasks = (sender, receiver, stopper)
+        self._healthy = False
+        tasks: list[asyncio.Task[object]] = []
         try:
+            self._offset_ms = round(
+                (self._audio_end - len(self._buf) / BYTES_PER_S - self._t0) * 1000
+            )
+            self._set_state("live", provider)
+            if self._buf:
+                self._audio.set()
+            sender = asyncio.create_task(self._send_loop(stream))
+            receiver = asyncio.create_task(self._recv_loop(stream))
+            stopper = asyncio.create_task(self._stop.wait())
+            tasks += [sender, receiver, stopper]
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             if stopper.done():
                 await self._finish(stream, sender, receiver)
@@ -301,14 +320,16 @@ class TranscriptService:
                 exc or SttError("failed", "the provider ended the stream")
             )
         finally:
-            for t in tasks:
-                t.cancel()
-            await self._close_quietly(stream)
-            await asyncio.gather(*tasks, return_exceptions=True)
-            done = self._assembler.flush()
-            if done is not None:
-                self._emit_final(done)
-            self._live = False
+            try:
+                for t in tasks:
+                    t.cancel()
+                await self._close_quietly(stream)
+                await asyncio.gather(*tasks, return_exceptions=True)
+                done = self._assembler.flush()
+                if done is not None:
+                    self._emit_final(done)
+            finally:
+                self._live = False
 
     async def _finish(
         self,
@@ -351,6 +372,7 @@ class TranscriptService:
 
     async def _recv_loop(self, stream: SttStream) -> None:
         async for ev in stream.events():
+            self._healthy = True
             self._on_event(ev)
 
     async def _close_quietly(self, stream: SttStream) -> None:
@@ -369,6 +391,8 @@ class TranscriptService:
             lang = ev.lang
             if ev.end_ms is not None:  # stream time -> session time
                 ev = replace(ev, end_ms=ev.end_ms + self._offset_ms)
+            if ev.start_ms is not None:
+                ev = replace(ev, start_ms=ev.start_ms + self._offset_ms)
         partial, done = self._assembler.feed(ev)
         if done is not None:
             self._emit_final(done)

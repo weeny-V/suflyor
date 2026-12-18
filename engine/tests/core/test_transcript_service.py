@@ -85,6 +85,7 @@ def make(
     *,
     key: str | None = KEY,
     keys: KeyStore | None = None,
+    sink: Sink | None = None,
     sleep_forever: bool = False,
     clock: Clock | None = None,
     connect_timeout_s: float = CONNECT_TIMEOUT_S,
@@ -96,7 +97,7 @@ def make(
         keys = MemoryKeyStore()
         if key:
             keys.set("soniox", key)
-    sink = Sink()
+    sink = sink or Sink()
     delays: list[float] = []
 
     async def sleep(d: float) -> None:  # the backoff wait runs on the fake clock
@@ -287,9 +288,10 @@ async def test_reconnects_with_backoff():
     await rig.svc.stop()
 
 
-async def test_backoff_grows_to_10s_and_resets_after_connect():
+async def test_backoff_grows_to_10s_and_resets_after_a_healthy_stream():
     e = SttError("network")
-    dies = FakeSttStream([SttError("rate_limit")])
+    # the provider answered once, so the stream was healthy before it died
+    dies = FakeSttStream([SttUpdate("", "э", "ru", 100), SttError("rate_limit")])
     conn = FakeSttConnector([e, e, e, e, e, dies, e])
     rig = make(conn)
     await rig.svc.start()
@@ -297,6 +299,18 @@ async def test_backoff_grows_to_10s_and_resets_after_connect():
     assert rig.delays == [1.0, 2.0, 5.0, 10.0, 10.0, 1.0, 2.0]
     assert [c for c, _, _ in rig.sink.errors] == ["STT_NETWORK", "STT_RATE_LIMIT"]
     assert dies.closed
+    await rig.svc.stop()
+
+
+async def test_streams_failing_right_after_opening_keep_backing_off():
+    # the socket opens, then the provider rejects it before sending anything
+    rejecting = [FakeSttStream([SttError("rate_limit")]) for _ in range(4)]
+    rig = make(FakeSttConnector(rejecting))
+    await rig.svc.start()
+    await live(rig, 5)
+    assert rig.delays == [1.0, 2.0, 5.0, 10.0]
+    assert [c for c, _, _ in rig.sink.errors] == ["STT_RATE_LIMIT"]  # one streak
+    assert all(s.closed for s in rejecting)
     await rig.svc.stop()
 
 
@@ -339,12 +353,13 @@ async def test_reconnect_keeps_transcribing_with_session_times():
     rig.clock.advance(1.0)
     rig.svc.feed(pcm(1.0, 2), rig.clock.t)
     await until(lambda: len(s2.sent) >= 2 * BYTES_PER_S)
-    s2.push(SttUpdate("Три", "", "ru", 1800))  # stream time restarts at 0
+    s2.push(SttUpdate("Три", "", "ru", 1800, 1500))  # stream time restarts at 0
     s2.push(SttEndpoint())
     await until(lambda: len(rig.sink.finals) == 3)
     u1, _, u3 = rig.sink.finals
     assert (u1.id, u1.end_ms) == (1, 1500)
     assert (u3.id, u3.text, u3.end_ms) == (3, "Три", 2000 + 1800)
+    assert u3.start_ms == 2000 + 1500  # the provider's start, offset like end_ms
     assert u3.start_ms >= u1.end_ms
     await rig.svc.stop()
 
@@ -366,6 +381,62 @@ async def test_no_retry_on_bad_key(where: str, kind: SttErrorKind, code: str):
     assert rig.conn.open_streams == []
     await rig.svc.stop()
     assert rig.sink.states[-1] == ("them", "off", None, None)
+
+
+class CrashingSink(Sink):
+    """A sink with a bug: the first `live` state raises; `error` may raise too."""
+
+    def __init__(self, error_raises: bool = False) -> None:
+        super().__init__()
+        self.error_raises = error_raises
+        self.crashed = False
+        self.error_calls = 0
+
+    def stt_state(self, source, state, provider, retry_in_s) -> None:
+        super().stt_state(source, state, provider, retry_in_s)
+        if state == "live" and not self.crashed:
+            self.crashed = True
+            raise RuntimeError("sink bug")
+
+    def error(self, code, details, debug) -> None:
+        self.error_calls += 1
+        super().error(code, details, debug)
+        if self.error_raises:
+            raise RuntimeError("sink bug in error")
+
+
+async def test_crash_in_run_loop_reports_failed_and_stops(
+    caplog: pytest.LogCaptureFixture,
+):
+    rig = make(sink=CrashingSink())
+    await rig.svc.start()
+    await until(lambda: rig.svc.state == "stopped")
+    await settle()
+    assert [(c, d) for c, d, _ in rig.sink.errors] == [
+        ("STT_FAILED", {"provider": "soniox"})
+    ]
+    assert rig.sink.states[-1] == ("them", "stopped", "soniox", None)
+    assert rig.conn.connects == 1 and rig.conn.open_streams == []
+    assert "stt soniox service crashed" in caplog.text
+    await rig.svc.stop()
+    assert rig.sink.states[-1] == ("them", "off", None, None)
+
+
+async def test_start_logs_a_crashed_task_before_replacing_it(
+    caplog: pytest.LogCaptureFixture,
+):
+    sink = CrashingSink(error_raises=True)  # even the crash report fails
+    rig = make(sink=sink)
+    await rig.svc.start()
+    await until(lambda: sink.error_calls == 1)
+    await settle()
+    caplog.clear()
+    sink.error_raises = False
+    await rig.svc.start()
+    assert "stt task failed" in caplog.text and "sink bug in error" in caplog.text
+    await live(rig, 2)  # the first "live" was the one that crashed
+    assert rig.conn.connects == 2 and len(rig.conn.open_streams) == 1
+    await rig.svc.stop()
 
 
 async def test_start_after_stopped_opens_new_stream():

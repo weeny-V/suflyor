@@ -94,6 +94,23 @@ def test_flush_finishes_open_utterance_with_pending_tail():
     assert a.flush() is None
 
 
+def test_start_ms_from_provider_when_given():
+    a = TranscriptAssembler("them")
+    a.feed(SttUpdate("", "При", "ru", 300, 150))
+    a.feed(SttUpdate("Привет ", "как", "ru", 600, 120))  # revised: started earlier
+    a.feed(SttUpdate("как дела?", "", "ru", 1200, 650))
+    _, done = a.feed(SttEndpoint())
+    assert done is not None and (done.start_ms, done.end_ms) == (120, 1200)
+
+
+def test_start_ms_falls_back_to_first_end_without_provider_start():
+    a = TranscriptAssembler("them")
+    a.feed(upd("Привет ", end_ms=400))
+    a.feed(upd("как дела?", end_ms=1200))
+    _, done = a.feed(SttEndpoint())
+    assert done is not None and (done.start_ms, done.end_ms) == (400, 1200)
+
+
 def test_times_without_end_ms_follow_previous_utterance():
     a = TranscriptAssembler("them")
     a.feed(upd("раз", end_ms=1000))

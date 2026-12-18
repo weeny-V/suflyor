@@ -21,8 +21,8 @@ class Utterance:
 class TranscriptAssembler:
     """Joins final text until an endpoint. Times are taken as given (the caller offsets them).
 
-    Updates carry only an end time, so `start_ms` is the end time of the first update of the
-    utterance that had text: the end of its first recognized words.
+    `start_ms` is the earliest provider start time of the utterance's text. Without one it
+    falls back to the end time of the first update that had text: the end of its first words.
     """
 
     def __init__(self, source: Source) -> None:
@@ -35,7 +35,8 @@ class TranscriptAssembler:
         self._final = ""
         self._pending = ""
         self._chars: Counter[str] = Counter()  # final non-space characters per language
-        self._start_ms: int | None = None
+        self._start_ms: int | None = None  # fallback: end of the first text
+        self._given_start_ms: int | None = None  # from the provider
         self._end_ms: int | None = None
         self._shown = ""  # last partial text handed out
 
@@ -53,7 +54,13 @@ class TranscriptAssembler:
             n = sum(1 for c in ev.final if not c.isspace())
             if n:
                 self._chars[ev.lang] += n
-        if ev.end_ms is not None and (ev.final + ev.pending).strip():
+        has_text = bool((ev.final + ev.pending).strip())
+        if ev.start_ms is not None and has_text:
+            given = self._given_start_ms
+            self._given_start_ms = (
+                ev.start_ms if given is None else min(given, ev.start_ms)
+            )
+        if ev.end_ms is not None and has_text:
             if self._start_ms is None:
                 self._start_ms = ev.end_ms
             self._end_ms = max(ev.end_ms, self._end_ms or ev.end_ms)
@@ -69,7 +76,10 @@ class TranscriptAssembler:
 
     def _finish(self, raw: str) -> Utterance | None:
         text = raw.strip()
-        chars, start, end = self._chars, self._start_ms, self._end_ms
+        chars, end = self._chars, self._end_ms
+        start = self._given_start_ms
+        if start is None:
+            start = self._start_ms
         self._reset()
         if not text:
             return None
