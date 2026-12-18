@@ -16,7 +16,9 @@ from suflyor_engine.adapters.audio.core_audio import default_render_name
 log = logging.getLogger(__name__)
 
 BLOCK_S = 0.1
-DEVICE_POLL_S = 2.0
+# Until a switch is noticed the old device is captured, which is silence in the recording:
+# the gap averages half this interval. One Core Audio call per poll, so 4 Hz costs nothing.
+DEVICE_POLL_S = 0.25
 LOOPBACK_SUFFIX = " [Loopback]"
 
 
