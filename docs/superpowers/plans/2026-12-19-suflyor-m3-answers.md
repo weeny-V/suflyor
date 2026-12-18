@@ -151,7 +151,7 @@
 
 ## Перед Task 1: линтеры отдельным PR
 
-`CLAUDE.md` («Запланировано») велит включить ESLint, Prettier и расширенный ruff после слияния этапа 2. Это правки по всему коду, поэтому — своя ветка `chore/linters` от `main`, свой PR, без изменения поведения: ESLint (`typescript-eslint` recommended + `react-hooks`), Prettier с текущей шириной строк, ruff `select = ["E4","E7","E9","F","I","B","UP","ASYNC"]`, шаги в CI и в `app/CLAUDE.md`/`engine/CLAUDE.md`, раздел «Запланировано» удалён. Слияние — по слову пользователя; затем `main` вливается в `m3-answers`, и начинается Task 1.
+`CLAUDE.md` («Запланировано») велит включить ESLint, Prettier и расширенный ruff после слияния этапа 2. Это правки по всему коду, поэтому — своя ветка `chore/linters` от `main`, свой PR, без изменения поведения: oxlint (`correctness` + правила React hooks; не ESLint: `typescript-eslint` пока не поддерживает TypeScript 7), Prettier с текущей шириной строк, ruff `select = ["E4","E7","E9","F","I","B","UP","ASYNC"]`, шаги в CI и в `app/CLAUDE.md`/`engine/CLAUDE.md`, раздел «Запланировано» удалён. Слияние в `main` — по слову пользователя; ветка `chore/linters` сразу влита в `m3-answers`, работа PR не ждёт.
 
 ---
 
