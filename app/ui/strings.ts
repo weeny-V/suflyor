@@ -23,7 +23,11 @@ export const strings = {
     const s = String(total % 60).padStart(2, "0");
     return `■ Стоп ${m}:${s}`;
   },
+  recordLabel: "Метка записи",
+  recordLabelPlaceholder: "метка, напр. ru-en",
   saved: (fileName: string) => `Сохранено: ${fileName}`,
+  recordingInterrupted: "Движок перезапустился — запись прервана, начни заново.",
+  listeningInterrupted: "Движок перезапустился — прослушивание остановлено.",
   mainTitle: "Суфлёр",
   mainPlaceholder: "Профили и настройки появятся на следующих этапах",
   overlayTitle: "Суфлёр — оверлей",

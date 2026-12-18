@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-const root = resolve(__dirname, "app");
+const root = resolve(import.meta.dirname, "app");
 
 export default defineConfig({
   root,
@@ -20,7 +20,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    root: __dirname,
+    root: import.meta.dirname,
     include: ["app/**/*.test.{ts,tsx}"],
   },
 });

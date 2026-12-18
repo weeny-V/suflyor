@@ -380,3 +380,21 @@ async def test_failed_finish_still_reports_not_recording(tmp_path: Path):
     assert sink.rec_states[-1][0] is False
     assert sink.saved == []
     await svc.stop()
+
+
+async def test_no_device_drops_the_meter_to_floor_once(tmp_path: Path):
+    clock = Clock()
+    calls = []
+
+    def factory() -> AudioSource:
+        calls.append(1)
+        if len(calls) == 1:
+            return FakeAudioSource("Колонки", [chunk(), DeviceLost()])
+        raise NoDevice()
+
+    svc, sink = make(tmp_path, factory, clock)
+    await svc.start()
+    await until(lambda: len(sink.errors) >= 3)  # several no-device retries
+    await svc.stop()
+    assert sink.levels[0] > -120.0  # the last real level before the device went away
+    assert sink.levels[1:] == [-120.0]
