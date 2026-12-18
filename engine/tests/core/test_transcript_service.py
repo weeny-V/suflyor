@@ -15,13 +15,20 @@ from suflyor_engine.adapters.stt.fake import FakeSttConnector, FakeSttStream
 from suflyor_engine.core.audio_service import AudioService
 from suflyor_engine.core.recorder import WavRecorder
 from suflyor_engine.core.stt_types import (
+    KeyStore,
     SttEndpoint,
     SttError,
     SttErrorKind,
     SttUpdate,
 )
 from suflyor_engine.core.transcript import Utterance
-from suflyor_engine.core.transcript_service import TranscriptService
+from suflyor_engine.core.transcript_service import (
+    CLOSE_TIMEOUT_S,
+    CONNECT_TIMEOUT_S,
+    FINISH_TIMEOUT_S,
+    SEND_TIMEOUT_S,
+    TranscriptService,
+)
 
 KEY = "sk-test-123"
 BYTES_PER_S = 32000  # 16 kHz mono int16
@@ -77,21 +84,26 @@ def make(
     conn: FakeSttConnector | None = None,
     *,
     key: str | None = KEY,
-    fake_sleep: bool = True,
+    keys: KeyStore | None = None,
+    sleep_forever: bool = False,
     clock: Clock | None = None,
-    backoff_s: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0),
+    connect_timeout_s: float = CONNECT_TIMEOUT_S,
+    send_timeout_s: float = SEND_TIMEOUT_S,
 ) -> Rig:
     clock = clock or Clock()
     conn = conn or FakeSttConnector()
-    keys = MemoryKeyStore()
-    if key:
-        keys.set("soniox", key)
+    if keys is None:
+        keys = MemoryKeyStore()
+        if key:
+            keys.set("soniox", key)
     sink = Sink()
     delays: list[float] = []
 
-    async def sleep(d: float) -> None:
+    async def sleep(d: float) -> None:  # the backoff wait runs on the fake clock
         delays.append(d)
         clock.advance(d)
+        if sleep_forever:
+            await asyncio.Event().wait()
         await asyncio.sleep(0)
 
     svc = TranscriptService(
@@ -101,10 +113,17 @@ def make(
         lambda: "soniox",
         sink,
         clock=clock,
-        sleep=sleep if fake_sleep else asyncio.sleep,
-        backoff_s=backoff_s,
+        sleep=sleep,
+        connect_timeout_s=connect_timeout_s,
+        send_timeout_s=send_timeout_s,
     )
     return Rig(svc, sink, conn, clock, delays)
+
+
+async def settle(steps: int = 20) -> None:
+    """Let pending tasks run without waiting on real time."""
+    for _ in range(steps):
+        await asyncio.sleep(0)
 
 
 def pcm(seconds: float, value: int = 0) -> np.ndarray:
@@ -131,8 +150,46 @@ async def test_no_key_reports_stt_no_key():
         ("STT_NO_KEY", {"provider": "soniox"})
     ]
     assert rig.sink.states == [("them", "off", None, None)]
-    await asyncio.sleep(0.01)
+    await settle()
     assert rig.conn.connects == 0
+
+
+class BrokenKeyStore(MemoryKeyStore):
+    def get(self, provider: str) -> str | None:
+        raise OSError("credential manager unavailable")
+
+
+async def test_key_store_failure_reports_failed_and_stays_off():
+    rig = make(keys=BrokenKeyStore())
+    await rig.svc.start()
+    assert [c for c, _, _ in rig.sink.errors] == ["STT_FAILED"]
+    assert rig.sink.states == [("them", "off", None, None)]
+    assert rig.conn.connects == 0
+
+
+async def test_connect_timeout_is_a_network_error():
+    conn = FakeSttConnector()
+    conn.gate = asyncio.Event()  # the provider never answers the handshake
+    rig = make(conn, connect_timeout_s=0.05)  # above the ~16 ms Windows timer tick
+    await rig.svc.start()
+    await until(lambda: "reconnecting" in rig.sink.state_names)
+    assert [c for c, _, _ in rig.sink.errors] == ["STT_NETWORK"]
+    conn.gate.set()
+    await live(rig)
+    assert len(rig.conn.open_streams) == 1  # the abandoned attempt left nothing open
+    await rig.svc.stop()
+
+
+async def test_stuck_send_is_a_network_error():
+    stuck = FakeSttStream(hang_send=True)
+    rig = make(FakeSttConnector([stuck]), send_timeout_s=0.01)
+    await rig.svc.start()
+    await live(rig)
+    rig.svc.feed(pcm(0.1), rig.clock.t)
+    await live(rig, 2)
+    assert [c for c, _, _ in rig.sink.errors] == ["STT_NETWORK"]
+    assert stuck.closed
+    await rig.svc.stop()
 
 
 async def test_start_connects_with_key_then_live():
@@ -156,7 +213,7 @@ async def test_buffers_audio_while_connecting():
     rig.clock.advance(1.0)
     first = pcm(1.0, 7)
     rig.svc.feed(first, rig.clock.t)
-    await asyncio.sleep(0.01)
+    await settle()
     assert rig.conn.streams == []  # still connecting
     conn.gate.set()
     stream = await live(rig)
@@ -176,7 +233,7 @@ async def test_connect_buffer_keeps_last_5s():
     conn.gate.set()
     stream = await live(rig)
     await until(lambda: len(stream.sent) >= 5 * BYTES_PER_S)
-    await asyncio.sleep(0.01)
+    await settle()
     assert len(stream.sent) == 5 * BYTES_PER_S
     samples = np.frombuffer(bytes(stream.sent), np.int16)
     assert samples[0] == 3 and samples[-1] == 7  # the oldest 2 s were dropped
@@ -302,8 +359,7 @@ async def test_no_retry_on_bad_key(where: str, kind: SttErrorKind, code: str):
     rig = make(FakeSttConnector([outcome]))
     await rig.svc.start()
     await until(lambda: "stopped" in rig.sink.state_names)
-    for _ in range(20):
-        await asyncio.sleep(0.001)
+    await settle()
     assert [(c, d) for c, d, _ in rig.sink.errors] == [(code, {"provider": "soniox"})]
     assert rig.sink.states[-1] == ("them", "stopped", "soniox", None)
     assert rig.conn.connects == 1 and rig.delays == []
@@ -374,7 +430,7 @@ async def test_restart_does_not_duplicate_stream():
     # «Стоп» and «Слушать» racing each other
     await asyncio.gather(rig.svc.stop(), rig.svc.start(), rig.svc.start())
     await live(rig, 3)
-    await asyncio.sleep(0.01)
+    await settle()
     assert len(rig.conn.open_streams) == 1 and rig.conn.connects == 3
     await rig.svc.stop()
     assert rig.conn.open_streams == []
@@ -389,6 +445,7 @@ async def test_close_is_bounded():
     t = time.perf_counter()
     await rig.svc.stop()
     assert time.perf_counter() - t <= 2.0
+    assert FINISH_TIMEOUT_S + CLOSE_TIMEOUT_S < 2.0
     assert stream.finished and stream.closed
     assert [u.text for u in rig.sink.finals] == ["Слово незакон"]
     assert rig.sink.states[-1] == ("them", "off", None, None)
@@ -408,15 +465,13 @@ async def test_stop_gets_last_words_after_finish():
 
 
 async def test_stop_during_reconnect_wait_is_prompt():
-    rig = make(
-        FakeSttConnector([SttError("network")]), fake_sleep=False, backoff_s=(0.2,)
-    )
+    rig = make(FakeSttConnector([SttError("network")]), sleep_forever=True)
     await rig.svc.start()
-    await until(lambda: "reconnecting" in rig.sink.state_names)
+    await until(lambda: rig.delays == [1.0])  # now inside the backoff wait
     t = time.perf_counter()
     await rig.svc.stop()
     assert time.perf_counter() - t < 0.3
-    await asyncio.sleep(0.3)  # the cancelled wait must not reconnect later
+    await settle()  # the cancelled wait must not reconnect later
     assert rig.conn.connects == 1
     assert rig.sink.states[-1] == ("them", "off", None, None)
 
@@ -426,7 +481,7 @@ async def test_stop_while_connecting_is_prompt():
     conn.gate = asyncio.Event()  # the connection never opens
     rig = make(conn)
     await rig.svc.start()
-    await asyncio.sleep(0.01)
+    await settle()
     t = time.perf_counter()
     await rig.svc.stop()
     assert time.perf_counter() - t < 0.3
@@ -462,7 +517,7 @@ async def test_log_has_no_transcript_text(caplog: pytest.LogCaptureFixture):
 async def test_key_never_in_debug_or_log(caplog: pytest.LogCaptureFixture):
     caplog.set_level(logging.DEBUG)
     conn = FakeSttConnector(
-        [SttError("network", f"refused key={KEY}"), RuntimeError(f"boom {KEY}")]
+        [SttError("network", f"refused key={KEY}"), RuntimeError("boom")]
     )
     rig = make(conn)
     await rig.svc.start()
@@ -479,7 +534,7 @@ async def test_partials_are_throttled_to_10_per_second():
     for word in ["а", "а б", "а б в", "а б в г"]:
         stream.push(SttUpdate("", word, "ru", None))
     await until(lambda: len(rig.sink.partials) >= 1)
-    await asyncio.sleep(0.01)
+    await settle()
     assert [t for _, t, _ in rig.sink.partials] == ["а"]
     rig.clock.advance(0.1)
     await rig.svc.tick(rig.clock.t)

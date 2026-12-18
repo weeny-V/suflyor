@@ -41,6 +41,8 @@ BYTES_PER_S = RATE * 2  # mono int16
 MAX_BUFFER_S = 5.0
 NO_FRAMES_S = 0.3
 PARTIAL_INTERVAL_S = 0.1  # transcript.partial at most 10 times a second
+CONNECT_TIMEOUT_S = 10.0
+SEND_TIMEOUT_S = 5.0
 FINISH_TIMEOUT_S = 1.5
 CLOSE_TIMEOUT_S = 0.4  # finish + close stay within the 2 s budget
 BACKOFF_S = (1.0, 2.0, 5.0, 10.0)
@@ -80,6 +82,8 @@ class TranscriptService:
         *,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         backoff_s: Sequence[float] = BACKOFF_S,
+        connect_timeout_s: float = CONNECT_TIMEOUT_S,
+        send_timeout_s: float = SEND_TIMEOUT_S,
         finish_timeout_s: float = FINISH_TIMEOUT_S,
         close_timeout_s: float = CLOSE_TIMEOUT_S,
     ) -> None:
@@ -91,6 +95,8 @@ class TranscriptService:
         self._clock = clock
         self._sleep = sleep
         self._backoff = tuple(backoff_s)
+        self._connect_timeout_s = connect_timeout_s
+        self._send_timeout_s = send_timeout_s
         self._finish_timeout_s = finish_timeout_s
         self._close_timeout_s = close_timeout_s
         self._assembler = TranscriptAssembler(source)
@@ -100,9 +106,8 @@ class TranscriptService:
         self._state: SttState = "off"
         self._key = ""  # only to scrub it from error texts
         self._stop = asyncio.Event()
-        self._live = (
-            False  # a stream is open; stop() then finishes it instead of cancelling
-        )
+        # a stream is open: stop() then finishes it instead of cancelling the task
+        self._live = False
         self._buf = bytearray()  # audio not yet sent, ends at _audio_end
         self._audio = asyncio.Event()
         self._t0 = 0.0  # session start
@@ -129,10 +134,10 @@ class TranscriptService:
                 return
             self._task = None  # a task that ended on a bad key or no balance
             provider = self._provider_of()
-            try:
-                key = self._keys.get(provider)
-            except Exception as e:  # noqa: BLE001 - any keyring backend error; no traceback
-                log.warning("stt key store failed: %s", type(e).__name__)
+            try:  # Credential Manager is blocking I/O: keep it off the event loop
+                key = await asyncio.to_thread(self._keys.get, provider)
+            except Exception as e:
+                log.exception("stt key store failed")
                 self._sink.error(
                     "STT_FAILED",
                     {"provider": provider},
@@ -167,13 +172,16 @@ class TranscriptService:
             self._stop.set()
             if not self._live:  # connecting or waiting to reconnect: nothing to finish
                 task.cancel()
-            (result,) = await asyncio.gather(task, return_exceptions=True)
-            if isinstance(result, Exception):
-                log.error("stt task failed: %s", type(result).__name__)
-            self._live = False
-            self._buf.clear()
-            self._partial = None
-            self._set_state("off", None)
+            try:
+                # the task's own CancelledError comes back as a result; ours propagates
+                (result,) = await asyncio.gather(task, return_exceptions=True)
+                if isinstance(result, Exception):
+                    log.error("stt task failed", exc_info=result)
+            finally:
+                self._live = False
+                self._buf.clear()
+                self._partial = None
+                self._set_state("off", None)
 
     def feed(self, pcm16k: np.ndarray, now: float) -> None:
         """16 kHz mono int16 audio that arrived at `now`. Never blocks."""
@@ -218,7 +226,10 @@ class TranscriptService:
         while not self._stop.is_set():
             try:
                 stream = await self._open(connect, key)
-            except Exception as e:  # noqa: BLE001 - anything else counts as "failed"
+            except SttError as e:
+                err = e
+            except Exception as e:  # service loop boundary: anything else is "failed"
+                log.exception("stt %s connect failed unexpectedly", provider)
                 err = self._as_stt_error(e)
             else:
                 attempt, streak = 0, False
@@ -246,12 +257,23 @@ class TranscriptService:
     async def _open(self, connect: SttConnect, key: str) -> SttStream:
         fut = asyncio.ensure_future(connect(key))
         try:
-            return await fut
+            async with asyncio.timeout(self._connect_timeout_s):
+                return await fut
+        except TimeoutError:
+            await self._discard(fut)
+            raise SttError(
+                "network", f"no connection in {self._connect_timeout_s:.1f} s"
+            ) from None
         except asyncio.CancelledError:
-            # stop() raced a connection that had just opened: do not leak it
-            if fut.done() and not fut.cancelled() and fut.exception() is None:
-                await self._close_quietly(fut.result())
+            await self._discard(fut)
             raise
+
+    async def _discard(self, fut: asyncio.Future[SttStream]) -> None:
+        """A connect abandoned by stop() or a timeout: a stream it just opened is closed."""
+        if not fut.done():
+            fut.cancel()
+        elif not fut.cancelled() and fut.exception() is None:
+            await self._close_quietly(fut.result())
 
     async def _serve(self, stream: SttStream, provider: str) -> SttError | None:
         """Run one open stream. Returns None when stopped, the failure otherwise."""
@@ -271,12 +293,13 @@ class TranscriptService:
             if stopper.done():
                 await self._finish(stream, sender, receiver)
                 return None
-            if receiver.done() and not receiver.cancelled():
-                exc = receiver.exception()
-                return self._as_stt_error(
-                    exc or SttError("failed", "the provider ended the stream")
-                )
-            return self._as_stt_error(sender.exception() or SttError("failed"))
+            failed = receiver if receiver.done() else sender
+            exc = failed.exception() if not failed.cancelled() else None
+            if exc is not None and not isinstance(exc, SttError):
+                log.error("stt stream failed unexpectedly", exc_info=exc)
+            return self._as_stt_error(
+                exc or SttError("failed", "the provider ended the stream")
+            )
         finally:
             for t in tasks:
                 t.cancel()
@@ -306,8 +329,10 @@ class TranscriptService:
                 await receiver
         except TimeoutError:
             log.info("stt finish timed out after %.1f s", self._finish_timeout_s)
-        except Exception as e:  # noqa: BLE001 - best effort, the stream is closed next
-            log.info("stt finish failed: %s", self._describe(self._as_stt_error(e)))
+        except SttError as e:  # best effort: the stream is closed next anyway
+            log.info("stt finish failed: %s", self._describe(e))
+        except Exception:
+            log.exception("stt finish failed unexpectedly")
 
     async def _send_loop(self, stream: SttStream) -> None:
         while True:
@@ -316,7 +341,13 @@ class TranscriptService:
             while self._buf:
                 data = bytes(self._buf)
                 self._buf.clear()
-                await stream.send(data)
+                try:
+                    async with asyncio.timeout(self._send_timeout_s):
+                        await stream.send(data)
+                except TimeoutError:
+                    raise SttError(
+                        "network", f"send stuck for {self._send_timeout_s:.1f} s"
+                    ) from None
 
     async def _recv_loop(self, stream: SttStream) -> None:
         async for ev in stream.events():
@@ -327,8 +358,8 @@ class TranscriptService:
             await asyncio.wait_for(stream.close(), self._close_timeout_s)
         except TimeoutError:
             log.warning("stt close timed out")
-        except Exception as e:  # noqa: BLE001 - closing must never fail stop()
-            log.warning("stt close failed: %s", type(e).__name__)
+        except Exception:  # closing must never fail stop()
+            log.exception("stt close failed")
 
     # --- events -------------------------------------------------------
 

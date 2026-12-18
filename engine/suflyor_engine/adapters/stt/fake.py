@@ -16,7 +16,8 @@ class FakeSttStream:
 
     Records every byte sent. `push`/`fail`/`end` drive it from a test while it runs.
     `finish()` delivers `on_finish` events and ends the stream, unless `answer_finish`
-    is False: then it never answers and only `close()` ends it.
+    is False: then it never answers and only `close()` ends it. With `hang_send` every
+    `send()` blocks until the stream is closed (a stuck connection).
     """
 
     def __init__(
@@ -26,6 +27,7 @@ class FakeSttStream:
         answer_finish: bool = True,
         on_finish: Iterable[Event] = (),
         send_error: Exception | None = None,
+        hang_send: bool = False,
     ) -> None:
         self._queue: asyncio.Queue[object] = asyncio.Queue()
         for item in script:
@@ -33,6 +35,8 @@ class FakeSttStream:
         self._answer_finish = answer_finish
         self._on_finish = list(on_finish)
         self.send_error = send_error
+        self.hang_send = hang_send
+        self._closed_event = asyncio.Event()
         self.sent = bytearray()
         self.chunks: list[bytes] = []
         self.finished = False
@@ -55,6 +59,8 @@ class FakeSttStream:
     async def send(self, pcm: bytes) -> None:
         if self.send_error is not None:
             raise self.send_error
+        if self.hang_send:
+            await self._closed_event.wait()
         self.chunks.append(pcm)
         self.sent += pcm
 
@@ -77,6 +83,7 @@ class FakeSttStream:
 
     async def close(self) -> None:
         self.closed = True
+        self._closed_event.set()
         self._queue.put_nowait(_END)
 
 
