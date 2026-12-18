@@ -32,6 +32,9 @@ from suflyor_engine.core.transcript_service import (
 
 KEY = "sk-test-123"
 BYTES_PER_S = 32000  # 16 kHz mono int16
+# The finish timeout runs on the event loop's monotonic clock, which ticks in ~15.6 ms
+# steps on Windows, while perf_counter is precise: a full wait can measure a hair short.
+TIMER_SLACK_S = 0.05
 
 
 class Clock:
@@ -540,7 +543,7 @@ async def test_shorter_stop_cuts_a_finish_in_progress():
     stream = await live(rig, 2)
     t = time.perf_counter()
     await rig.svc.stop()
-    assert time.perf_counter() - t >= FINISH_TIMEOUT_S
+    assert time.perf_counter() - t >= FINISH_TIMEOUT_S - TIMER_SLACK_S
 
 
 async def test_stop_gets_last_words_after_finish():
