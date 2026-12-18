@@ -30,3 +30,10 @@ packages = ["suflyor_engine"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+[tool.ruff]
+extend-exclude = ["suflyor_engine/server/protocol_models.py"]
+
+[tool.pyright]
+include = ["suflyor_engine", "tests"]
+typeCheckingMode = "standard"
