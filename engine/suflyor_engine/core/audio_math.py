@@ -24,3 +24,29 @@ def to_mono_16k(samples: np.ndarray, rate: int) -> np.ndarray:
     clean = np.nan_to_num(resampled, nan=0.0, posinf=1.0, neginf=-1.0)
     clipped = np.clip(np.round(clean * 32767.0), -32768, 32767)
     return clipped.astype(np.int16)
+
+
+class Mono16kStream:
+    """Stateful live converter: (n, channels) float32 blocks at `rate` -> int16 16 kHz mono.
+
+    Keeps one soxr stream so consecutive blocks join without edge artifacts or length drift.
+    """
+
+    def __init__(self, rate: int, channels: int) -> None:
+        self._channels = channels
+        self._stream = soxr.ResampleStream(rate, TARGET_RATE, 1, dtype="float32")
+
+    def process(self, samples: np.ndarray) -> np.ndarray:
+        block = samples.reshape(-1, self._channels) if samples.ndim == 1 else samples
+        mono = block.mean(axis=1, dtype=np.float32)
+        return self._to_int16(self._stream.resample_chunk(mono))
+
+    def flush(self) -> np.ndarray:
+        """Drain the filter tail (about 20 ms of audio). The stream must not be reused after."""
+        empty = np.zeros(0, np.float32)
+        return self._to_int16(self._stream.resample_chunk(empty, last=True))
+
+    @staticmethod
+    def _to_int16(out: np.ndarray) -> np.ndarray:
+        clean = np.nan_to_num(out, nan=0.0, posinf=1.0, neginf=-1.0)
+        return np.clip(np.round(clean * 32767.0), -32768, 32767).astype(np.int16)
