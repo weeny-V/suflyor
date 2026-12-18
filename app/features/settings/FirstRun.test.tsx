@@ -101,7 +101,7 @@ describe("FirstRun", () => {
     render(<FirstRun send={send} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "good" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
-    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: true }));
+    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false }));
     act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_NETWORK" }));
     send.mockClear();
     const check = screen.getByRole("button", { name: "Проверить" }) as HTMLButtonElement;
@@ -112,7 +112,7 @@ describe("FirstRun", () => {
 
   test("spaces only with a saved key: the check goes out, the saved key is not touched", () => {
     const send = vi.fn((_cmd: Command) => true);
-    useEngine.setState({ keys: { soniox: false, gladia: true } });
+    useEngine.setState({ keys: { soniox: false, gladia: true, anthropic: false } });
     render(<FirstRun send={send} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
@@ -146,11 +146,11 @@ describe("FirstRun", () => {
     render(<FirstRun send={send} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "bad" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
-    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: true }));
+    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false }));
     act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_BAD_KEY" }));
     fireEvent.click(screen.getByRole("button", { name: "Удалить ключ" }));
     expect(send).toHaveBeenLastCalledWith({ type: "keys.set", provider: "gladia", key: "" });
-    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: false }));
+    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: false, anthropic: false }));
     expect(screen.getByLabelText("Ключ API")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Удалить ключ" })).toBeNull();
     expect((screen.getByRole("button", { name: "Проверить" }) as HTMLButtonElement).disabled).toBe(true);

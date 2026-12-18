@@ -1,12 +1,13 @@
-import type { ErrorCode, SttLanguage, SttProvider } from "../lib/ws/protocol";
+import type { ErrorCode, KeyProvider, SttLanguage, SttProvider } from "../lib/ws/protocol";
 
-type ErrorDetails = { device?: string; seconds?: number; provider?: SttProvider };
+type ErrorDetails = { device?: string; seconds?: number; provider?: KeyProvider; file?: string };
 
-const PROVIDER_CONSOLE: Record<SttProvider, string> = {
+const PROVIDER_CONSOLE: Record<KeyProvider, string> = {
   soniox: "console.soniox.com",
   gladia: "app.gladia.io",
+  anthropic: "platform.claude.com",
 };
-function providerConsole(p?: SttProvider): string {
+function providerConsole(p?: KeyProvider): string {
   return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.gladia;
 }
 // Order is the order of the provider picker: the default (Gladia) first.
@@ -29,6 +30,29 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   STT_NETWORK: () => "Нет связи с распознаванием, переподключаюсь.",
   STT_FAILED: () =>
     "Распознавание не работает из-за внутренней ошибки. Выключи и снова включи «Слушать»; подробности — в логе.",
+  LLM_NO_KEY: () => "Чтобы получать ответы, добавь ключ Claude — Ctrl+Shift+Alt+O",
+  LLM_BAD_KEY: () =>
+    "Ключ Claude не подошёл. Проверь его в консоли platform.claude.com и введи заново (Ctrl+Shift+Alt+O).",
+  LLM_NO_BALANCE: () =>
+    "На счёте Claude кончились деньги или достигнут месячный лимит. Проверь раздел Billing в консоли platform.claude.com.",
+  LLM_RATE_LIMIT: () => "Слишком много запросов к Claude. Подожди минуту и нажми Ctrl+Shift+A.",
+  LLM_NETWORK: () => "Нет связи с Claude. Проверь интернет и нажми Ctrl+Shift+A.",
+  LLM_OVERLOADED: () => "Claude сейчас перегружен. Нажми Ctrl+Shift+A, чтобы попробовать ещё раз.",
+  LLM_REFUSED: () => "Claude отказался отвечать на этот вопрос.",
+  LLM_BAD_MODEL: () => "Выбранная модель недоступна. Выбери другую в главном окне (Ctrl+Shift+Alt+O).",
+  LLM_REJECTED: () =>
+    "Claude не принял запрос. Чаще всего это лимит трат — проверь Billing в консоли platform.claude.com. Если там всё в порядке, уменьши файлы профиля.",
+  LLM_FAILED: () => "Ответ не получился из-за внутренней ошибки. Нажми Ctrl+Shift+A; подробности — в логе.",
+  NOTHING_TO_ANSWER: () => "Пока не на что отвечать: ещё нет ни одной фразы собеседника.",
+  PROFILE_NOT_FOUND: () => "Этот профиль уже удалён.",
+  PROFILE_SAVE_FAILED: () => "Не удалось сохранить профиль. Проверь место на диске; подробности — в логе.",
+  PROFILE_TOO_BIG: () => "Файл не добавлен: профиль стал бы слишком большим. Раздели его на несколько профилей.",
+  FILE_TOO_BIG: () => "Файл больше 20 МБ. Сожми его или добавь только нужные страницы.",
+  FILE_UNSUPPORTED: () => "Такой файл не поддерживается. Подойдут PDF, DOCX, TXT, MD, PNG и JPG.",
+  FILE_PASSWORD: () => "Файл закрыт паролем. Сохрани копию без пароля и добавь её.",
+  FILE_BROKEN: () => "Не удалось прочитать файл. Открой его и сохрани заново.",
+  FILE_EMPTY: () => "В файле нет текста.",
+  SETTINGS_SAVE_FAILED: () => "Не удалось сохранить настройки. Проверь место на диске; подробности — в логе.",
 };
 
 /** The result of «check the key» in the main window: nothing reconnects there, and the

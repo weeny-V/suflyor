@@ -5,7 +5,7 @@ import { SttSettings } from "./SttSettings";
 
 const loaded = {
   received: { keys: true, settings: true },
-  keys: { soniox: true, gladia: false },
+  keys: { soniox: true, gladia: false, anthropic: false },
   // Pinned rather than relying on the default provider (Gladia).
   settings: { sttProvider: "soniox" as const, sttLanguages: ["ru", "uk", "en"] as ("ru" | "uk" | "en")[] },
 };
@@ -36,7 +36,14 @@ describe("SttSettings", () => {
     render(<SttSettings send={vi.fn(() => true)} />);
     expect(screen.getByText("Ключ сохранён")).toBeTruthy();
     act(() =>
-      useEngine.getState().apply({ type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"] }),
+      useEngine.getState().apply({
+        type: "settings.state",
+        stt_provider: "gladia",
+        stt_languages: ["ru", "uk", "en"],
+        answer_model: "claude-sonnet-5-5",
+        detector_model: "claude-haiku-5-5",
+        overlay_size: "medium",
+      }),
     );
     expect(screen.queryByText("Ключ сохранён")).toBeNull();
     expect(screen.getByText("Ключа нет")).toBeTruthy();
@@ -90,7 +97,7 @@ describe("SttSettings", () => {
   });
 
   test("check and delete are disabled without a saved key", () => {
-    useEngine.setState({ keys: { soniox: false, gladia: false } });
+    useEngine.setState({ keys: { soniox: false, gladia: false, anthropic: false } });
     render(<SttSettings send={vi.fn(() => true)} />);
     expect((screen.getByRole("button", { name: "Проверить ключ" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Удалить ключ" }) as HTMLButtonElement).disabled).toBe(true);
@@ -151,7 +158,16 @@ describe("SttSettings", () => {
 
     test("follows settings.state from the engine", () => {
       render(<SttSettings send={vi.fn(() => true)} />);
-      act(() => useEngine.getState().apply({ type: "settings.state", stt_provider: "soniox", stt_languages: ["uk"] }));
+      act(() =>
+        useEngine.getState().apply({
+          type: "settings.state",
+          stt_provider: "soniox",
+          stt_languages: ["uk"],
+          answer_model: "claude-sonnet-5-5",
+          detector_model: "claude-haiku-5-5",
+          overlay_size: "medium",
+        }),
+      );
       expect(box("Русский").checked).toBe(false);
       expect(box("Украинский").checked).toBe(true);
     });

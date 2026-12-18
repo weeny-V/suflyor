@@ -8,9 +8,20 @@ export type Command =
   | PingCommand
   | KeysSetCommand
   | KeysCheckCommand
-  | SettingsSetCommand;
+  | SettingsSetCommand
+  | AnswerLastCommand
+  | ProfilesSaveCommand
+  | ProfilesDuplicateCommand
+  | ProfilesDeleteCommand
+  | ProfilesSelectCommand
+  | ProfilesAddFileCommand
+  | ProfilesRemoveFileCommand
+  | ModelsRefreshCommand;
+export type KeyProvider = "soniox" | "gladia" | "anthropic";
 export type SttProvider = "soniox" | "gladia";
 export type SttLanguage = "ru" | "uk" | "en";
+export type OverlaySize = "small" | "medium" | "large";
+export type ProfileMode = "all" | "only_me";
 export type Event =
   | EngineReadyEvent
   | AudioStateEvent
@@ -25,7 +36,18 @@ export type Event =
   | SttStateEvent
   | KeysStateEvent
   | KeysCheckedEvent
-  | SettingsStateEvent;
+  | SettingsStateEvent
+  | SessionStartedEvent
+  | AnswerStartedEvent
+  | AnswerDeltaEvent
+  | AnswerSlowEvent
+  | AnswerDoneEvent
+  | AnswerFailedEvent
+  | AnswerHistoryEvent
+  | QuestionSkippedEvent
+  | AnswersStateEvent
+  | ProfilesStateEvent
+  | ModelsStateEvent;
 export type ErrorCode =
   | "AUDIO_NO_DEVICE"
   | "AUDIO_SILENCE"
@@ -36,8 +58,31 @@ export type ErrorCode =
   | "STT_NO_BALANCE"
   | "STT_RATE_LIMIT"
   | "STT_NETWORK"
-  | "STT_FAILED";
+  | "STT_FAILED"
+  | "LLM_NO_KEY"
+  | "LLM_BAD_KEY"
+  | "LLM_NO_BALANCE"
+  | "LLM_RATE_LIMIT"
+  | "LLM_NETWORK"
+  | "LLM_OVERLOADED"
+  | "LLM_REFUSED"
+  | "LLM_BAD_MODEL"
+  | "LLM_REJECTED"
+  | "LLM_FAILED"
+  | "NOTHING_TO_ANSWER"
+  | "PROFILE_NOT_FOUND"
+  | "PROFILE_SAVE_FAILED"
+  | "PROFILE_TOO_BIG"
+  | "FILE_TOO_BIG"
+  | "FILE_UNSUPPORTED"
+  | "FILE_PASSWORD"
+  | "FILE_BROKEN"
+  | "FILE_EMPTY"
+  | "SETTINGS_SAVE_FAILED";
 export type Source = "them" | "me";
+export type AnswerLang = "ru" | "uk" | "en" | "other";
+export type AnswerPart = "bullets" | "body";
+export type SkipReason = "not_question" | "other_person" | "check_failed";
 
 export interface ProtocolRoot {
   command?: Command;
@@ -61,12 +106,12 @@ export interface PingCommand {
 }
 export interface KeysSetCommand {
   type: "keys.set";
-  provider: SttProvider;
+  provider: KeyProvider;
   key: string;
 }
 export interface KeysCheckCommand {
   type: "keys.check";
-  provider: SttProvider;
+  provider: KeyProvider;
 }
 export interface SettingsSetCommand {
   type: "settings.set";
@@ -75,6 +120,61 @@ export interface SettingsSetCommand {
    * @minItems 1
    */
   stt_languages?: [SttLanguage, ...SttLanguage[]];
+  answer_model?: string;
+  detector_model?: string;
+  overlay_size?: OverlaySize;
+}
+export interface AnswerLastCommand {
+  type: "answer.last";
+}
+export interface ProfilesSaveCommand {
+  type: "profiles.save";
+  id: string | null;
+  name: string;
+  note: string;
+  mode: ProfileMode;
+  /**
+   * @maxItems 10
+   */
+  names:
+    | []
+    | [string]
+    | [string, string]
+    | [string, string, string]
+    | [string, string, string, string]
+    | [string, string, string, string, string]
+    | [string, string, string, string, string, string]
+    | [string, string, string, string, string, string, string]
+    | [string, string, string, string, string, string, string, string]
+    | [string, string, string, string, string, string, string, string, string]
+    | [string, string, string, string, string, string, string, string, string, string];
+  answer_model: string | null;
+}
+export interface ProfilesDuplicateCommand {
+  type: "profiles.duplicate";
+  id: string;
+}
+export interface ProfilesDeleteCommand {
+  type: "profiles.delete";
+  id: string;
+}
+export interface ProfilesSelectCommand {
+  type: "profiles.select";
+  id: string | null;
+}
+export interface ProfilesAddFileCommand {
+  type: "profiles.add_file";
+  id: string;
+  name: string;
+  data: string;
+}
+export interface ProfilesRemoveFileCommand {
+  type: "profiles.remove_file";
+  id: string;
+  file_id: string;
+}
+export interface ModelsRefreshCommand {
+  type: "models.refresh";
 }
 export interface EngineReadyEvent {
   type: "engine.ready";
@@ -108,7 +208,8 @@ export interface ErrorEvent {
 export interface ErrorDetails {
   device?: string;
   seconds?: number;
-  provider?: SttProvider;
+  provider?: KeyProvider;
+  file?: string;
 }
 export interface PongEvent {
   type: "pong";
@@ -143,10 +244,11 @@ export interface KeysStateEvent {
   type: "keys.state";
   soniox: boolean;
   gladia: boolean;
+  anthropic: boolean;
 }
 export interface KeysCheckedEvent {
   type: "keys.checked";
-  provider: SttProvider;
+  provider: KeyProvider;
   ok: boolean;
   code?: ErrorCode;
 }
@@ -157,4 +259,100 @@ export interface SettingsStateEvent {
    * @minItems 1
    */
   stt_languages: [SttLanguage, ...SttLanguage[]];
+  answer_model: string;
+  detector_model: string;
+  overlay_size: OverlaySize;
+}
+export interface SessionStartedEvent {
+  type: "session.started";
+}
+export interface AnswerStartedEvent {
+  type: "answer.started";
+  id: number;
+  utterance_ids: number[];
+  question: string;
+  lang: AnswerLang;
+  forced: boolean;
+  replaces: number | null;
+}
+export interface AnswerDeltaEvent {
+  type: "answer.delta";
+  id: number;
+  part: AnswerPart;
+  text: string;
+}
+export interface AnswerSlowEvent {
+  type: "answer.slow";
+  id: number;
+}
+export interface AnswerDoneEvent {
+  type: "answer.done";
+  id: number;
+  sources: AnswerSource[];
+}
+export interface AnswerSource {
+  kind: "file" | "general" | "template";
+  name: string | null;
+}
+export interface AnswerFailedEvent {
+  type: "answer.failed";
+  id: number;
+  code: ErrorCode;
+}
+export interface AnswerHistoryEvent {
+  type: "answer.history";
+  items: AnswerHistoryItem[];
+}
+export interface AnswerHistoryItem {
+  id: number;
+  question: string;
+  lang: AnswerLang;
+  bullets: string;
+  body: string;
+  sources: AnswerSource[];
+  state: "writing" | "done" | "failed";
+  code: ErrorCode | null;
+}
+export interface QuestionSkippedEvent {
+  type: "question.skipped";
+  utterance_id: number;
+  reason: SkipReason;
+  addressee: string | null;
+}
+export interface AnswersStateEvent {
+  type: "answers.state";
+  state: "off" | "ready" | "blocked";
+  code: ErrorCode | null;
+}
+export interface ProfilesStateEvent {
+  type: "profiles.state";
+  items: Profile[];
+  active_id: string | null;
+}
+export interface Profile {
+  id: string;
+  name: string;
+  note: string;
+  mode: ProfileMode;
+  names: string[];
+  answer_model: string | null;
+  files: ProfileFile[];
+  tokens: number;
+}
+export interface ProfileFile {
+  id: string;
+  name: string;
+  tokens: number;
+  images: number;
+  problem: ErrorCode | null;
+}
+export interface ModelsStateEvent {
+  type: "models.state";
+  items: ModelInfo[];
+}
+export interface ModelInfo {
+  id: string;
+  name: string;
+  line: string | null;
+  can_detect: boolean;
 }

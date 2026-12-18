@@ -1,10 +1,23 @@
 import { describe, expect, test } from "vitest";
+import type { Event } from "../../lib/ws/protocol";
 import { initialView, isListening, reduce, type EngineView } from "./store";
 
 describe("reduce", () => {
   test("audio.state sets device and running", () => {
     const s = reduce(initialView, { type: "audio.state", running: true, device: "Наушники" });
     expect(s.audio).toMatchObject({ running: true, device: "Наушники" });
+  });
+
+  test("stage 3 events leave the view unchanged until the UI tasks use them", () => {
+    const events: Event[] = [
+      { type: "session.started" },
+      { type: "answer.slow", id: 1 },
+      { type: "answer.failed", id: 1, code: "LLM_FAILED" },
+      { type: "answers.state", state: "blocked", code: "LLM_NO_KEY" },
+      { type: "profiles.state", items: [], active_id: null },
+      { type: "models.state", items: [] },
+    ];
+    for (const e of events) expect(reduce(initialView, e)).toBe(initialView);
   });
 
   test("audio.level stores db", () => {
@@ -248,12 +261,12 @@ describe("reduce: transcript and stt", () => {
 
   test("STT_NO_KEY clears on keys.state with a key for the current provider only", () => {
     const base = { ...sttErr("STT_NO_KEY"), settings: { sttProvider: "gladia" as const, sttLanguages: ["ru", "uk", "en"] as ("ru" | "uk" | "en")[] } };
-    expect(reduce(base, { type: "keys.state", soniox: true, gladia: false }).sttError.them).toEqual({
+    expect(reduce(base, { type: "keys.state", soniox: true, gladia: false, anthropic: false }).sttError.them).toEqual({
       code: "STT_NO_KEY",
     });
-    expect(reduce(base, { type: "keys.state", soniox: false, gladia: true }).sttError.them).toBeNull();
+    expect(reduce(base, { type: "keys.state", soniox: false, gladia: true, anthropic: false }).sttError.them).toBeNull();
     expect(
-      reduce(sttErr("STT_BAD_KEY"), { type: "keys.state", soniox: true, gladia: true }).sttError.them,
+      reduce(sttErr("STT_BAD_KEY"), { type: "keys.state", soniox: true, gladia: true, anthropic: false }).sttError.them,
     ).toEqual({ code: "STT_BAD_KEY" });
   });
 
@@ -276,20 +289,20 @@ describe("reduce: transcript and stt", () => {
   });
 
   test("keys.state and settings.state are stored", () => {
-    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false });
-    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"] });
-    expect(s.keys).toEqual({ soniox: true, gladia: false });
+    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false, anthropic: false });
+    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", overlay_size: "medium" });
+    expect(s.keys).toEqual({ soniox: true, gladia: false, anthropic: false });
     expect(s.settings.sttProvider).toBe("gladia");
     expect(s.settings.sttLanguages).toEqual(["ru", "uk", "en"]);
-    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["uk"] });
+    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["uk"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", overlay_size: "medium" });
     expect(s.settings.sttLanguages).toEqual(["uk"]);
   });
 
   test("received flags turn on with the first keys.state / settings.state", () => {
     expect(initialView.received).toEqual({ keys: false, settings: false });
-    let s = reduce(initialView, { type: "keys.state", soniox: false, gladia: false });
+    let s = reduce(initialView, { type: "keys.state", soniox: false, gladia: false, anthropic: false });
     expect(s.received).toEqual({ keys: true, settings: false });
-    s = reduce(s, { type: "settings.state", stt_provider: "soniox", stt_languages: ["ru", "uk", "en"] });
+    s = reduce(s, { type: "settings.state", stt_provider: "soniox", stt_languages: ["ru", "uk", "en"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", overlay_size: "medium" });
     expect(s.received).toEqual({ keys: true, settings: true });
   });
 
@@ -302,13 +315,13 @@ describe("reduce: transcript and stt", () => {
   });
 
   test("keys.state clears keyCheck only when the key of that provider changed", () => {
-    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false });
+    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false, anthropic: false });
     s = reduce(s, { type: "keys.checked", provider: "soniox", ok: true });
-    expect(reduce(s, { type: "keys.state", soniox: true, gladia: true }).keyCheck).toEqual({
+    expect(reduce(s, { type: "keys.state", soniox: true, gladia: true, anthropic: false }).keyCheck).toEqual({
       provider: "soniox",
       ok: true,
     });
-    expect(reduce(s, { type: "keys.state", soniox: false, gladia: false }).keyCheck).toBeNull();
+    expect(reduce(s, { type: "keys.state", soniox: false, gladia: false, anthropic: false }).keyCheck).toBeNull();
   });
 
   test("clearKeyCheck action drops the result", async () => {

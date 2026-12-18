@@ -14,7 +14,27 @@
         "STT_NO_BALANCE",
         "STT_RATE_LIMIT",
         "STT_NETWORK",
-        "STT_FAILED"
+        "STT_FAILED",
+        "LLM_NO_KEY",
+        "LLM_BAD_KEY",
+        "LLM_NO_BALANCE",
+        "LLM_RATE_LIMIT",
+        "LLM_NETWORK",
+        "LLM_OVERLOADED",
+        "LLM_REFUSED",
+        "LLM_BAD_MODEL",
+        "LLM_REJECTED",
+        "LLM_FAILED",
+        "NOTHING_TO_ANSWER",
+        "PROFILE_NOT_FOUND",
+        "PROFILE_SAVE_FAILED",
+        "PROFILE_TOO_BIG",
+        "FILE_TOO_BIG",
+        "FILE_UNSUPPORTED",
+        "FILE_PASSWORD",
+        "FILE_BROKEN",
+        "FILE_EMPTY",
+        "SETTINGS_SAVE_FAILED"
       ]
     },
     "ErrorDetails": {
@@ -22,7 +42,8 @@
       "properties": {
         "device": { "type": "string" },
         "seconds": { "type": "number" },
-        "provider": { "$ref": "#/$defs/SttProvider" }
+        "provider": { "$ref": "#/$defs/KeyProvider" },
+        "file": { "type": "string" }
       },
       "additionalProperties": false
     },
@@ -126,12 +147,80 @@
     },
     "Source": { "enum": ["them", "me"] },
     "SttProvider": { "enum": ["soniox", "gladia"] },
+    "KeyProvider": { "enum": ["soniox", "gladia", "anthropic"] },
+    "AnswerPart": { "enum": ["bullets", "body"] },
+    "AnswerLang": { "enum": ["ru", "uk", "en", "other"] },
+    "ProfileMode": { "enum": ["all", "only_me"] },
+    "OverlaySize": { "enum": ["small", "medium", "large"] },
+    "SkipReason": { "enum": ["not_question", "other_person", "check_failed"] },
+    "AnswerSource": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["file", "general", "template"] },
+        "name": { "type": ["string", "null"] }
+      },
+      "required": ["kind", "name"],
+      "additionalProperties": false
+    },
+    "ProfileFile": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "tokens": { "type": "integer" },
+        "images": { "type": "integer" },
+        "problem": { "oneOf": [{ "$ref": "#/$defs/ErrorCode" }, { "type": "null" }] }
+      },
+      "required": ["id", "name", "tokens", "images", "problem"],
+      "additionalProperties": false
+    },
+    "Profile": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "note": { "type": "string" },
+        "mode": { "$ref": "#/$defs/ProfileMode" },
+        "names": { "type": "array", "items": { "type": "string" } },
+        "answer_model": { "type": ["string", "null"] },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/ProfileFile" } },
+        "tokens": { "type": "integer" }
+      },
+      "required": ["id", "name", "note", "mode", "names", "answer_model", "files", "tokens"],
+      "additionalProperties": false
+    },
+    "ModelInfo": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "line": { "type": ["string", "null"] },
+        "can_detect": { "type": "boolean" }
+      },
+      "required": ["id", "name", "line", "can_detect"],
+      "additionalProperties": false
+    },
+    "AnswerHistoryItem": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "question": { "type": "string" },
+        "lang": { "$ref": "#/$defs/AnswerLang" },
+        "bullets": { "type": "string" },
+        "body": { "type": "string" },
+        "sources": { "type": "array", "items": { "$ref": "#/$defs/AnswerSource" } },
+        "state": { "enum": ["writing", "done", "failed"] },
+        "code": { "oneOf": [{ "$ref": "#/$defs/ErrorCode" }, { "type": "null" }] }
+      },
+      "required": ["id", "question", "lang", "bullets", "body", "sources", "state", "code"],
+      "additionalProperties": false
+    },
     "SttLanguage": { "enum": ["ru", "uk", "en"] },
     "KeysSetCommand": {
       "type": "object",
       "properties": {
         "type": { "const": "keys.set" },
-        "provider": { "$ref": "#/$defs/SttProvider" },
+        "provider": { "$ref": "#/$defs/KeyProvider" },
         "key": { "type": "string" }
       },
       "required": ["type", "provider", "key"],
@@ -141,7 +230,7 @@
       "type": "object",
       "properties": {
         "type": { "const": "keys.check" },
-        "provider": { "$ref": "#/$defs/SttProvider" }
+        "provider": { "$ref": "#/$defs/KeyProvider" }
       },
       "required": ["type", "provider"],
       "additionalProperties": false
@@ -156,7 +245,10 @@
           "items": { "$ref": "#/$defs/SttLanguage" },
           "minItems": 1,
           "uniqueItems": true
-        }
+        },
+        "answer_model": { "type": "string" },
+        "detector_model": { "type": "string" },
+        "overlay_size": { "$ref": "#/$defs/OverlaySize" }
       },
       "required": ["type"],
       "additionalProperties": false
@@ -212,16 +304,17 @@
       "properties": {
         "type": { "const": "keys.state" },
         "soniox": { "type": "boolean" },
-        "gladia": { "type": "boolean" }
+        "gladia": { "type": "boolean" },
+        "anthropic": { "type": "boolean" }
       },
-      "required": ["type", "soniox", "gladia"],
+      "required": ["type", "soniox", "gladia", "anthropic"],
       "additionalProperties": false
     },
     "KeysCheckedEvent": {
       "type": "object",
       "properties": {
         "type": { "const": "keys.checked" },
-        "provider": { "$ref": "#/$defs/SttProvider" },
+        "provider": { "$ref": "#/$defs/KeyProvider" },
         "ok": { "type": "boolean" },
         "code": { "$ref": "#/$defs/ErrorCode" }
       },
@@ -238,9 +331,88 @@
           "items": { "$ref": "#/$defs/SttLanguage" },
           "minItems": 1,
           "uniqueItems": true
-        }
+        },
+        "answer_model": { "type": "string" },
+        "detector_model": { "type": "string" },
+        "overlay_size": { "$ref": "#/$defs/OverlaySize" }
       },
-      "required": ["type", "stt_provider", "stt_languages"],
+      "required": [
+        "type",
+        "stt_provider",
+        "stt_languages",
+        "answer_model",
+        "detector_model",
+        "overlay_size"
+      ],
+      "additionalProperties": false
+    },
+    "AnswerLastCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "answer.last" } },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "ProfilesSaveCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "profiles.save" },
+        "id": { "type": ["string", "null"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 4000 },
+        "mode": { "$ref": "#/$defs/ProfileMode" },
+        "names": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 40 },
+          "maxItems": 10
+        },
+        "answer_model": { "type": ["string", "null"] }
+      },
+      "required": ["type", "id", "name", "note", "mode", "names", "answer_model"],
+      "additionalProperties": false
+    },
+    "ProfilesDuplicateCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "profiles.duplicate" }, "id": { "type": "string" } },
+      "required": ["type", "id"],
+      "additionalProperties": false
+    },
+    "ProfilesDeleteCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "profiles.delete" }, "id": { "type": "string" } },
+      "required": ["type", "id"],
+      "additionalProperties": false
+    },
+    "ProfilesSelectCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "profiles.select" }, "id": { "type": ["string", "null"] } },
+      "required": ["type", "id"],
+      "additionalProperties": false
+    },
+    "ProfilesAddFileCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "profiles.add_file" },
+        "id": { "type": "string" },
+        "name": { "type": "string", "maxLength": 255 },
+        "data": { "type": "string" }
+      },
+      "required": ["type", "id", "name", "data"],
+      "additionalProperties": false
+    },
+    "ProfilesRemoveFileCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "profiles.remove_file" },
+        "id": { "type": "string" },
+        "file_id": { "type": "string" }
+      },
+      "required": ["type", "id", "file_id"],
+      "additionalProperties": false
+    },
+    "ModelsRefreshCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "models.refresh" } },
+      "required": ["type"],
       "additionalProperties": false
     },
     "Command": {
@@ -252,7 +424,15 @@
         { "$ref": "#/$defs/PingCommand" },
         { "$ref": "#/$defs/KeysSetCommand" },
         { "$ref": "#/$defs/KeysCheckCommand" },
-        { "$ref": "#/$defs/SettingsSetCommand" }
+        { "$ref": "#/$defs/SettingsSetCommand" },
+        { "$ref": "#/$defs/AnswerLastCommand" },
+        { "$ref": "#/$defs/ProfilesSaveCommand" },
+        { "$ref": "#/$defs/ProfilesDuplicateCommand" },
+        { "$ref": "#/$defs/ProfilesDeleteCommand" },
+        { "$ref": "#/$defs/ProfilesSelectCommand" },
+        { "$ref": "#/$defs/ProfilesAddFileCommand" },
+        { "$ref": "#/$defs/ProfilesRemoveFileCommand" },
+        { "$ref": "#/$defs/ModelsRefreshCommand" }
       ],
       "discriminator": {
         "propertyName": "type",
@@ -264,9 +444,123 @@
           "ping": "#/$defs/PingCommand",
           "keys.set": "#/$defs/KeysSetCommand",
           "keys.check": "#/$defs/KeysCheckCommand",
-          "settings.set": "#/$defs/SettingsSetCommand"
+          "settings.set": "#/$defs/SettingsSetCommand",
+          "answer.last": "#/$defs/AnswerLastCommand",
+          "profiles.save": "#/$defs/ProfilesSaveCommand",
+          "profiles.duplicate": "#/$defs/ProfilesDuplicateCommand",
+          "profiles.delete": "#/$defs/ProfilesDeleteCommand",
+          "profiles.select": "#/$defs/ProfilesSelectCommand",
+          "profiles.add_file": "#/$defs/ProfilesAddFileCommand",
+          "profiles.remove_file": "#/$defs/ProfilesRemoveFileCommand",
+          "models.refresh": "#/$defs/ModelsRefreshCommand"
         }
       }
+    },
+    "SessionStartedEvent": {
+      "type": "object",
+      "properties": { "type": { "const": "session.started" } },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "AnswerStartedEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "answer.started" },
+        "id": { "type": "integer" },
+        "utterance_ids": { "type": "array", "items": { "type": "integer" } },
+        "question": { "type": "string" },
+        "lang": { "$ref": "#/$defs/AnswerLang" },
+        "forced": { "type": "boolean" },
+        "replaces": { "type": ["integer", "null"] }
+      },
+      "required": ["type", "id", "utterance_ids", "question", "lang", "forced", "replaces"],
+      "additionalProperties": false
+    },
+    "AnswerDeltaEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "answer.delta" },
+        "id": { "type": "integer" },
+        "part": { "$ref": "#/$defs/AnswerPart" },
+        "text": { "type": "string" }
+      },
+      "required": ["type", "id", "part", "text"],
+      "additionalProperties": false
+    },
+    "AnswerSlowEvent": {
+      "type": "object",
+      "properties": { "type": { "const": "answer.slow" }, "id": { "type": "integer" } },
+      "required": ["type", "id"],
+      "additionalProperties": false
+    },
+    "AnswerDoneEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "answer.done" },
+        "id": { "type": "integer" },
+        "sources": { "type": "array", "items": { "$ref": "#/$defs/AnswerSource" } }
+      },
+      "required": ["type", "id", "sources"],
+      "additionalProperties": false
+    },
+    "AnswerFailedEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "answer.failed" },
+        "id": { "type": "integer" },
+        "code": { "$ref": "#/$defs/ErrorCode" }
+      },
+      "required": ["type", "id", "code"],
+      "additionalProperties": false
+    },
+    "AnswerHistoryEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "answer.history" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/AnswerHistoryItem" } }
+      },
+      "required": ["type", "items"],
+      "additionalProperties": false
+    },
+    "QuestionSkippedEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "question.skipped" },
+        "utterance_id": { "type": "integer" },
+        "reason": { "$ref": "#/$defs/SkipReason" },
+        "addressee": { "type": ["string", "null"] }
+      },
+      "required": ["type", "utterance_id", "reason", "addressee"],
+      "additionalProperties": false
+    },
+    "AnswersStateEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "answers.state" },
+        "state": { "enum": ["off", "ready", "blocked"] },
+        "code": { "oneOf": [{ "$ref": "#/$defs/ErrorCode" }, { "type": "null" }] }
+      },
+      "required": ["type", "state", "code"],
+      "additionalProperties": false
+    },
+    "ProfilesStateEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "profiles.state" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/Profile" } },
+        "active_id": { "type": ["string", "null"] }
+      },
+      "required": ["type", "items", "active_id"],
+      "additionalProperties": false
+    },
+    "ModelsStateEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "models.state" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/ModelInfo" } }
+      },
+      "required": ["type", "items"],
+      "additionalProperties": false
     },
     "Event": {
       "oneOf": [
@@ -283,7 +577,18 @@
         { "$ref": "#/$defs/SttStateEvent" },
         { "$ref": "#/$defs/KeysStateEvent" },
         { "$ref": "#/$defs/KeysCheckedEvent" },
-        { "$ref": "#/$defs/SettingsStateEvent" }
+        { "$ref": "#/$defs/SettingsStateEvent" },
+        { "$ref": "#/$defs/SessionStartedEvent" },
+        { "$ref": "#/$defs/AnswerStartedEvent" },
+        { "$ref": "#/$defs/AnswerDeltaEvent" },
+        { "$ref": "#/$defs/AnswerSlowEvent" },
+        { "$ref": "#/$defs/AnswerDoneEvent" },
+        { "$ref": "#/$defs/AnswerFailedEvent" },
+        { "$ref": "#/$defs/AnswerHistoryEvent" },
+        { "$ref": "#/$defs/QuestionSkippedEvent" },
+        { "$ref": "#/$defs/AnswersStateEvent" },
+        { "$ref": "#/$defs/ProfilesStateEvent" },
+        { "$ref": "#/$defs/ModelsStateEvent" }
       ],
       "discriminator": {
         "propertyName": "type",
@@ -301,7 +606,18 @@
           "stt.state": "#/$defs/SttStateEvent",
           "keys.state": "#/$defs/KeysStateEvent",
           "keys.checked": "#/$defs/KeysCheckedEvent",
-          "settings.state": "#/$defs/SettingsStateEvent"
+          "settings.state": "#/$defs/SettingsStateEvent",
+          "session.started": "#/$defs/SessionStartedEvent",
+          "answer.started": "#/$defs/AnswerStartedEvent",
+          "answer.delta": "#/$defs/AnswerDeltaEvent",
+          "answer.slow": "#/$defs/AnswerSlowEvent",
+          "answer.done": "#/$defs/AnswerDoneEvent",
+          "answer.failed": "#/$defs/AnswerFailedEvent",
+          "answer.history": "#/$defs/AnswerHistoryEvent",
+          "question.skipped": "#/$defs/QuestionSkippedEvent",
+          "answers.state": "#/$defs/AnswersStateEvent",
+          "profiles.state": "#/$defs/ProfilesStateEvent",
+          "models.state": "#/$defs/ModelsStateEvent"
         }
       }
     }

@@ -90,6 +90,11 @@ SHUTDOWN_FINISH_S = 1.0
 MIN_FLUSH_S = 0.1
 CHECK_TIMEOUT_S = 10.0
 PROVIDERS = ("soniox", "gladia")
+# Stage 3 is landing in steps: until the answer service handles them, these are the
+# values settings.state reports and the Claude key is refused rather than stored.
+DEFAULT_ANSWER_MODEL = "claude-sonnet-5-5"
+DEFAULT_DETECTOR_MODEL = "claude-haiku-5-5"
+DEFAULT_OVERLAY_SIZE = "medium"
 # every source that gets its own transcript; the microphone ("me") comes in stage 3b
 TRANSCRIPT_SOURCES: tuple[Source, ...] = ("them",)
 # a stream that ended for one of these comes back when a new key is saved
@@ -384,7 +389,7 @@ class EngineServer(AudioSink):
             return {p: bool(self._keys.get(p)) for p in PROVIDERS}
 
         present = await asyncio.to_thread(read)
-        return KeysStateEvent(type="keys.state", **present)
+        return KeysStateEvent(type="keys.state", anthropic=False, **present)
 
     def _settings_state(self) -> SettingsStateEvent:
         return SettingsStateEvent.model_validate(
@@ -392,6 +397,9 @@ class EngineServer(AudioSink):
                 "type": "settings.state",
                 "stt_provider": self._settings.stt_provider,
                 "stt_languages": self._settings.stt_languages,
+                "answer_model": DEFAULT_ANSWER_MODEL,
+                "detector_model": DEFAULT_DETECTOR_MODEL,
+                "overlay_size": DEFAULT_OVERLAY_SIZE,
             }
         )
 
@@ -615,7 +623,9 @@ class EngineServer(AudioSink):
             # the main window waits for a keys.state: it gets one with no key known
             keys_events = [
                 _error("STT_FAILED", f"cannot read the keys: {type(e).__name__}"),
-                KeysStateEvent(type="keys.state", **{p: False for p in PROVIDERS}),
+                KeysStateEvent(
+                    type="keys.state", anthropic=False, **{p: False for p in PROVIDERS}
+                ),
             ]
         # the snapshot is queued in one go, with no await before the queue joins
         # the broadcast: a client never misses an event or sees it out of order
@@ -680,6 +690,10 @@ class EngineServer(AudioSink):
                     await self._start_listening()
                 case AudioStopCommand():
                     await self._stop_listening()
+                case KeysSetCommand() | KeysCheckCommand() if (
+                    cmd.provider.root not in PROVIDERS
+                ):
+                    reply(_error("BAD_MESSAGE", f"{cmd.type} is not supported yet"))
                 case KeysSetCommand():
                     await self._set_key(cmd.provider.root, cmd.key, reply)
                 case KeysCheckCommand():
@@ -689,6 +703,12 @@ class EngineServer(AudioSink):
                     )
                     checks.add(task)
                     task.add_done_callback(checks.discard)
+                case SettingsSetCommand() if (
+                    cmd.answer_model is not None
+                    or cmd.detector_model is not None
+                    or cmd.overlay_size is not None
+                ):
+                    reply(_error("BAD_MESSAGE", "this setting is not supported yet"))
                 case SettingsSetCommand():
                     await self._set_settings(
                         cmd.stt_provider.root if cmd.stt_provider else None,
@@ -703,6 +723,8 @@ class EngineServer(AudioSink):
                     self._service.stop_recording()  # broadcasts record.saved
                 case PingCommand():
                     reply(PongEvent(type="pong"))
+                case _:
+                    reply(_error("BAD_MESSAGE", f"{cmd.type} is not supported yet"))
         except RecordError as e:
             reply(_error("RECORD_FAILED", str(e)))
         except Exception:

@@ -382,11 +382,19 @@ async def test_snapshot_on_connect_has_stt_keys_settings_history(stt):
         "state": "off",
         "provider": None,
     }
-    assert events[4] == {"type": "keys.state", "soniox": False, "gladia": True}
+    assert events[4] == {
+        "type": "keys.state",
+        "soniox": False,
+        "gladia": True,
+        "anthropic": False,
+    }
     assert events[5] == {
         "type": "settings.state",
         "stt_provider": "gladia",
         "stt_languages": ["ru", "uk", "en"],
+        "answer_model": "claude-sonnet-5-5",
+        "detector_model": "claude-haiku-5-5",
+        "overlay_size": "medium",
     }
     assert events[6] == {"type": "transcript.history", "items": []}
 
@@ -454,6 +462,7 @@ async def test_keys_set_never_echoes_key(server, stt, caplog):
                 "type": "keys.state",
                 "soniox": True,
                 "gladia": False,
+                "anthropic": False,
             }
         assert stt.keys.get("soniox") == secret  # stored trimmed
         # malformed commands that carry the key must not echo it either
@@ -798,7 +807,9 @@ async def test_key_read_failure_on_connect_still_sends_keys_state(tmp_path, stt)
     errors = [e for e in events if e["type"] == "error"]
     assert [e["code"] for e in errors] == ["STT_FAILED"]
     keys = [e for e in events if e["type"] == "keys.state"]
-    assert keys == [{"type": "keys.state", "soniox": False, "gladia": False}]
+    assert keys == [
+        {"type": "keys.state", "soniox": False, "gladia": False, "anthropic": False}
+    ]
 
 
 async def test_audio_stop_stops_stt_when_capture_never_started(tmp_path, stt):
@@ -823,3 +834,54 @@ async def test_audio_stop_stops_stt_when_capture_never_started(tmp_path, stt):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_stage3_snapshot_defaults_and_anthropic_key_is_not_stored(server, stt):
+    """Until the answer service lands: keys.state says no Claude key, settings.state
+    carries the default models and size, and an Anthropic key is refused, not stored."""
+    async with await _open(server) as c:
+        events = await _snapshot(c)
+        assert events[4] == {
+            "type": "keys.state",
+            "soniox": False,
+            "gladia": False,
+            "anthropic": False,
+        }
+        assert events[5] == {
+            "type": "settings.state",
+            "stt_provider": "soniox",
+            "stt_languages": ["ru", "uk", "en"],
+            "answer_model": "claude-sonnet-5-5",
+            "detector_model": "claude-haiku-5-5",
+            "overlay_size": "medium",
+        }
+        await c.send('{"type":"keys.set","provider":"anthropic","key":"sk-ant-x"}')
+        await _next(c, "error", code="BAD_MESSAGE")
+        await c.send('{"type":"keys.check","provider":"anthropic"}')
+        await _next(c, "error", code="BAD_MESSAGE")
+        await c.send('{"type":"settings.set","stt_provider":"anthropic"}')
+        await _next(c, "error", code="BAD_MESSAGE")
+        await c.send('{"type":"settings.set","overlay_size":"large"}')
+        await _next(c, "error", code="BAD_MESSAGE")
+    assert stt.keys.get("anthropic") is None
+    assert stt.checked_keys == []
+    assert stt.settings_path.read_text(encoding="utf-8") == '{"stt_provider": "soniox"}'
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"type":"answer.last"}',
+        '{"type":"models.refresh"}',
+        '{"type":"profiles.select","id":null}',
+        '{"type":"profiles.delete","id":"p"}',
+        '{"type":"profiles.save","id":null,"name":"n","note":"","mode":"all","names":[],"answer_model":null}',
+    ],
+)
+async def test_unhandled_stage3_commands_get_bad_message_not_a_crash(server, raw):
+    async with await _open(server) as c:
+        await _snapshot(c)
+        await c.send(raw)
+        await _next(c, "error", code="BAD_MESSAGE")
+        await c.send('{"type":"ping"}')
+        await _next(c, "pong")

@@ -4,6 +4,7 @@ import type {
   ErrorCode,
   ErrorDetails,
   Event,
+  KeyProvider,
   SttLanguage,
   SttProvider,
   Source,
@@ -37,12 +38,12 @@ export type EngineView = {
    * a later audio error cannot hide why recognition stopped. */
   sttError: Record<Source, EngineError | null>;
   transcript: Record<Source, TranscriptView>;
-  keys: { soniox: boolean; gladia: boolean };
+  keys: Record<KeyProvider, boolean>;
   settings: { sttProvider: SttProvider; sttLanguages: SttLanguage[] };
   /** True once the engine has sent the first `keys.state` / `settings.state` of this connection. */
   received: { keys: boolean; settings: boolean };
   /** Result of the last «check the key» request; dropped when a new check starts or the key changes. */
-  keyCheck: { provider: SttProvider; ok: boolean; code?: ErrorCode } | null;
+  keyCheck: { provider: KeyProvider; ok: boolean; code?: ErrorCode } | null;
 };
 
 export const SILENCE_CLEAR_DB = -50;
@@ -58,7 +59,7 @@ export const initialView: EngineView = {
   stt: { them: { state: "off", provider: null }, me: { state: "off", provider: null } },
   sttError: { them: null, me: null },
   transcript: { them: { finals: [], partial: "" }, me: { finals: [], partial: "" } },
-  keys: { soniox: false, gladia: false },
+  keys: { soniox: false, gladia: false, anthropic: false },
   settings: { sttProvider: "gladia", sttLanguages: ["ru", "uk", "en"] },
   received: { keys: false, settings: false },
   keyCheck: null,
@@ -164,7 +165,7 @@ export function reduce(s: EngineView, e: Event): EngineView {
       };
     }
     case "keys.state": {
-      const keys = { soniox: e.soniox, gladia: e.gladia };
+      const keys = { soniox: e.soniox, gladia: e.gladia, anthropic: e.anthropic };
       return {
         ...s,
         keys,
@@ -177,6 +178,19 @@ export function reduce(s: EngineView, e: Event): EngineView {
     }
     case "settings.state":
       return { ...s, settings: { sttProvider: e.stt_provider, sttLanguages: [...e.stt_languages] }, received: { ...s.received, settings: true } };
+    // Stage 3 events: the answer, profile and model state is wired up by the UI tasks that use it.
+    case "session.started":
+    case "answer.started":
+    case "answer.delta":
+    case "answer.slow":
+    case "answer.done":
+    case "answer.failed":
+    case "answer.history":
+    case "question.skipped":
+    case "answers.state":
+    case "profiles.state":
+    case "models.state":
+      return s;
   }
 }
 
