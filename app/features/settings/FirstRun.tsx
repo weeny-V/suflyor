@@ -27,6 +27,7 @@ export function FirstRun({ send, onDone, onPin }: Props) {
 
   // only a result that answers a check made in this wizard moves on
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- deliberate: the wizard advances when the engine's answer arrives
     if (submitted && result?.ok) setStep(2);
   }, [submitted, result]);
 
