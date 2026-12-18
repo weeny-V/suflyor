@@ -20,6 +20,7 @@ function useCountdown(active: boolean, target: number): number {
     const id = setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(id);
   }, [active, target]);
+  // oxlint-disable-next-line react/purity -- deliberate: the clock is read at render time, the interval only re-renders
   return Math.max(0, Math.ceil((target - Date.now()) / 1000));
 }
 
@@ -31,6 +32,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   const sttDown = them.state === "off" || them.state === "stopped";
   const listening = isListening({ audio, stt });
   // the target is fixed when the event arrives: a new stt.state object restarts the countdown
+  // oxlint-disable-next-line react/purity -- deliberate: the target time is fixed once per event
   const retryTarget = useMemo(() => Date.now() + (them.retryIn ?? 0) * 1000, [them]);
   const retryLeft = useCountdown(reconnecting, retryTarget);
   const [label, setLabel] = useState("");

@@ -134,9 +134,9 @@ def pcm(seconds: float, value: int = 0) -> np.ndarray:
     return np.full(round(seconds * 16000), value, np.int16)
 
 
-async def until(cond: Callable[[], bool], timeout: float = 2.0) -> None:
+async def until(cond: Callable[[], bool], timeout: float = 2.0) -> None:  # noqa: ASYNC109 - test helper, the value feeds wait_for
     async def loop() -> None:
-        while not cond():
+        while not cond():  # noqa: ASYNC110 - polls a plain callable, there is no event to await
             await asyncio.sleep(0.001)
 
     await asyncio.wait_for(loop(), timeout)

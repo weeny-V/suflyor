@@ -21,9 +21,7 @@ describe("OverlayStatus", () => {
       error: { code: "AUDIO_SILENCE", details: { device: "Наушники", seconds: 10 } },
     });
     render(<OverlayStatus send={vi.fn(() => true)} />);
-    expect(
-      screen.getByText("Не слышу звук 10 с. Проверь, что звук созвона идёт на «Наушники»."),
-    ).toBeTruthy();
+    expect(screen.getByText("Не слышу звук 10 с. Проверь, что звук созвона идёт на «Наушники».")).toBeTruthy();
   });
 
   test("record button sends record.start then shows timer", () => {
@@ -124,8 +122,10 @@ describe("OverlayStatus", () => {
 });
 
 describe("OverlayStatus: transcript and STT errors", () => {
-  const sttErr = (code: "STT_NO_KEY" | "STT_BAD_KEY" | "STT_NO_BALANCE" | "STT_RATE_LIMIT" | "STT_NETWORK" | "STT_FAILED", provider?: "soniox" | "gladia") =>
-    ({ code, ...(provider ? { details: { provider } } : {}) }) as const;
+  const sttErr = (
+    code: "STT_NO_KEY" | "STT_BAD_KEY" | "STT_NO_BALANCE" | "STT_RATE_LIMIT" | "STT_NETWORK" | "STT_FAILED",
+    provider?: "soniox" | "gladia",
+  ) => ({ code, ...(provider ? { details: { provider } } : {}) }) as const;
 
   afterEach(() => vi.useRealTimers());
 
@@ -150,13 +150,21 @@ describe("OverlayStatus: transcript and STT errors", () => {
   });
 
   test("bad key names the console of the provider from details", () => {
-    useEngine.setState({ ...open, sttError: { them: sttErr("STT_BAD_KEY", "gladia"), me: null }, settings: { sttProvider: "soniox", sttLanguages: ["ru", "uk", "en"] } });
+    useEngine.setState({
+      ...open,
+      sttError: { them: sttErr("STT_BAD_KEY", "gladia"), me: null },
+      settings: { sttProvider: "soniox", sttLanguages: ["ru", "uk", "en"] },
+    });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
   });
 
   test("no balance falls back to the current provider", () => {
-    useEngine.setState({ ...open, sttError: { them: sttErr("STT_NO_BALANCE"), me: null }, settings: { sttProvider: "gladia", sttLanguages: ["ru", "uk", "en"] } });
+    useEngine.setState({
+      ...open,
+      sttError: { them: sttErr("STT_NO_BALANCE"), me: null },
+      settings: { sttProvider: "gladia", sttLanguages: ["ru", "uk", "en"] },
+    });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
   });
@@ -185,7 +193,9 @@ describe("OverlayStatus: transcript and STT errors", () => {
     render(<OverlayStatus send={vi.fn(() => true)} />);
     act(() => void vi.advanceTimersByTime(2000));
     act(() =>
-      useEngine.getState().apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 5 }),
+      useEngine
+        .getState()
+        .apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 5 }),
     );
     expect(screen.getByText("Нет связи с распознаванием, повтор через 5 с…")).toBeTruthy();
   });
@@ -212,7 +222,9 @@ describe("OverlayStatus: transcript and STT errors", () => {
     const observer = new MutationObserver(() => {});
     observer.observe(status, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
     act(() =>
-      useEngine.getState().apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 10 }),
+      useEngine
+        .getState()
+        .apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 10 }),
     );
     for (const r of observer.takeRecords()) {
       if (r.type === "characterData") seen.push(r.oldValue ?? "");
@@ -232,12 +244,12 @@ describe("OverlayStatus: transcript and STT errors", () => {
     });
     const { unmount } = render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(vi.getTimerCount()).toBe(1);
-    act(() =>
-      useEngine.getState().apply({ type: "stt.state", source: "them", state: "live", provider: "soniox" }),
-    );
+    act(() => useEngine.getState().apply({ type: "stt.state", source: "them", state: "live", provider: "soniox" }));
     expect(vi.getTimerCount()).toBe(0);
     act(() =>
-      useEngine.getState().apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 5 }),
+      useEngine
+        .getState()
+        .apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 5 }),
     );
     expect(vi.getTimerCount()).toBe(1);
     unmount();

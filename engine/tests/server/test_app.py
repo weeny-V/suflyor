@@ -149,7 +149,10 @@ async def client(server: EngineServer) -> AsyncIterator[ClientConnection]:
 
 
 async def _next(
-    c: ClientConnection, type_: str, timeout: float = 5, **fields: object
+    c: ClientConnection,
+    type_: str,
+    timeout: float = 5,  # noqa: ASYNC109 - test helper, the value feeds asyncio.timeout
+    **fields: object,
 ) -> dict:
     """Next event of this type (and with these field values)."""
 
@@ -211,7 +214,7 @@ async def test_record_start_stop_emits_saved(client, tmp_path):
     await client.send('{"type":"record.stop"}')
     saved = await _next(client, "record.saved")
     assert Path(saved["path"]).parent == tmp_path
-    assert Path(saved["path"]).exists()
+    assert Path(saved["path"]).exists()  # noqa: ASYNC240 - tiny local check in a test
     assert saved["seconds"] > 0
 
 
@@ -344,9 +347,9 @@ async def _snapshot(c: ClientConnection) -> list[dict]:
     return [json.loads(await asyncio.wait_for(c.recv(), 5)) for _ in range(7)]
 
 
-async def _wait_for(cond, timeout: float = 5) -> None:
+async def _wait_for(cond, timeout: float = 5) -> None:  # noqa: ASYNC109 - test helper, the value feeds asyncio.timeout
     async with asyncio.timeout(timeout):
-        while not cond():
+        while not cond():  # noqa: ASYNC110 - polls a plain callable, there is no event to await
             await asyncio.sleep(0.01)
 
 

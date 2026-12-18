@@ -3,13 +3,7 @@ import type { SttProvider } from "../../lib/ws/protocol";
 import { providerNames, strings } from "../../ui/strings";
 
 /** Radio group for the provider. */
-export function ProviderPicker({
-  value,
-  onChange,
-}: {
-  value: SttProvider;
-  onChange: (p: SttProvider) => void;
-}) {
+export function ProviderPicker({ value, onChange }: { value: SttProvider; onChange: (p: SttProvider) => void }) {
   return (
     <div role="radiogroup" aria-label={strings.sttProviderLabel} className="providers">
       {(Object.keys(providerNames) as SttProvider[]).map((p) => (

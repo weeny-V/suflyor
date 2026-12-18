@@ -14,13 +14,7 @@ export function SttSection({ send }: { send: (cmd: Command) => boolean }) {
 
   if (!received.keys || !received.settings) return <p>{strings.connecting}</p>;
   if (pinned || !keys[settings.sttProvider]) {
-    return (
-      <FirstRun
-        send={send}
-        onPin={() => setPinned(true)}
-        onDone={() => setPinned(false)}
-      />
-    );
+    return <FirstRun send={send} onPin={() => setPinned(true)} onDone={() => setPinned(false)} />;
   }
   return <SttSettings send={send} />;
 }

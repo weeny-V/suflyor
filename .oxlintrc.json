@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "typescript/no-explicit-any": "error",
+    "no-unused-vars": "error"
+  },
+  "ignorePatterns": [
+    "app/dist/**",
+    "app/lib/ws/protocol.ts",
+    "src-tauri/**",
+    "engine/**",
+    "node_modules/**",
+    "docs/**",
+    "protocol/**"
+  ]
+}
