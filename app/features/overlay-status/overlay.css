@@ -59,6 +59,10 @@ button {
   color: inherit;
   font: inherit;
 }
+/* a direct child of the column: it must not take the free height like the row buttons */
+.configure {
+  flex: 0 0 auto;
+}
 button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.26);
 }

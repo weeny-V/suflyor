@@ -30,6 +30,8 @@ NO_FRAMES_S = 0.3
 SILENCE_TIMEOUT_S = 10.0
 FLOOR_DB = -120.0
 
+PcmListener = Callable[[np.ndarray, float], None]
+
 
 class AudioSink(Protocol):
     def level(self, db: float) -> None: ...
@@ -62,6 +64,10 @@ class AudioService:
         self._announced = False
         self._resampler: Mono16kStream | None = None
         self._resampler_fmt: tuple[int, int] | None = None
+        self._listeners: list[PcmListener] = []
+        # listeners get their own converter: a recording flushes and resets its one
+        self._listen_resampler: Mono16kStream | None = None
+        self._listen_fmt: tuple[int, int] | None = None
         self._last_frame = 0.0
         self._last_level = float("-inf")
         self._last_db: float | None = None  # last level sent to the UI
@@ -75,6 +81,10 @@ class AudioService:
     @property
     def record_seconds(self) -> float:
         return self._recorder.seconds if self._recorder.recording else 0.0
+
+    def add_pcm_listener(self, cb: PcmListener) -> None:
+        """`cb(pcm, now)` gets 16 kHz mono int16 audio and its arrival time while capturing."""
+        self._listeners.append(cb)
 
     async def start(self) -> None:
         if self._task is not None:
@@ -179,6 +189,7 @@ class AudioService:
                 log.exception("audio source failed")
             finally:
                 self._active = False
+                self._flush_listeners()
                 await source.close()
             await asyncio.sleep(self._restart_delay_s)
 
@@ -196,6 +207,8 @@ class AudioService:
         self._device = source.device_name
         self._resampler = None
         self._resampler_fmt = None
+        self._listen_resampler = None
+        self._listen_fmt = None
         self._last_frame = now
         self._watchdog.reset(now)
         self._active = True
@@ -215,10 +228,12 @@ class AudioService:
         db = rms_dbfs(chunk.samples)
         self._watchdog.feed(db, now)
         self._emit_level(db, now)
-        if not self._recorder.recording:
-            return
         channels = chunk.samples.shape[1] if chunk.samples.ndim == 2 else 1
         fmt = (chunk.rate, channels)
+        if self._listeners:
+            self._feed_listeners(chunk, fmt, now)
+        if not self._recorder.recording:
+            return
         if self._resampler is None or self._resampler_fmt != fmt:
             self._resampler = Mono16kStream(chunk.rate, channels)
             self._resampler_fmt = fmt
@@ -226,6 +241,31 @@ class AudioService:
         self._pad_recording(now - duration)
         self._write(self._resampler.process(chunk.samples))
         self._rec_cursor = max(self._rec_cursor, now)
+
+    def _feed_listeners(
+        self, chunk: AudioChunk, fmt: tuple[int, int], now: float
+    ) -> None:
+        if self._listen_resampler is None or self._listen_fmt != fmt:
+            self._listen_resampler = Mono16kStream(*fmt)
+            self._listen_fmt = fmt
+        self._deliver(self._listen_resampler.process(chunk.samples), now)
+
+    def _flush_listeners(self) -> None:
+        """Hand out the resampler's held-back tail (~20-40 ms) when a capture segment ends."""
+        if self._listen_resampler is not None:
+            tail = self._listen_resampler.flush()
+            self._listen_resampler = None
+            self._listen_fmt = None
+            self._deliver(tail, self._clock())
+
+    def _deliver(self, pcm: np.ndarray, now: float) -> None:
+        if not len(pcm):
+            return
+        for cb in self._listeners:
+            try:
+                cb(pcm, now)
+            except Exception:
+                log.exception("pcm listener failed")
 
     def _emit_level(self, db: float, now: float) -> None:
         if now - self._last_level >= LEVEL_INTERVAL_S:

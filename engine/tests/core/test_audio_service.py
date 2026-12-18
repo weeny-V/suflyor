@@ -398,3 +398,67 @@ async def test_no_device_drops_the_meter_to_floor_once(tmp_path: Path):
     await svc.stop()
     assert sink.levels[0] > -120.0  # the last real level before the device went away
     assert sink.levels[1:] == [-120.0]
+
+
+async def test_pcm_listener_gets_16k_mono(tmp_path: Path):
+    clock = Clock()
+    src = ClockedSource("Колонки", clock, 10, 0.1, 4800, 48000)  # 1 s, 48 kHz stereo
+    svc, _ = make(tmp_path, lambda: src, clock)
+    got: list[tuple[np.ndarray, float]] = []
+    svc.add_pcm_listener(lambda pcm, now: got.append((pcm, now)))
+    await svc.start()
+    await until(lambda: src.done)
+    await svc.stop()
+    assert got and all(p.dtype == np.int16 and p.ndim == 1 for p, _ in got)
+    total = sum(len(p) for p, _ in got)
+    assert abs(total - 16000) <= 160  # duration matches within 10 ms
+    assert got[-1][1] == clock.t  # arrival time of the chunk
+    steady = [p for p, _ in got[1:-1]]  # skip filter warm-up and the flushed tail
+    assert steady and all((np.abs(p.astype(int) - 3277) <= 2).all() for p in steady)
+
+
+async def test_pcm_listener_without_recording(tmp_path: Path):
+    clock = Clock()
+    svc, _ = make(tmp_path, lambda: FakeAudioSource("Колонки", [chunk()] * 10), clock)
+    got: list[np.ndarray] = []
+    svc.add_pcm_listener(lambda pcm, now: got.append(pcm))
+    await svc.start()
+    await until(lambda: bool(got))
+    assert not svc.recording
+    await svc.stop()
+    assert abs(sum(len(p) for p in got) - 1600) <= 160  # 100 ms of audio
+    assert list(tmp_path.iterdir()) == []  # nothing written to disk
+
+
+async def test_pcm_listener_and_recording_both_get_audio(tmp_path: Path):
+    clock = Clock()
+    src = ClockedSource("Колонки", clock, 10, 0.1, 4800, 48000)
+    src.go.clear()
+    svc, _ = make(tmp_path, lambda: src, clock)
+    got: list[np.ndarray] = []
+    svc.add_pcm_listener(lambda pcm, now: got.append(pcm))
+    await svc.start_recording(None)
+    src.go.set()
+    await until(lambda: src.done)
+    result = svc.stop_recording()
+    assert abs(result.seconds - 1.0) <= 0.1
+    await svc.stop()
+    assert abs(sum(len(p) for p in got) - 16000) <= 160
+
+
+async def test_failing_pcm_listener_does_not_stop_capture(tmp_path: Path):
+    clock = Clock()
+    src = ClockedSource("Колонки", clock, 5, 0.1, 4800, 48000)
+    svc, sink = make(tmp_path, lambda: src, clock)
+    good: list[np.ndarray] = []
+
+    def bad(pcm: np.ndarray, now: float) -> None:
+        raise RuntimeError("listener bug")
+
+    svc.add_pcm_listener(bad)
+    svc.add_pcm_listener(lambda pcm, now: good.append(pcm))
+    await svc.start()
+    await until(lambda: src.done)
+    await svc.stop()
+    assert len(good) >= 4
+    assert sink.states[0] == (True, "Колонки")

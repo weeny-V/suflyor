@@ -1,11 +1,15 @@
 import { createRoot } from "react-dom/client";
+import { startEngine } from "../../features/engine/start";
+import { SttSection } from "../../features/settings/SttSection";
 import { quitApp } from "../../lib/tauri/engine";
 import { strings } from "../../ui/strings";
+
+const { client } = startEngine();
 
 createRoot(document.getElementById("root")!).render(
   <main style={{ fontFamily: "'Segoe UI', system-ui, sans-serif", padding: 24 }}>
     <h1>{strings.mainTitle}</h1>
-    <p>{strings.mainPlaceholder}</p>
+    <SttSection send={(cmd) => client.send(cmd)} />
     <h2>{strings.hotkeysTitle}</h2>
     <table>
       <tbody>
