@@ -19,7 +19,10 @@ def _default_loopback() -> dict[str, Any]:
     """Info of the loopback twin of the default output device, or NoDevice."""
     import pyaudiowpatch as pyaudio  # pyright: ignore[reportMissingImports]
 
-    pa = pyaudio.PyAudio()
+    try:
+        pa = pyaudio.PyAudio()
+    except OSError as e:
+        raise NoDevice(str(e)) from e
     try:
         return dict(pa.get_default_wasapi_loopback())
     except (OSError, LookupError) as e:
@@ -30,7 +33,8 @@ def _default_loopback() -> dict[str, Any]:
 
 class WasapiLoopbackSource:
     def __init__(self, block_s: float = BLOCK_S, poll_s: float = DEVICE_POLL_S) -> None:
-        self.device_name: str | None = None
+        self._info = _default_loopback()  # raises NoDevice: the factory reports it
+        self.device_name: str | None = str(self._info["name"])
         self._block_s = block_s
         self._poll_s = poll_s
         self._pa: Any = None
@@ -39,7 +43,7 @@ class WasapiLoopbackSource:
     async def chunks(self) -> AsyncIterator[AudioChunk]:
         import pyaudiowpatch as pyaudio  # pyright: ignore[reportMissingImports]
 
-        info = _default_loopback()
+        info = self._info
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[AudioChunk] = asyncio.Queue()
         channels = int(info["maxInputChannels"])
@@ -50,8 +54,8 @@ class WasapiLoopbackSource:
             loop.call_soon_threadsafe(queue.put_nowait, AudioChunk(block, rate))
             return None, pyaudio.paContinue
 
-        self._pa = pyaudio.PyAudio()
         try:
+            self._pa = pyaudio.PyAudio()
             self._stream = self._pa.open(
                 format=pyaudio.paFloat32,
                 channels=channels,
@@ -64,7 +68,6 @@ class WasapiLoopbackSource:
         except OSError as e:
             await self.close()
             raise NoDevice(str(e)) from e
-        self.device_name = str(info["name"])
 
         next_check = loop.time() + self._poll_s
         try:
