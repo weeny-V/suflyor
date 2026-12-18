@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -655,13 +656,14 @@ async def test_history_keeps_last_20():
 # --- the speech timeline follows the wall clock -----------------------
 
 
-async def run_cycles(rig: Rig, cycles: int) -> None:
-    """Cycles of 2 s with 1 s of audio in 100 ms frames, ticks every 0.25 s. In even
-    cycles the frames all come 250 ms late; in odd ones the source stalls for 0.45 s
-    and delivers the missed frames in a burst: late frames, with a tick before them."""
-    for n in range(cycles):
+async def run_cycles(rig: Rig, cycles: int, pattern: str) -> None:
+    """Cycles of 2 s: 1 s of audio in 100 ms frames, then 1 s without frames, ticks every
+    0.25 s. Pattern "late": all frames come 250 ms late (the clock must not lose them).
+    Pattern "burst": the source stalls for 0.45 s and delivers the missed frames in a
+    burst, after a tick has padded silence for them (the clock must not count them twice)."""
+    for _ in range(cycles):
         t = round(rig.clock.t * 1000)
-        if n % 2 == 0:
+        if pattern == "late":
             due = [100 * (k + 1) + 250 for k in range(10)]
         else:
             due = [100, 200, 300] + [750] * 4 + [800, 900, 1000]
@@ -676,30 +678,133 @@ async def run_cycles(rig: Rig, cycles: int) -> None:
         await settle()
 
 
+async def steady(rig: Rig, seconds: float, jitter_ms: Callable[[], int] | None = None):
+    """Frames of 100 ms that arrive on time (or `jitter_ms` late, never out of order),
+    ticks every 0.25 s; the clock moves in 10 ms steps."""
+    start = round(rig.clock.t * 1000)
+    end = start + round(seconds * 1000)
+    arrivals = []  # (arrival ms, frame)
+    k = 1
+    last = start
+    while start + k * 100 <= end:
+        last = max(last, start + k * 100 + (jitter_ms() if jitter_ms else 0))
+        arrivals.append(last)
+        k += 1
+    i = 0
+    for ms in range(start + 10, end + 1, 10):
+        rig.clock.t = ms / 1000
+        while i < len(arrivals) and arrivals[i] <= ms:
+            rig.svc.feed(pcm(0.1, 3), rig.clock.t)
+            i += 1
+        if ms % 250 == 0:
+            await rig.svc.tick(rig.clock.t)
+        if ms % 1000 == 0:
+            await asyncio.sleep(0)
+    await settle()
+
+
+async def stall(rig: Rig, seconds: float) -> None:
+    """The source delivers nothing for `seconds` (ticks go on), then all the frames it
+    held back at once."""
+    for _ in range(round(seconds / 0.25)):
+        rig.clock.advance(0.25)
+        await rig.svc.tick(rig.clock.t)
+        await asyncio.sleep(0)
+    for _ in range(round(seconds / 0.1)):
+        rig.svc.feed(pcm(0.1, 3), rig.clock.t)
+    await settle()
+
+
+async def final_latency(rig: Rig, stream: FakeSttStream) -> int:
+    """The last audio is in; the provider recognises it 0.4 s later."""
+    await until(lambda: len(stream.sent) > 0)
+    await settle()
+    # the provider's clock at the end of speech
+    spoken_ms = round(len(stream.sent) / 32)
+    rig.clock.advance(0.4)
+    stream.push(SttUpdate("Раз", "", "ru", spoken_ms))
+    stream.push(SttEndpoint())
+    await until(lambda: len(rig.sink.finals) >= 1)
+    return rig.sink.latencies[-1]
+
+
 async def test_timeline_does_not_drift_after_many_silences():
+    # late frames: the stream's samples must keep pace with the wall clock. (After a
+    # burst the stream holds more samples than the wall has seconds; that is made up by
+    # the offset, which the latency tests below check.)
     rig = make()
     await rig.svc.start()
     stream = await live(rig)
-    await run_cycles(rig, 100)
+    await run_cycles(rig, 100, "late")
     await settle()
     assert abs(len(stream.sent) / BYTES_PER_S - rig.clock.t) <= 0.35
     await rig.svc.stop()
 
 
-async def test_latency_is_not_understated_after_silences():
+@pytest.mark.parametrize("pattern", ["late", "burst"])
+async def test_latency_is_not_understated_after_silences(pattern: str):
     rig = make()
     await rig.svc.start()
     stream = await live(rig)
-    await run_cycles(rig, 50)
+    await run_cycles(rig, 50, pattern)
     rig.clock.advance(0.1)
     rig.svc.feed(pcm(0.1, 3), rig.clock.t)  # the last words of the utterance
+    assert 250 <= await final_latency(rig, stream) <= 750
+    await rig.svc.stop()
+
+
+@pytest.mark.parametrize("stall_s", [1.0, 2.0])
+async def test_stall_does_not_leave_the_clock_ahead(stall_s: float):
+    rig = make()
+    await rig.svc.start()
+    stream = await live(rig)
+    await steady(rig, 5.0)
+    await stall(rig, stall_s)
+    await steady(rig, 300.0)  # minutes of ordinary frames behind it
+    assert 250 <= await final_latency(rig, stream) <= 750
+    await rig.svc.stop()
+
+
+async def test_frame_jitter_keeps_the_latency_right():
+    rig = make()
+    await rig.svc.start()
+    stream = await live(rig)
+    rng = random.Random(7)
+    await steady(rig, 300.0, jitter_ms=lambda: rng.randrange(0, 90))
+    assert 250 <= await final_latency(rig, stream) <= 750
+    await rig.svc.stop()
+
+
+async def test_stall_while_reconnecting_keeps_the_latency_right():
+    conn = FakeSttConnector()
+    rig = make(conn)
+    await rig.svc.start()
+    first = await live(rig)
+    await steady(rig, 5.0)
+    conn.gate = asyncio.Event()  # the next connection hangs in the handshake
+    first.fail(SttError("network"))
+    await until(lambda: "reconnecting" in rig.sink.state_names)
+    await steady(rig, 2.0)
+    await stall(rig, 2.0)
+    await steady(rig, 4.0)
+    conn.gate.set()
+    second = await live(rig, 2)
+    await steady(rig, 60.0)
+    assert 250 <= await final_latency(rig, second) <= 750
+    await rig.svc.stop()
+
+
+async def test_no_utterance_starts_before_the_session():
+    rig = make()
+    await rig.svc.start()
+    stream = await live(rig)
+    rig.clock.advance(0.05)
+    rig.svc.feed(pcm(0.1, 3), rig.clock.t)  # captured partly before listening began
     await settle()
-    spoken_ms = round(len(stream.sent) / 32)  # the provider's clock at their end
-    rig.clock.advance(0.4)
-    stream.push(SttUpdate("Раз", "", "ru", spoken_ms))
+    stream.push(SttUpdate("Раз", "", "ru", 100, 0))
     stream.push(SttEndpoint())
     await until(lambda: len(rig.sink.finals) == 1)
-    assert 250 <= rig.sink.latencies[0] <= 750
+    assert rig.sink.finals[0].start_ms >= 0 and rig.sink.finals[0].end_ms >= 0
     await rig.svc.stop()
 
 
