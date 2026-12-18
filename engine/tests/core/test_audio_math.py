@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 
 from suflyor_engine.core.audio_math import rms_dbfs, to_mono_16k
@@ -21,3 +23,14 @@ def test_to_mono_16k_from_48k_stereo():
 def test_to_mono_16k_from_44100_six_channels():
     out = to_mono_16k(np.full((44100, 6), 0.5, np.float32), 44100)
     assert abs(len(out) - 16000) <= 16 and abs(int(out[8000]) - 16384) < 200
+
+
+def test_rms_nan_is_floor():
+    assert rms_dbfs(np.full(100, np.nan, np.float32)) == -120.0
+
+
+def test_to_mono_16k_nan_becomes_zero():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        out = to_mono_16k(np.full(16000, np.nan, np.float32), 16000)
+    assert out.dtype == np.int16 and not out.any()
