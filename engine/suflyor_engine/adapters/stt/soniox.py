@@ -17,6 +17,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import (
     ConnectionClosed,
     ConnectionClosedOK,
+    InvalidHeader,
     InvalidStatus,
     WebSocketException,
 )
@@ -170,6 +171,7 @@ class SonioxStream:
 
 async def connect_soniox(key: str, *, url: str = SONIOX_WS_URL) -> SonioxStream:
     """Open a stream and send the config. Raises SttError; the key never appears in it."""
+    ws: ClientConnection | None = None
     try:
         ws = await connect(
             url,
@@ -179,6 +181,10 @@ async def connect_soniox(key: str, *, url: str = SONIOX_WS_URL) -> SonioxStream:
             max_size=None,
             logger=_ws_log,
         )
+    except (UnicodeError, InvalidHeader):
+        # A non-ASCII key cannot be put in a header and can never be valid; the
+        # exception carries the key, so it is dropped (ws stays None).
+        pass
     except InvalidStatus as exc:
         status = exc.response.status_code
         raise SttError(
@@ -188,6 +194,9 @@ async def connect_soniox(key: str, *, url: str = SONIOX_WS_URL) -> SonioxStream:
         raise SttError("network", f"cannot connect: {type(exc).__name__}") from None
     except WebSocketException as exc:  # other handshake errors; text kept ours
         raise SttError("network", f"cannot connect: {type(exc).__name__}") from None
+    if ws is None:
+        # Raised outside the except block: no key-bearing __context__ is kept.
+        raise SttError("bad_key", "key rejected: not ASCII")
     try:
         await ws.send(json.dumps(SONIOX_CONFIG))
     except BaseException:
@@ -204,6 +213,7 @@ async def check_soniox_key(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> None:
     """Return normally if the key is accepted; raise SttError otherwise."""
+    resp: httpx.Response | None = None
     try:
         async with httpx.AsyncClient(
             timeout=HTTP_TIMEOUT_S, transport=transport
@@ -211,8 +221,12 @@ async def check_soniox_key(
             resp = await client.get(
                 f"{base}/models", headers={"Authorization": f"Bearer {key}"}
             )
+    except UnicodeError:
+        pass
     except httpx.HTTPError as exc:
         raise SttError("network", f"key check failed: {type(exc).__name__}") from None
+    if resp is None:
+        raise SttError("bad_key", "key rejected: not ASCII")
     if resp.is_success:
         return
     raise SttError(

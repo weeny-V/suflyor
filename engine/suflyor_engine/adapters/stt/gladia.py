@@ -137,6 +137,7 @@ async def _init_session(
     key: str, api: str, transport: httpx.AsyncBaseTransport | None
 ) -> str:
     """POST /live and return the WebSocket URL (a secret: never log it)."""
+    resp: httpx.Response | None = None
     try:
         async with httpx.AsyncClient(
             timeout=HTTP_TIMEOUT_S, transport=transport
@@ -144,8 +145,16 @@ async def _init_session(
             resp = await client.post(
                 f"{api}/live", headers={"x-gladia-key": key}, json=GLADIA_INIT_BODY
             )
+    except ValueError:
+        # Header encoding fails (UnicodeEncodeError) for a non-ASCII key, which can never
+        # be valid. The exception carries the key, so it is dropped (resp stays None).
+        pass
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise SttError("network", f"init failed: {type(exc).__name__}") from None
+    if resp is None:
+        # Raised outside the except block so the key-bearing exception is not even
+        # kept as __context__.
+        raise SttError("bad_key", "key rejected: not ASCII")
     if not resp.is_success:
         raise SttError(
             _kind_for_status(resp.status_code), f"init: HTTP {resp.status_code}"

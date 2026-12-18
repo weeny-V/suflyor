@@ -294,3 +294,18 @@ async def test_key_not_in_logs(caplog: pytest.LogCaptureFixture) -> None:
     assert KEY not in caplog.text
     assert TOKEN not in caplog.text
     assert "secret words" not in caplog.text
+
+
+async def test_non_ascii_key_is_bad_key_without_leak() -> None:
+    bad = "абв-key"
+    for call in (connect_gladia, check_gladia_key):
+        with pytest.raises(SttError) as info:
+            await call(bad, transport=init_transport("ws://127.0.0.1:1/x"))
+        err = info.value
+        assert err.kind == "bad_key"
+        assert bad not in str(err) and bad not in err.debug
+        assert (
+            err.__cause__ is None
+            and err.__context__ is None
+            or (bad not in repr(err.__cause__) and bad not in repr(err.__context__))
+        )

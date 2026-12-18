@@ -342,3 +342,23 @@ async def test_key_not_in_logs(caplog: pytest.LogCaptureFixture) -> None:
         assert KEY not in str(err) and KEY not in err.debug
     assert KEY not in caplog.text
     assert "secret words" not in caplog.text
+
+
+async def test_non_ascii_key_is_bad_key_without_leak() -> None:
+    bad = "абв-key"
+    errors: list[SttError] = []
+
+    async def scenario(ws: ServerConnection, seen: Seen) -> None:
+        await ws.wait_closed()
+
+    async with soniox_server(scenario) as (url, _):
+        with pytest.raises(SttError) as info:
+            await connect_soniox(bad, url=url)
+    errors.append(info.value)
+    with pytest.raises(SttError) as info2:
+        await check_soniox_key(bad, transport=_mock(200))
+    errors.append(info2.value)
+    for err in errors:
+        assert err.kind == "bad_key"
+        assert bad not in str(err) and bad not in err.debug
+        assert err.__cause__ is None and err.__context__ is None
