@@ -1,0 +1,27 @@
+[package]
+name = "suflyor"
+version = "0.1.0"
+description = "Суфлёр: невидимые для захвата экрана подсказки во время созвонов"
+edition = "2021"
+publish = false
+
+[lib]
+name = "suflyor_lib"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-log = "2"
+tauri-plugin-single-instance = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+rand = "0.9"
+tokio = { version = "1", features = ["time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

@@ -1,0 +1,93 @@
+html,
+body {
+  margin: 0;
+  background: transparent;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  color: #eee;
+  user-select: none;
+}
+/* The cursor is part of a screen share while the overlay is not: any cursor change over
+   the overlay (move, hand, text beam) would show the other side that something is there. */
+html,
+body,
+.overlay,
+.overlay * {
+  cursor: default !important;
+}
+.overlay {
+  box-sizing: border-box;
+  height: 100vh;
+  padding: 0 12px 12px;
+  background: rgba(20, 20, 24, 0.82);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.drag {
+  height: 16px;
+  margin: 0 -12px;
+}
+.device {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+.meter {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.meter-fill {
+  height: 100%;
+  background: #4ade80;
+  transition: width 80ms linear;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+}
+button {
+  flex: 1;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  font: inherit;
+}
+button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.26);
+}
+button:disabled {
+  opacity: 0.4;
+}
+.label {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  color: inherit;
+  font: inherit;
+  user-select: text;
+}
+.label::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+.label:disabled {
+  opacity: 0.4;
+}
+.status {
+  min-height: 1.4em;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+.status.error {
+  color: #fca5a5;
+  opacity: 1;
+}

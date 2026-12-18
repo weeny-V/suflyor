@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Overlay and main windows: core APIs and window dragging. Engine, hotkeys and window state are driven from Rust and need no webview grants.",
+  "windows": ["overlay", "main"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}
