@@ -57,6 +57,7 @@ class AudioService:
         self._task: asyncio.Task[None] | None = None
         self._device: str | None = None  # set while a source is active
         self._active = False
+        self._announced = False
         self._resampler: Mono16kStream | None = None
         self._resampler_fmt: tuple[int, int] | None = None
         self._last_frame = 0.0
@@ -124,9 +125,14 @@ class AudioService:
             except NoDevice:
                 await self._report_no_device()
                 continue
+            except Exception as e:
+                log.exception("cannot create audio source")
+                await self._report_no_device(f"cannot create audio source: {e!r}")
+                continue
             self._begin(source)
             try:
                 async for chunk in source.chunks():
+                    self._announce(source)
                     self._on_chunk(chunk)
                 # source ended on its own: stay idle, tick() keeps time-based state going
                 await asyncio.Event().wait()
@@ -143,8 +149,10 @@ class AudioService:
                 await source.close()
             await asyncio.sleep(self._restart_delay_s)
 
-    async def _report_no_device(self) -> None:
-        self._sink.error("AUDIO_NO_DEVICE", {}, "no WASAPI loopback device available")
+    async def _report_no_device(
+        self, debug: str = "no WASAPI loopback device available"
+    ) -> None:
+        self._sink.error("AUDIO_NO_DEVICE", {}, debug)
         await asyncio.sleep(self._no_device_retry_s)
 
     def _begin(self, source: AudioSource) -> None:
@@ -155,7 +163,15 @@ class AudioService:
         self._last_frame = now
         self._watchdog.reset(now)
         self._active = True
-        self._sink.state(True, source.device_name)
+        self._announced = False
+        self._announce(source)
+
+    def _announce(self, source: AudioSource) -> None:
+        """Report the running state once the device name is known (never with None)."""
+        if not self._announced and source.device_name is not None:
+            self._announced = True
+            self._device = source.device_name
+            self._sink.state(True, source.device_name)
 
     def _on_chunk(self, chunk: AudioChunk) -> None:
         now = self._clock()

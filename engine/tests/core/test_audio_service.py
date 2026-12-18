@@ -222,3 +222,60 @@ async def test_stop_reports_not_running(tmp_path: Path):
     await until(lambda: bool(sink.states))
     await svc.stop()
     assert sink.states[-1] == (False, None)
+
+
+class LateNameSource(FakeAudioSource):
+    """Like the real adapter used to be: name known only once chunks() runs."""
+
+    def __init__(self) -> None:
+        super().__init__("Наушники", [chunk()])
+        self.device_name = None
+
+    async def chunks(self) -> AsyncIterator[AudioChunk]:
+        self.device_name = "Наушники"
+        async for c in super().chunks():
+            yield c
+
+
+async def test_never_reports_running_without_device_name(tmp_path: Path):
+    clock = Clock()
+    svc, sink = make(tmp_path, lambda: LateNameSource(), clock)
+    await svc.start()
+    await until(lambda: bool(sink.states))
+    assert sink.states == [(True, "Наушники")]
+    await svc.stop()
+
+
+async def test_no_device_emits_no_running_state(tmp_path: Path):
+    clock = Clock()
+    calls = []
+
+    def factory() -> AudioSource:
+        calls.append(1)
+        if len(calls) < 3:
+            raise NoDevice()
+        return FakeAudioSource("Колонки", [chunk()])
+
+    svc, sink = make(tmp_path, factory, clock)
+    await svc.start()
+    await until(lambda: bool(sink.states))
+    assert [e.code for e in sink.errors] == ["AUDIO_NO_DEVICE"] * 2
+    assert sink.states == [(True, "Колонки")]
+    await svc.stop()
+
+
+async def test_factory_crash_is_reported_and_retried(tmp_path: Path):
+    clock = Clock()
+    calls = []
+
+    def factory() -> AudioSource:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return FakeAudioSource("Колонки", [chunk()])
+
+    svc, sink = make(tmp_path, factory, clock)
+    await svc.start()
+    await until(lambda: bool(sink.states))
+    assert sink.errors[0].code == "AUDIO_NO_DEVICE" and "boom" in sink.errors[0].debug
+    await svc.stop()
