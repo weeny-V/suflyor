@@ -12,6 +12,11 @@ export function quitApp(): Promise<void> {
   return invoke("quit_app");
 }
 
+/** Shows the main window, e.g. from the overlay's «Настроить». */
+export function openMainWindow(): Promise<void> {
+  return invoke("open_main_window");
+}
+
 /** Subscribes to `engine://status`; returns a synchronous unsubscribe. */
 export function onEngineStatus(cb: (s: EngineStatus) => void): () => void {
   let stopped = false;

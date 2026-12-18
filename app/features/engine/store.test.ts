@@ -226,11 +226,43 @@ describe("reduce: transcript and stt", () => {
     });
   });
 
-  test("keys.state and settings.state are stored; keys.checked changes nothing", () => {
+  test("keys.state and settings.state are stored", () => {
     let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false });
     s = reduce(s, { type: "settings.state", stt_provider: "gladia" });
     expect(s.keys).toEqual({ soniox: true, gladia: false });
     expect(s.settings.sttProvider).toBe("gladia");
-    expect(reduce(s, { type: "keys.checked", provider: "soniox", ok: true })).toBe(s);
+  });
+
+  test("received flags turn on with the first keys.state / settings.state", () => {
+    expect(initialView.received).toEqual({ keys: false, settings: false });
+    let s = reduce(initialView, { type: "keys.state", soniox: false, gladia: false });
+    expect(s.received).toEqual({ keys: true, settings: false });
+    s = reduce(s, { type: "settings.state", stt_provider: "soniox" });
+    expect(s.received).toEqual({ keys: true, settings: true });
+  });
+
+  test("keys.checked is stored as keyCheck", () => {
+    expect(initialView.keyCheck).toBeNull();
+    let s = reduce(initialView, { type: "keys.checked", provider: "soniox", ok: true });
+    expect(s.keyCheck).toEqual({ provider: "soniox", ok: true });
+    s = reduce(s, { type: "keys.checked", provider: "gladia", ok: false, code: "STT_BAD_KEY" });
+    expect(s.keyCheck).toEqual({ provider: "gladia", ok: false, code: "STT_BAD_KEY" });
+  });
+
+  test("keys.state clears keyCheck only when the key of that provider changed", () => {
+    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false });
+    s = reduce(s, { type: "keys.checked", provider: "soniox", ok: true });
+    expect(reduce(s, { type: "keys.state", soniox: true, gladia: true }).keyCheck).toEqual({
+      provider: "soniox",
+      ok: true,
+    });
+    expect(reduce(s, { type: "keys.state", soniox: false, gladia: false }).keyCheck).toBeNull();
+  });
+
+  test("clearKeyCheck action drops the result", async () => {
+    const { useEngine } = await import("./store");
+    useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: true });
+    useEngine.getState().clearKeyCheck();
+    expect(useEngine.getState().keyCheck).toBeNull();
   });
 });

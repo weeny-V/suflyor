@@ -3,9 +3,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { initialView, useEngine } from "../engine/store";
 import { OverlayStatus } from "./OverlayStatus";
 
+const { openMainWindow } = vi.hoisted(() => ({ openMainWindow: vi.fn(() => Promise.resolve()) }));
+vi.mock("../../lib/tauri/engine", () => ({ openMainWindow }));
+
 const open = { conn: "open" as const, engine: "ready" as const };
 
-beforeEach(() => useEngine.setState({ ...initialView }));
+beforeEach(() => {
+  useEngine.setState({ ...initialView });
+  openMainWindow.mockClear();
+});
 afterEach(cleanup);
 
 describe("OverlayStatus", () => {
@@ -236,5 +242,24 @@ describe("OverlayStatus: transcript and STT errors", () => {
     expect(vi.getTimerCount()).toBe(1);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test.each(["STT_NO_KEY", "STT_BAD_KEY"] as const)("%s offers «Настроить», which opens the main window", (code) => {
+    useEngine.setState({ ...open, error: sttErr(code) });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Настроить" }));
+    expect(openMainWindow).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["STT_NO_BALANCE", "STT_NETWORK", "STT_FAILED"] as const)("%s has no «Настроить»", (code) => {
+    useEngine.setState({ ...open, error: sttErr(code) });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.queryByRole("button", { name: "Настроить" })).toBeNull();
+  });
+
+  test("no «Настроить» without an error", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.queryByRole("button", { name: "Настроить" })).toBeNull();
   });
 });

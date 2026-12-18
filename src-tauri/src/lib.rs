@@ -29,7 +29,8 @@ pub fn run() {
         .manage(SharedConn::new(EngineConn::generate()))
         .invoke_handler(tauri::generate_handler![
             engine_conn::engine_connection,
-            windows::quit_app
+            windows::quit_app,
+            windows::open_main_window
         ])
         .setup(move |app| {
             windows::hide_all_from_share_pickers(app.handle());

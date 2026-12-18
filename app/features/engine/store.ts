@@ -33,6 +33,10 @@ export type EngineView = {
   transcript: Record<Source, TranscriptView>;
   keys: { soniox: boolean; gladia: boolean };
   settings: { sttProvider: SttProvider };
+  /** True once the engine has sent the first `keys.state` / `settings.state` of this connection. */
+  received: { keys: boolean; settings: boolean };
+  /** Result of the last «check the key» request; dropped when a new check starts or the key changes. */
+  keyCheck: { provider: SttProvider; ok: boolean; code?: ErrorCode } | null;
 };
 
 export const SILENCE_CLEAR_DB = -50;
@@ -49,6 +53,8 @@ export const initialView: EngineView = {
   transcript: { them: { finals: [], partial: "" }, me: { finals: [], partial: "" } },
   keys: { soniox: false, gladia: false },
   settings: { sttProvider: "soniox" },
+  received: { keys: false, settings: false },
+  keyCheck: null,
 };
 
 function clearIf(error: EngineView["error"], code: ErrorCode): EngineView["error"] {
@@ -112,8 +118,12 @@ export function reduce(s: EngineView, e: Event): EngineView {
     case "error":
       return { ...s, error: e.details ? { code: e.code, details: e.details } : { code: e.code } };
     case "pong":
-    case "keys.checked":
       return s;
+    case "keys.checked": {
+      const keyCheck: NonNullable<EngineView["keyCheck"]> = { provider: e.provider, ok: e.ok };
+      if (e.code !== undefined) keyCheck.code = e.code;
+      return { ...s, keyCheck };
+    }
     case "transcript.partial":
       return { ...s, transcript: { ...s.transcript, [e.source]: { ...s.transcript[e.source], partial: e.text } } };
     case "transcript.final": {
@@ -146,11 +156,13 @@ export function reduce(s: EngineView, e: Event): EngineView {
       return {
         ...s,
         keys,
+        received: { ...s.received, keys: true },
+        keyCheck: s.keyCheck && keys[s.keyCheck.provider] !== s.keys[s.keyCheck.provider] ? null : s.keyCheck,
         error: keys[s.settings.sttProvider] ? clearIf(s.error, "STT_NO_KEY") : s.error,
       };
     }
     case "settings.state":
-      return { ...s, settings: { sttProvider: e.stt_provider } };
+      return { ...s, settings: { sttProvider: e.stt_provider }, received: { ...s.received, settings: true } };
   }
 }
 
@@ -159,6 +171,7 @@ type Actions = {
   setConn: (c: ConnState) => void;
   setEngine: (s: EngineStatus) => void;
   clearNotice: () => void;
+  clearKeyCheck: () => void;
 };
 
 export const useEngine = create<EngineView & Actions>()((set) => ({
@@ -167,4 +180,5 @@ export const useEngine = create<EngineView & Actions>()((set) => ({
   setConn: (conn) => set({ conn }),
   setEngine: (engine) => set({ engine }),
   clearNotice: () => set({ notice: null }),
+  clearKeyCheck: () => set({ keyCheck: null }),
 }));

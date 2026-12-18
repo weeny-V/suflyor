@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { openMainWindow } from "../../lib/tauri/engine";
 import type { Command } from "../../lib/ws/protocol";
 import { LevelMeter } from "../../ui/LevelMeter";
 import { errorText, strings } from "../../ui/strings";
@@ -48,6 +49,8 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   } else if (notice) status = strings[notice];
   else if (record.lastSaved) status = strings.saved(baseName(record.lastSaved));
 
+  const needsSetup = connected && (error?.code === "STT_NO_KEY" || error?.code === "STT_BAD_KEY");
+
   // any user action dismisses the after-restart notice
   const act = (cmd: Command) => {
     clearNotice();
@@ -93,6 +96,11 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
       <div className={isError ? "status error" : "status"} role="status">
         {status}
       </div>
+      {needsSetup && (
+        <button type="button" onClick={() => void openMainWindow()}>
+          {strings.configure}
+        </button>
+      )}
     </div>
   );
 }

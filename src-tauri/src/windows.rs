@@ -175,6 +175,12 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// «Настроить» in the overlay: bring the main window forward.
+#[tauri::command]
+pub fn open_main_window(app: AppHandle) {
+    show_main(&app);
+}
+
 pub fn show_main(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MAIN) else {
         return;

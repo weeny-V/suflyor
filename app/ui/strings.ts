@@ -9,6 +9,7 @@ const PROVIDER_CONSOLE: Record<SttProvider, string> = {
 function providerConsole(p?: SttProvider): string {
   return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.soniox;
 }
+export const providerNames: Record<SttProvider, string> = { soniox: "Soniox", gladia: "Gladia" };
 
 export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   AUDIO_NO_DEVICE: () => "Не нашёл устройство вывода звука. Проверь, что колонки или наушники подключены.",
@@ -27,6 +28,22 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
 };
 
 export const strings = {
+  configure: "Настроить",
+  sttTitle: "Распознавание речи",
+  sttProviderLabel: "Сервис распознавания",
+  sttKeyLabel: "Ключ API",
+  sttKeyConsole: (provider: SttProvider) => `Ключ берётся в консоли ${providerConsole(provider)}`,
+  sttKeySave: "Сохранить ключ",
+  sttKeySaved: "Ключ сохранён",
+  sttKeyMissing: "Ключа нет",
+  sttKeyCheck: "Проверить ключ",
+  sttKeyWorks: "Ключ работает",
+  sttKeyDelete: "Удалить ключ",
+  wizardTitle: "Первый запуск: подключи распознавание речи",
+  wizardCheck: "Проверить",
+  wizardStep2: "Включи любое видео",
+  wizardStep2Hint: "Полоска ниже должна двигаться, пока звук идёт. Так ты увидишь, что Суфлёр слышит созвон.",
+  wizardDone: "Готово",
   sttReconnecting: (seconds: number) => `Нет связи с распознаванием, повтор через ${seconds} с…`,
   sttRetrySuffix: (seconds: number) => ` Повтор через ${seconds} с…`,
   engineRestarting: "Движок перезапускается…",
@@ -47,7 +64,6 @@ export const strings = {
   recordingInterrupted: "Движок перезапустился — запись прервана, начни заново.",
   listeningInterrupted: "Движок перезапустился — прослушивание остановлено.",
   mainTitle: "Суфлёр",
-  mainPlaceholder: "Профили и настройки появятся на следующих этапах",
   overlayTitle: "Суфлёр — оверлей",
   hotkeysTitle: "Горячие клавиши",
   // keep in step with src-tauri/src/hotkeys.rs
