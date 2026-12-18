@@ -1,0 +1,750 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Callable, Sequence
+from typing import Any
+
+import httpx2
+import pytest
+
+from suflyor_engine.adapters.llm import claude
+from suflyor_engine.adapters.llm.claude import ClaudeClient
+from suflyor_engine.core.llm_types import (
+    DEFAULT_MODELS,
+    ImagePart,
+    LlmClient,
+    LlmError,
+    LlmErrorKind,
+    LlmModel,
+    LlmUsage,
+    Prompt,
+    TextPart,
+)
+
+KEY = "sk-ant-secret-key-123"
+SONNET, OPUS, HAIKU = DEFAULT_MODELS
+PROMPT = Prompt(
+    system="SYSTEM-TEXT",
+    stable=(TextPart("FILE-TEXT"), ImagePart("image/png", b"\x89PNG")),
+    volatile="QUESTION-TEXT",
+)
+SCHEMA = {
+    "type": "object",
+    "properties": {"kind": {"type": "string"}},
+    "required": ["kind"],
+    "additionalProperties": False,
+}
+
+Event = tuple[str, dict[str, Any]]
+Handler = Callable[[httpx2.Request], httpx2.Response]
+
+
+class Body(httpx2.AsyncByteStream):
+    """A response body: chunks, then an optional error or an endless wait."""
+
+    def __init__(
+        self, chunks: Sequence[bytes], *, error: Exception | None = None, hang=False
+    ) -> None:
+        self._chunks = chunks
+        self._error = error
+        self._hang = hang
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for chunk in self._chunks:
+            yield chunk
+        if self._error is not None:
+            raise self._error
+        if self._hang:
+            await asyncio.Event().wait()
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class Api:
+    """Stands in for the Claude API: records requests, answers with `handler`."""
+
+    def __init__(self, handler: Handler) -> None:
+        self._handler = handler
+        self.requests: list[httpx2.Request] = []
+        self.http_clients: list[httpx2.AsyncClient] = []
+        self.client = ClaudeClient(self._http_client)
+
+    def _http_client(self) -> httpx2.AsyncClient:
+        http = httpx2.AsyncClient(transport=httpx2.MockTransport(self._handle))
+        self.http_clients.append(http)
+        return http
+
+    def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        return self._handler(request)
+
+    @property
+    def body(self) -> dict[str, Any]:
+        return json.loads(self.requests[-1].content)
+
+
+def message(**over: Any) -> dict[str, Any]:
+    return {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-5-5",
+        "content": [],
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": 7,
+            "cache_read_input_tokens": 900,
+            "cache_creation_input_tokens": 30,
+            "output_tokens": 1,
+        },
+        **over,
+    }
+
+
+START: Event = ("message_start", {"message": message()})
+
+
+def block(index: int, content: dict[str, Any], *deltas: dict[str, Any]) -> list[Event]:
+    return [
+        ("content_block_start", {"index": index, "content_block": content}),
+        *(("content_block_delta", {"index": index, "delta": d}) for d in deltas),
+        ("content_block_stop", {"index": index}),
+    ]
+
+
+def text_block(*texts: str, index: int = 0) -> list[Event]:
+    deltas = [{"type": "text_delta", "text": t} for t in texts]
+    return block(index, {"type": "text", "text": ""}, *deltas)
+
+
+def ending(stop_reason: str = "end_turn") -> list[Event]:
+    delta = {"stop_reason": stop_reason, "stop_sequence": None}
+    return [
+        ("message_delta", {"delta": delta, "usage": {"output_tokens": 42}}),
+        ("message_stop", {}),
+    ]
+
+
+def sse(events: Sequence[Event]) -> bytes:
+    return b"".join(
+        f"event: {name}\ndata: {json.dumps({'type': name, **data})}\n\n".encode()
+        for name, data in events
+    )
+
+
+def stream_response(body: Body) -> httpx2.Response:
+    headers = {"content-type": "text/event-stream", "request-id": "req_42"}
+    return httpx2.Response(200, headers=headers, stream=body)
+
+
+def streaming(events: Sequence[Event]) -> Api:
+    return Api(lambda _: stream_response(Body([sse(events)])))
+
+
+def replying(payload: dict[str, Any], status: int = 200) -> Api:
+    headers = {"request-id": "req_42"}
+    return Api(lambda _: httpx2.Response(status, headers=headers, json=payload))
+
+
+def error_body(error_type: str, code: str | None = None) -> dict[str, Any]:
+    error: dict[str, Any] = {"type": error_type, "message": "SERVER-MESSAGE"}
+    if code is not None:
+        error["details"] = {"error_code": code}
+    return {"type": "error", "error": error}
+
+
+async def collect(
+    client: LlmClient, model: LlmModel = SONNET, prompt: Prompt = PROMPT
+) -> list[str | LlmUsage]:
+    return [piece async for piece in client.answer(KEY, model, prompt)]
+
+
+async def failure(client: LlmClient) -> LlmError:
+    with pytest.raises(LlmError) as info:
+        await collect(client)
+    return info.value
+
+
+# --- the answer request ------------------------------------------------
+
+
+async def test_answer_request_shape():
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client)
+
+    body = api.body
+    assert body["model"] == "claude-sonnet-5-5"
+    assert body["max_tokens"] == 2048
+    assert body["stream"] is True
+    assert body["system"] == "SYSTEM-TEXT"
+    image = base64.b64encode(b"\x89PNG").decode()
+    assert body["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "FILE-TEXT"},
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/png",
+                        "data": image,
+                    },
+                    "cache_control": {"type": "ephemeral"},
+                },
+                {"type": "text", "text": "QUESTION-TEXT"},
+            ],
+        }
+    ]
+    assert body["thinking"] == {"type": "between_tools"}
+    assert body["output_config"] == {"effort": "low"}
+    assert not {"temperature", "top_p", "top_k"} & body.keys()
+    request = api.requests[0]
+    assert request.url.host == "api.anthropic.com"
+    assert request.headers["authorization"] == f"Bearer {KEY}"
+
+
+async def test_cache_control_on_system_when_no_stable():
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client, prompt=Prompt("SYSTEM-TEXT", (), "QUESTION-TEXT"))
+
+    assert api.body["system"] == [
+        {
+            "type": "text",
+            "text": "SYSTEM-TEXT",
+            "cache_control": {"type": "ephemeral"},
+        }
+    ]
+    assert api.body["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "QUESTION-TEXT"}]}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model", "supported"), [(SONNET, True), (OPUS, True), (HAIKU, False)]
+)
+async def test_fallbacks_only_for_supported_models(model: LlmModel, supported: bool):
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client, model)
+
+    beta = api.requests[0].headers.get("anthropic-beta", "")
+    assert ("server-side-fallback-2026-07-01" in beta) is supported
+    assert api.body.get("fallbacks") == ("default" if supported else None)
+    assert ("fallbacks" in api.body) is supported
+
+
+async def test_thinking_and_effort_follow_the_model():
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client, HAIKU)
+    assert api.body["thinking"] == {"type": "disabled"}
+    await collect(api.client, OPUS)
+    assert "thinking" not in api.body
+    assert api.body["output_config"] == {"effort": "low"}
+    await collect(api.client, LlmModel("old", "Old", None, None, False, False))
+    assert not {"thinking", "output_config"} & api.body.keys()
+
+
+async def test_environment_changes_neither_address_nor_key(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.example")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "env-key")
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "authorization: Bearer env-key")
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client)
+    assert api.requests[0].url.host == "api.anthropic.com"
+    assert api.requests[0].headers["authorization"] == f"Bearer {KEY}"
+
+
+# --- the answer stream -------------------------------------------------
+
+
+async def test_answer_yields_text_then_usage():
+    api = streaming([START, *text_block("При", "вет"), *ending()])
+    assert await collect(api.client) == [
+        "При",
+        "вет",
+        LlmUsage(input=7, cache_read=900, cache_write=30, output=42),
+    ]
+
+
+async def test_empty_thinking_block_is_ignored():
+    thinking = block(
+        0,
+        {"type": "thinking", "thinking": "", "signature": ""},
+        {"type": "signature_delta", "signature": "sig"},
+    )
+    api = streaming([START, *thinking, *text_block("ok", index=1), *ending()])
+    pieces = await collect(api.client)
+    assert pieces[0] == "ok"
+    assert len(pieces) == 2
+
+
+async def test_text_continues_after_a_server_side_fallback():
+    fallback = block(
+        1,
+        {
+            "type": "fallback",
+            "from": {"model": "claude-sonnet-5-5"},
+            "to": {"model": "claude-sonnet-5"},
+        },
+    )
+    events = [START, *text_block("one "), *fallback, *text_block("two", index=2)]
+    pieces = await collect(streaming([*events, *ending()]).client)
+    assert pieces[:2] == ["one ", "two"]
+
+
+async def test_refusal_raises_refused():
+    api = streaming([START, *text_block("part"), *ending("refusal")])
+    pieces: list[str | LlmUsage] = []
+    with pytest.raises(LlmError) as info:
+        async for piece in api.client.answer(KEY, SONNET, PROMPT):
+            pieces.append(piece)
+    assert pieces == ["part"]
+    assert info.value.kind == "refused"
+
+
+async def test_max_tokens_is_a_normal_end_with_a_warning(
+    caplog: pytest.LogCaptureFixture,
+):
+    api = streaming([START, *text_block("long"), *ending("max_tokens")])
+    pieces = await collect(api.client)
+    assert pieces[0] == "long"
+    assert isinstance(pieces[-1], LlmUsage)
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+
+
+# --- errors ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "error_type", "code", "kind"),
+    [
+        (400, "invalid_request_error", None, "rejected"),
+        (401, "authentication_error", None, "bad_key"),
+        (402, "billing_error", None, "no_balance"),
+        (403, "permission_error", None, "bad_key"),
+        (404, "not_found_error", None, "bad_model"),
+        (413, "invalid_request_error", None, "rejected"),
+        (429, "rate_limit_error", None, "rate_limit"),
+        (429, "rate_limit_error", "enforced_spend_limit_reached", "no_balance"),
+        (500, "api_error", None, "network"),
+        (503, "api_error", None, "network"),
+        (529, "overloaded_error", None, "overloaded"),
+        (418, "api_error", None, "failed"),
+    ],
+)
+async def test_error_mapping(
+    status: int, error_type: str, code: str | None, kind: LlmErrorKind
+):
+    api = replying(error_body(error_type, code), status)
+    err = await failure(api.client)
+    assert err.kind == kind
+    assert len(api.requests) == 1  # no retries inside the SDK
+    assert str(status) in err.debug
+    assert "req_42" in err.debug
+
+
+@pytest.mark.parametrize(
+    ("error_type", "kind"),
+    [
+        ("overloaded_error", "overloaded"),
+        ("rate_limit_error", "rate_limit"),
+        ("billing_error", "no_balance"),
+        ("api_error", "network"),
+    ],
+)
+async def test_error_mapping_in_mid_stream(error_type: str, kind: LlmErrorKind):
+    events = [START, *text_block("part")[:2], ("error", error_body(error_type))]
+    api = streaming(events)
+    pieces: list[str | LlmUsage] = []
+    with pytest.raises(LlmError) as info:
+        async for piece in api.client.answer(KEY, SONNET, PROMPT):
+            pieces.append(piece)
+    assert pieces == ["part"]
+    assert info.value.kind == kind
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx2.ConnectError("no route"),
+        httpx2.ConnectTimeout("slow"),
+        httpx2.ReadError("reset"),
+    ],
+)
+async def test_error_mapping_without_a_response(error: Exception):
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        raise error
+
+    assert (await failure(Api(handler).client)).kind == "network"
+
+
+@pytest.mark.parametrize("error", [httpx2.ReadError("reset"), None])
+async def test_error_mapping_for_a_broken_stream(error: Exception | None):
+    """The connection drops, or the body ends cleanly but before the message does."""
+    body = Body([sse([START, *text_block("part")])], error=error)
+    api = Api(lambda _: stream_response(body))
+    assert (await failure(api.client)).kind == "network"
+    assert body.closed
+
+
+async def test_unknown_error_is_failed_and_logged_without_its_text(
+    caplog: pytest.LogCaptureFixture,
+):
+    garbage = b"event: message_start\ndata: {QUESTION-TEXT\n\n"
+    api = Api(lambda _: stream_response(Body([garbage])))
+    err = await failure(api.client)
+    assert err.kind == "failed"
+    assert err.debug == "answer: JSONDecodeError"
+    (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert "JSONDecodeError" in record.getMessage()
+    assert "claude.py" in record.getMessage()  # says where it happened
+    assert "QUESTION-TEXT" not in caplog.text
+
+
+@pytest.mark.parametrize("key", ["ключ", "sk-ant\n", "sk ant"])
+async def test_key_that_cannot_be_sent_is_bad_key(key: str):
+    api = replying({})
+    with pytest.raises(LlmError) as info:
+        await api.client.check_key(key)
+    assert info.value.kind == "bad_key"
+    assert key not in str(info.value)
+    assert api.requests == []
+
+
+async def test_empty_key_is_no_key():
+    api = replying({})
+    with pytest.raises(LlmError) as info:
+        await api.client.check_key("")
+    assert info.value.kind == "no_key"
+    assert api.requests == []
+
+
+def test_error_properties():
+    assert [LlmError(k).retryable for k in ("network", "overloaded")] == [True, True]
+    assert not LlmError("rate_limit").retryable
+    blocking: tuple[LlmErrorKind, ...] = (
+        "no_key",
+        "bad_key",
+        "no_balance",
+        "bad_model",
+    )
+    assert all(LlmError(k).blocks_answers for k in blocking)
+    assert not LlmError("network").blocks_answers
+
+
+# --- timeouts and cancellation -----------------------------------------
+
+
+async def test_first_chunk_timeout_is_network(monkeypatch: pytest.MonkeyPatch):
+    """Events without text do not count: the user still sees nothing."""
+    monkeypatch.setattr(claude, "FIRST_CHUNK_TIMEOUT_S", 0.05)
+    body = Body([sse([START])], hang=True)
+    api = Api(lambda _: stream_response(body))
+    async with asyncio.timeout(5):
+        err = await failure(api.client)
+    assert err.kind == "network"
+    assert len(api.requests) == 1
+    assert body.closed
+
+
+async def test_silence_between_chunks_is_network(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(claude, "NEXT_CHUNK_TIMEOUT_S", 0.05)
+    body = Body([sse([START, *text_block("part")[:2]])], hang=True)
+    api = Api(lambda _: stream_response(body))
+    async with asyncio.timeout(5):
+        err = await failure(api.client)
+    assert err.kind == "network"
+    assert body.closed
+
+
+async def test_closing_generator_closes_http_stream():
+    body = Body([sse([START, *text_block("part")[:2]])], hang=True)
+    api = Api(lambda _: stream_response(body))
+    answer = api.client.answer(KEY, SONNET, PROMPT)
+    assert await anext(answer) == "part"
+    assert not body.closed
+    await answer.aclose()
+    assert body.closed
+
+
+async def test_cancelling_the_reader_closes_http_stream():
+    body = Body([sse([START, *text_block("part")[:2]])], hang=True)
+    api = Api(lambda _: stream_response(body))
+    got_text = asyncio.Event()
+
+    async def read() -> None:
+        async for _ in api.client.answer(KEY, SONNET, PROMPT):
+            got_text.set()
+
+    task = asyncio.create_task(read())
+    async with asyncio.timeout(30):
+        await got_text.wait()
+        await asyncio.sleep(0)  # let the reader wait for the next chunk
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert body.closed
+
+
+# --- classify ----------------------------------------------------------
+
+
+def classified(text: str, stop_reason: str = "end_turn") -> Api:
+    content = [{"type": "text", "text": text}]
+    return replying(message(content=content, stop_reason=stop_reason))
+
+
+async def test_classify_returns_dict_and_sends_schema():
+    api = classified('{"kind": "question"}')
+    verdict = await api.client.classify(KEY, HAIKU, "DETECT", "PHRASE", SCHEMA)
+    assert verdict == {"kind": "question"}
+
+    body = api.body
+    assert body["model"] == "claude-haiku-5-5"
+    assert body["max_tokens"] == 1024
+    assert body["system"] == "DETECT"
+    assert body["messages"] == [{"role": "user", "content": "PHRASE"}]
+    assert body["thinking"] == {"type": "disabled"}
+    assert body["output_config"] == {
+        "format": {"type": "json_schema", "schema": SCHEMA},
+        "effort": "low",
+    }
+    assert not body.get("stream")
+
+
+@pytest.mark.parametrize(
+    ("text", "stop_reason", "kind"),
+    [
+        ('{"kind": "REPLY', "max_tokens", "failed"),
+        ('["REPLY"]', "end_turn", "failed"),
+        ("", "refusal", "refused"),
+    ],
+)
+async def test_classify_unusable_reply(text: str, stop_reason: str, kind: LlmErrorKind):
+    api = classified(text, stop_reason)
+    with pytest.raises(LlmError) as info:
+        await api.client.classify(KEY, HAIKU, "DETECT", "PHRASE", SCHEMA)
+    assert info.value.kind == kind
+    assert "REPLY" not in info.value.debug
+
+
+async def test_classify_timeout_is_network():
+    body = Body([], hang=True)
+    api = Api(lambda _: httpx2.Response(200, stream=body))
+    with pytest.raises(LlmError) as info:
+        async with asyncio.timeout(5):
+            await api.client.classify(
+                KEY, HAIKU, "DETECT", "PHRASE", SCHEMA, timeout_s=0.05
+            )
+    assert info.value.kind == "network"
+    assert len(api.requests) == 1
+    assert body.closed
+
+
+# --- warm-up, models, key check ----------------------------------------
+
+
+async def test_warm_up_sends_max_tokens_zero_with_same_thinking():
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client)
+    answer_body = api.body
+
+    api = replying(message(stop_reason="max_tokens"))
+    usage = await api.client.warm_up(KEY, SONNET, PROMPT)
+    assert usage == LlmUsage(input=7, cache_read=900, cache_write=30, output=1)
+    body = api.body
+    assert body["max_tokens"] == 0
+    assert not body.get("stream")
+    for field in ("model", "system", "messages", "thinking", "output_config"):
+        assert body[field] == answer_body[field]
+
+
+async def test_warm_up_never_sends_an_empty_text_block():
+    """The API rejects empty text; a warm-up has no question yet."""
+    api = replying(message(stop_reason="max_tokens"))
+    await api.client.warm_up(KEY, SONNET, Prompt("SYSTEM-TEXT", (), ""))
+    (part,) = api.body["messages"][0]["content"]
+    assert part["text"].strip()
+    assert "cache_control" not in part
+
+
+def model_info(
+    model_id: str,
+    *,
+    lifecycle: str = "active",
+    line: str | None = None,
+    thinking: Sequence[str] = (),
+    supported: Sequence[str] = (),
+) -> dict[str, Any]:
+    def flag(value: bool) -> dict[str, bool]:
+        return {"supported": value}
+
+    thinking_types = ("adaptive", "between_tools", "disabled", "enabled")
+    return {
+        "type": "model",
+        "id": model_id,
+        "display_name": model_id.title(),
+        "created_at": "2026-10-01T00:00:00Z",
+        "lifecycle": lifecycle,
+        "line": line,
+        "capabilities": {
+            "thinking": {
+                "supported": True,
+                "types": {t: flag(t in thinking) for t in thinking_types},
+            },
+            "effort": {"supported": True, "low": flag("effort" in supported)},
+            "structured_outputs": flag("schema" in supported),
+        },
+    }
+
+
+async def test_list_models_reads_capabilities():
+    both = ("effort", "schema")
+    pages = [
+        {
+            "data": [
+                model_info(
+                    "s", line="sonnet", thinking=["between_tools"], supported=both
+                ),
+                model_info("gone", lifecycle="deprecated"),
+                model_info("o", line="opus", supported=both),
+            ],
+            "has_more": True,
+            "first_id": "s",
+            "last_id": "o",
+        },
+        {
+            "data": [
+                model_info("h", line="haiku", thinking=["disabled"], supported=both),
+                model_info("plain"),
+                {**model_info("bare"), "capabilities": None},
+            ],
+            "has_more": False,
+            "first_id": "h",
+            "last_id": "bare",
+        },
+    ]
+    api = Api(
+        lambda r: httpx2.Response(200, json=pages["after_id" in r.url.params]),
+    )
+    assert await api.client.list_models(KEY) == [
+        LlmModel("s", "S", "sonnet", "between_tools", True, True),
+        LlmModel("o", "O", "opus", None, True, True),
+        LlmModel("h", "H", "haiku", "disabled", True, True),
+        LlmModel("plain", "Plain", None, None, False, False),
+        LlmModel("bare", "Bare", None, None, False, False),
+    ]
+
+
+async def test_check_key_asks_for_one_model():
+    api = replying({"data": [], "has_more": False, "first_id": None, "last_id": None})
+    await api.client.check_key(KEY)
+    (request,) = api.requests
+    assert request.method == "GET"
+    assert request.url.path == "/v1/models"
+    assert request.url.params["limit"] == "1"
+
+
+async def test_check_key_rejected():
+    api = replying(error_body("authentication_error"), 401)
+    with pytest.raises(LlmError) as info:
+        await api.client.check_key(KEY)
+    assert info.value.kind == "bad_key"
+
+
+# --- clients -----------------------------------------------------------
+
+
+async def test_one_sdk_client_per_key_and_aclose_closes_them():
+    api = replying({"data": [], "has_more": False, "first_id": None, "last_id": None})
+    await asyncio.gather(*(api.client.check_key(KEY) for _ in range(3)))
+    assert len(api.http_clients) == 1
+    await api.client.check_key("sk-ant-other")
+    assert len(api.http_clients) == 2
+    await api.client.aclose()
+    assert all(http.is_closed for http in api.http_clients)
+
+
+async def test_client_that_cannot_be_created_is_failed(
+    caplog: pytest.LogCaptureFixture,
+):
+    def broken() -> httpx2.AsyncClient:
+        raise ImportError("no module")
+
+    with pytest.raises(LlmError) as info:
+        await ClaudeClient(broken).check_key(KEY)
+    assert info.value.kind == "failed"
+    assert "no module" in caplog.text
+
+
+async def test_preload_imports_the_sdk():
+    await ClaudeClient().preload()
+    assert "anthropic" in sys.modules
+
+
+# --- secrets -----------------------------------------------------------
+
+
+async def test_key_and_texts_not_in_logs(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+):
+    caplog.set_level(logging.DEBUG)
+    secrets = (
+        KEY,
+        "SYSTEM-TEXT",
+        "FILE-TEXT",
+        "QUESTION-TEXT",
+        "ANSWER-TEXT",
+        "DETECT-TEXT",
+        "PHRASE-TEXT",
+        "VERDICT-TEXT",
+        "SERVER-MESSAGE",
+    )
+    await collect(streaming([START, *text_block("ANSWER-TEXT"), *ending()]).client)
+    verdict = classified('{"kind": "VERDICT-TEXT"}').client
+    await verdict.classify(KEY, HAIKU, "DETECT-TEXT", "PHRASE-TEXT", SCHEMA)
+    await replying(message()).client.warm_up(KEY, SONNET, PROMPT)
+
+    errors = [
+        await failure(replying(error_body("invalid_request_error"), 400).client),
+        await failure(
+            streaming([START, ("error", error_body("overloaded_error"))]).client
+        ),
+        await failure(
+            streaming([START, *text_block("ANSWER-TEXT"), *ending("refusal")]).client
+        ),
+    ]
+    # no literals in these lines: a traceback quotes the source
+    detector = classified('{"kind": "VERDICT-TEXT').client
+    system, phrase = "DETECT-TEXT", "PHRASE-TEXT"
+    with pytest.raises(LlmError) as info:
+        await detector.classify(KEY, HAIKU, system, phrase, SCHEMA)
+    errors.append(info.value)
+    for err in errors:
+        logging.getLogger("test").error("%s", err.debug, exc_info=err)
+
+    assert "req_42" in caplog.text  # the log is useful...
+    for secret in secrets:  # ...and says nothing it must not
+        assert secret not in caplog.text
+
+
+def test_importing_adapter_does_not_import_sdk():
+    code = (
+        "import sys; import suflyor_engine.adapters.llm.claude; "
+        "print([m for m in ('anthropic', 'httpx2') if m in sys.modules])"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "[]"

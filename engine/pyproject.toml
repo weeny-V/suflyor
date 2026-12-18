@@ -12,6 +12,7 @@ dependencies = [
   "pycaw>=20260927 ; sys_platform == 'win32'",
   "keyring>=25",
   "httpx>=0.27",
+  "anthropic>=2.23,<3",
 ]
 
 [dependency-groups]
