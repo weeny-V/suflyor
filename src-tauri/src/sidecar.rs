@@ -51,7 +51,9 @@ pub fn spawn_engine(app: AppHandle, conn: EngineConn) {
     tauri::async_runtime::spawn(supervise(app, conn));
 }
 
-/// Ask the engine to stop gracefully (finishes an active recording), kill it after 2 s.
+/// Ask the engine to stop gracefully, kill it after 2 s. On `SHUTDOWN` the engine
+/// saves an active recording and sends `record.saved` before closing its sockets
+/// (`EngineServer.shutdown`, flush bounded by 0.5 s to fit in this grace period).
 pub fn stop_engine(app: &AppHandle) {
     let Some(engine) = app.try_state::<EngineProcess>() else {
         return;

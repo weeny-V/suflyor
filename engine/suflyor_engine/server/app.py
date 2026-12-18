@@ -40,6 +40,8 @@ log = logging.getLogger(__name__)
 
 TICK_INTERVAL_S = 0.25
 HOST = "127.0.0.1"
+# the shell kills the engine 2 s after SHUTDOWN: leave time to close the sockets
+SHUTDOWN_FLUSH_S = 0.5
 
 
 def _dump(event: BaseModel) -> str:
@@ -121,7 +123,26 @@ class EngineServer(AudioSink):
             if ticker:
                 ticker.cancel()
                 await asyncio.gather(ticker, return_exceptions=True)
+            try:
+                await self._service.stop()  # a no-op after shutdown()
+            except Exception:
+                log.exception("could not stop audio")
+
+    async def shutdown(self, flush_s: float = SHUTDOWN_FLUSH_S) -> None:
+        """Before closing: finish an active recording and stop capture, then wait
+        (up to flush_s) until clients got the resulting record.saved/state events."""
+        try:
             await self._service.stop()
+        except RecordError:
+            log.exception("could not finish the recording on shutdown")
+        queues = list(self._queues)
+        if queues:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*(q.join() for q in queues)), flush_s
+                )
+            except TimeoutError:
+                log.warning("some clients did not take the last events in time")
 
     async def _tick_loop(self) -> None:
         while True:
@@ -183,7 +204,11 @@ class EngineServer(AudioSink):
     async def _send_loop(ws: ServerConnection, queue: asyncio.Queue[str]) -> None:
         try:
             while True:
-                await ws.send(await queue.get())
+                data = await queue.get()
+                try:
+                    await ws.send(data)
+                finally:
+                    queue.task_done()  # shutdown() waits on queue.join()
         except ConnectionClosed:
             pass
 
