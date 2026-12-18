@@ -9,6 +9,7 @@ __pycache__
 src-tauri/binaries/*
 src-tauri/gen/
 tests/fixtures/audio/*.wav
+tests/fixtures/audio/*.ref.txt
 .superpowers/
 engine/dist/
 engine/build/
