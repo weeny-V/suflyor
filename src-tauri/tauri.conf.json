@@ -23,7 +23,7 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "contentProtected": true,
-        "resizable": true,
+        "resizable": false,
         "focus": false,
         "visible": true
       },

@@ -7,6 +7,14 @@ body {
   color: #eee;
   user-select: none;
 }
+/* The cursor is part of a screen share while the overlay is not: any cursor change over
+   the overlay (move, hand, text beam) would show the other side that something is there. */
+html,
+body,
+.overlay,
+.overlay * {
+  cursor: default !important;
+}
 .overlay {
   box-sizing: border-box;
   height: 100vh;
@@ -20,7 +28,6 @@ body {
 .drag {
   height: 16px;
   margin: 0 -12px;
-  cursor: move;
 }
 .device {
   white-space: nowrap;
@@ -51,14 +58,12 @@ button {
   background: rgba(255, 255, 255, 0.16);
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
 button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.26);
 }
 button:disabled {
   opacity: 0.4;
-  cursor: default;
 }
 .label {
   flex: 1;
