@@ -150,13 +150,13 @@ describe("OverlayStatus: transcript and STT errors", () => {
   });
 
   test("bad key names the console of the provider from details", () => {
-    useEngine.setState({ ...open, sttError: { them: sttErr("STT_BAD_KEY", "gladia"), me: null }, settings: { sttProvider: "soniox" } });
+    useEngine.setState({ ...open, sttError: { them: sttErr("STT_BAD_KEY", "gladia"), me: null }, settings: { sttProvider: "soniox", sttLanguages: ["ru", "uk", "en"] } });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
   });
 
   test("no balance falls back to the current provider", () => {
-    useEngine.setState({ ...open, sttError: { them: sttErr("STT_NO_BALANCE"), me: null }, settings: { sttProvider: "gladia" } });
+    useEngine.setState({ ...open, sttError: { them: sttErr("STT_NO_BALANCE"), me: null }, settings: { sttProvider: "gladia", sttLanguages: ["ru", "uk", "en"] } });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
   });

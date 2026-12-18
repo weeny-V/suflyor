@@ -12,7 +12,6 @@ from websockets.asyncio.server import ServerConnection, serve
 
 from suflyor_engine.adapters.stt.gladia import (
     GLADIA_API,
-    GLADIA_INIT_BODY,
     check_gladia_key,
     connect_gladia,
 )
@@ -74,6 +73,44 @@ async def collect(events: AsyncIterator[object]) -> list[object]:
     return [ev async for ev in events]
 
 
+async def _init_body_for(languages: tuple[str, ...] | None) -> dict:
+    seen: list[httpx.Request] = []
+
+    async def scenario(ws: ServerConnection) -> None:
+        await ws.send(json.dumps({"type": "end_session"}))
+
+    async with gladia_server(scenario) as url:
+        transport = init_transport(url, seen)
+        if languages is None:
+            stream = await connect_gladia(KEY, transport=transport)
+        else:
+            stream = await connect_gladia(KEY, languages=languages, transport=transport)
+        await collect(stream.events())
+        await stream.close()
+    return json.loads(seen[0].content)
+
+
+async def test_init_body_carries_the_chosen_languages() -> None:
+    body = await _init_body_for(("uk", "en"))
+    assert body["language_config"] == {
+        "languages": ["uk", "en"],
+        "code_switching": True,
+    }
+
+
+async def test_init_body_single_language_turns_code_switching_off() -> None:
+    body = await _init_body_for(("uk",))
+    assert body["language_config"] == {"languages": ["uk"], "code_switching": False}
+
+
+async def test_init_body_is_built_per_call() -> None:
+    await _init_body_for(("uk",))
+    assert (await _init_body_for(None))["language_config"] == {
+        "languages": ["ru", "uk", "en"],
+        "code_switching": True,
+    }
+
+
 async def test_init_uses_x_gladia_key_and_pcm_body() -> None:
     seen: list[httpx.Request] = []
 
@@ -88,8 +125,7 @@ async def test_init_uses_x_gladia_key_and_pcm_body() -> None:
     assert req.method == "POST"
     assert str(req.url) == f"{GLADIA_API}/live"
     assert req.headers["x-gladia-key"] == KEY
-    assert json.loads(req.content) == GLADIA_INIT_BODY
-    assert GLADIA_INIT_BODY == {
+    assert json.loads(req.content) == {
         "encoding": "wav/pcm",
         "bit_depth": 16,
         "sample_rate": 16000,

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import httpx
@@ -31,16 +31,22 @@ _ws_log.setLevel(logging.WARNING)
 
 SONIOX_WS_URL = "wss://stt-rt.soniox.com/transcribe-websocket"
 SONIOX_API = "https://api.soniox.com/v1"
-SONIOX_CONFIG: dict[str, Any] = {
-    "model": "stt-rt-v6",
-    "audio_format": "pcm_s16le",
-    "sample_rate": 16000,
-    "num_channels": 1,
-    "language_hints": ["ru", "uk", "en"],
-    "enable_language_identification": True,
-    "enable_endpoint_detection": True,
-    "max_endpoint_delay_ms": 1000,
-}
+DEFAULT_LANGUAGES = ("ru", "uk", "en")
+
+
+def soniox_config(languages: Sequence[str] = DEFAULT_LANGUAGES) -> dict[str, Any]:
+    """The first frame of a stream, built per call."""
+    return {
+        "model": "stt-rt-v6",
+        "audio_format": "pcm_s16le",
+        "sample_rate": 16000,
+        "num_channels": 1,
+        "language_hints": list(languages),
+        "enable_language_identification": True,
+        "enable_endpoint_detection": True,
+        "max_endpoint_delay_ms": 1000,
+    }
+
 
 OPEN_TIMEOUT_S = 10.0
 CLOSE_TIMEOUT_S = 1.0
@@ -188,7 +194,12 @@ class SonioxStream:
         await self._ws.close()
 
 
-async def connect_soniox(key: str, *, url: str = SONIOX_WS_URL) -> SonioxStream:
+async def connect_soniox(
+    key: str,
+    *,
+    languages: Sequence[str] = DEFAULT_LANGUAGES,
+    url: str = SONIOX_WS_URL,
+) -> SonioxStream:
     """Open a stream and send the config. Raises SttError; the key never appears in it."""
     _reject_non_ascii(key)
     try:
@@ -210,7 +221,7 @@ async def connect_soniox(key: str, *, url: str = SONIOX_WS_URL) -> SonioxStream:
     except WebSocketException as exc:  # other handshake errors; text kept ours
         raise SttError("network", f"cannot connect: {type(exc).__name__}") from None
     try:
-        await ws.send(json.dumps(SONIOX_CONFIG))
+        await ws.send(json.dumps(soniox_config(languages)))
     except BaseException:
         await ws.close()
         raise

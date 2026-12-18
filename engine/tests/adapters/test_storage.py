@@ -79,6 +79,53 @@ def test_settings_default_provider_is_gladia():
     assert Settings().stt_provider == "gladia"
 
 
+def test_settings_default_languages_are_all_three():
+    assert Settings().stt_languages == ["ru", "uk", "en"]
+
+
+def test_settings_default_languages_are_not_shared_between_instances():
+    a, b = Settings(), Settings()
+    a.stt_languages.remove("ru")
+    assert b.stt_languages == ["ru", "uk", "en"]
+
+
+def test_settings_languages_roundtrip(tmp_path: Path):
+    store = SettingsStore(tmp_path / "settings.json")
+    store.save(Settings(stt_languages=["uk", "en"]))
+    assert store.load().stt_languages == ["uk", "en"]
+
+
+def test_settings_old_file_without_languages_gets_default(tmp_path: Path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"stt_provider": "soniox"}), encoding="utf-8")
+    loaded = SettingsStore(path).load()
+    assert loaded.stt_provider == "soniox"
+    assert loaded.stt_languages == ["ru", "uk", "en"]
+
+
+def test_settings_languages_are_stored_in_canonical_order(tmp_path: Path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"stt_languages": ["en", "uk"]}), encoding="utf-8")
+    assert SettingsStore(path).load().stt_languages == ["uk", "en"]
+
+
+@pytest.mark.parametrize(
+    "bad", [[], ["de"], ["uk", "uk"], ["uk", 1], "uk", {"uk": 1}, 5, ["ru", "fr"]]
+)
+def test_settings_bad_languages_fall_back_to_default(
+    tmp_path: Path, caplog, bad: object
+):
+    path = tmp_path / "settings.json"
+    path.write_text(
+        json.dumps({"stt_provider": "soniox", "stt_languages": bad}), encoding="utf-8"
+    )
+    with caplog.at_level(logging.WARNING):
+        loaded = SettingsStore(path).load()
+    assert loaded.stt_languages == ["ru", "uk", "en"]
+    assert loaded.stt_provider == "soniox"  # the rest of the file still counts
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
 def test_settings_roundtrip(tmp_path: Path):
     store = SettingsStore(tmp_path / "settings.json")
     store.save(Settings(stt_provider="soniox"))

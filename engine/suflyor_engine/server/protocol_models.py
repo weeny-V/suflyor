@@ -136,6 +136,10 @@ class SttProvider(RootModel[Literal['soniox', 'gladia']]):
     root: Literal['soniox', 'gladia']
 
 
+class SttLanguage(RootModel[Literal['ru', 'uk', 'en']]):
+    root: Literal['ru', 'uk', 'en']
+
+
 class KeysSetCommand(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -158,7 +162,8 @@ class SettingsSetCommand(BaseModel):
         extra='forbid',
     )
     type: Literal['settings.set']
-    stt_provider: SttProvider
+    stt_provider: SttProvider | None = None
+    stt_languages: Annotated[list[SttLanguage] | None, Field(min_length=1)] = None
 
 
 class TranscriptPartialEvent(BaseModel):
@@ -228,6 +233,7 @@ class SettingsStateEvent(BaseModel):
     )
     type: Literal['settings.state']
     stt_provider: SttProvider
+    stt_languages: Annotated[list[SttLanguage], Field(min_length=1)]
 
 
 class Command(

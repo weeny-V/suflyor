@@ -27,7 +27,11 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
-from suflyor_engine.adapters.storage.settings import Settings, SettingsStore
+from suflyor_engine.adapters.storage.settings import (
+    STT_LANGUAGES,
+    Settings,
+    SettingsStore,
+)
 from suflyor_engine.core.audio_service import AudioService, AudioSink
 from suflyor_engine.core.recorder import RecordError
 from suflyor_engine.core.stt_types import (
@@ -36,6 +40,7 @@ from suflyor_engine.core.stt_types import (
     SttConnect,
     SttError,
     SttState,
+    SttStream,
 )
 from suflyor_engine.core.transcript import Utterance
 from suflyor_engine.core.transcript_service import (
@@ -203,6 +208,10 @@ class _TranscriptRelay:
         self._server.error(code, details, debug)
 
 
+# An `SttConnect` that also takes the call languages: `connector(key, languages=...)`.
+SttConnector = Callable[..., Awaitable[SttStream]]
+
+
 class EngineServer(AudioSink):
     def __init__(
         self,
@@ -212,7 +221,7 @@ class EngineServer(AudioSink):
         *,
         key_store: KeyStore,
         settings_store: SettingsStore,
-        connectors: Mapping[str, SttConnect],
+        connectors: Mapping[str, SttConnector],
         checkers: Mapping[str, KeyCheck],
         clock: Callable[[], float] = time.monotonic,
         check_timeout_s: float = CHECK_TIMEOUT_S,
@@ -281,7 +290,13 @@ class EngineServer(AudioSink):
     # --- listening: capture + speech recognition ------------------------
 
     def _connect_for(self, provider: str) -> SttConnect:
-        return self._connectors[provider]
+        connector = self._connectors[provider]
+
+        async def connect(key: str) -> SttStream:
+            # the languages are read at connect time: a restart picks up a new choice
+            return await connector(key, languages=tuple(self._settings.stt_languages))
+
+        return connect
 
     def _on_pcm(self, pcm: np.ndarray, now: float) -> None:
         for transcript in self._transcripts.values():
@@ -360,7 +375,11 @@ class EngineServer(AudioSink):
 
     def _settings_state(self) -> SettingsStateEvent:
         return SettingsStateEvent.model_validate(
-            {"type": "settings.state", "stt_provider": self._settings.stt_provider}
+            {
+                "type": "settings.state",
+                "stt_provider": self._settings.stt_provider,
+                "stt_languages": self._settings.stt_languages,
+            }
         )
 
     async def _set_key(
@@ -427,20 +446,44 @@ class EngineServer(AudioSink):
         checked(code)
 
     async def _set_settings(
-        self, provider: str, reply: Callable[[BaseModel], None]
+        self,
+        provider: str | None,
+        languages: list[str] | None,
+        reply: Callable[[BaseModel], None],
     ) -> None:
-        new = replace(self._settings, stt_provider=provider)
+        if provider is None and languages is None:
+            reply(
+                _error(
+                    "BAD_MESSAGE", "settings.set needs stt_provider or stt_languages"
+                )
+            )
+            return
+        if languages is not None:
+            if len(set(languages)) != len(languages):
+                reply(_error("BAD_MESSAGE", "stt_languages has duplicates"))
+                return
+            # canonical order, whatever order the client used
+            languages = [x for x in STT_LANGUAGES if x in languages]
+        new = replace(
+            self._settings,
+            stt_provider=provider or self._settings.stt_provider,
+            stt_languages=languages or self._settings.stt_languages,
+        )
         try:
             await asyncio.to_thread(self._settings_store.save, new)
         except Exception as e:
             log.exception("cannot save settings")
             reply(_error("STT_FAILED", f"cannot save settings: {type(e).__name__}"))
             return
-        changed = new.stt_provider != self._settings.stt_provider
+        provider_changed = new.stt_provider != self._settings.stt_provider
+        languages_changed = new.stt_languages != self._settings.stt_languages
         self._settings = new
         self.broadcast(self._settings_state())
-        if changed:
-            log.info("stt provider set to %s", provider)
+        if provider_changed:
+            log.info("stt provider set to %s", new.stt_provider)
+        if languages_changed:
+            log.info("stt languages set to %s", ",".join(new.stt_languages))
+        if provider_changed or languages_changed:
             await self._restart_transcripts()
 
     # --- serving ------------------------------------------------------
@@ -632,7 +675,13 @@ class EngineServer(AudioSink):
                     checks.add(task)
                     task.add_done_callback(checks.discard)
                 case SettingsSetCommand():
-                    await self._set_settings(cmd.stt_provider.root, reply)
+                    await self._set_settings(
+                        cmd.stt_provider.root if cmd.stt_provider else None,
+                        [x.root for x in cmd.stt_languages]
+                        if cmd.stt_languages is not None
+                        else None,
+                        reply,
+                    )
                 case RecordStartCommand():
                     await self._service.start_recording(cmd.label)
                 case RecordStopCommand():

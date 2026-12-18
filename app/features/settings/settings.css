@@ -1,5 +1,7 @@
 .stt { margin-bottom: 24px; max-width: 480px; }
 .stt .providers { display: flex; gap: 16px; margin-bottom: 8px; }
+.stt .languages { display: flex; flex-wrap: wrap; gap: 4px 16px; border: 0; padding: 0; margin: 12px 0 0; }
+.stt .languages legend { padding: 0; margin-bottom: 4px; }
 .stt .key-field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .stt .hint { opacity: 0.7; margin: 4px 0 8px; }
 .stt .row { display: flex; gap: 8px; }

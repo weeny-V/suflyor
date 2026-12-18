@@ -1,4 +1,4 @@
-import type { ErrorCode, SttProvider } from "../lib/ws/protocol";
+import type { ErrorCode, SttLanguage, SttProvider } from "../lib/ws/protocol";
 
 type ErrorDetails = { device?: string; seconds?: number; provider?: SttProvider };
 
@@ -10,6 +10,9 @@ function providerConsole(p?: SttProvider): string {
   return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.gladia;
 }
 // Order is the order of the provider picker: the default (Gladia) first.
+// Order is the canonical order of the call languages (it is also the order they are sent in).
+export const languageNames: Record<SttLanguage, string> = { ru: "Русский", uk: "Украинский", en: "Английский" };
+export const languageOrder: SttLanguage[] = ["ru", "uk", "en"];
 export const providerNames: Record<SttProvider, string> = { gladia: "Gladia", soniox: "Soniox" };
 
 export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
@@ -52,6 +55,8 @@ export const strings = {
   configure: "Настроить",
   sttTitle: "Распознавание речи",
   sttProviderLabel: "Сервис распознавания",
+  sttLanguagesLabel: "На каких языках говорит собеседник",
+  sttLanguagesHint: "Перед созвоном только на украинском сними «Русский» — так распознавание не спутает украинский с русским.",
   sttKeyLabel: "Ключ API",
   sttKeyConsole: (provider: SttProvider) => `Ключ берётся в консоли ${providerConsole(provider)}`,
   sttKeySave: "Сохранить ключ",

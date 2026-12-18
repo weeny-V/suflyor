@@ -21,8 +21,8 @@ from suflyor_engine.adapters.stt.gladia import check_gladia_key, connect_gladia
 from suflyor_engine.adapters.stt.soniox import check_soniox_key, connect_soniox
 from suflyor_engine.core.audio_service import AudioService, AudioSink
 from suflyor_engine.core.recorder import WavRecorder
-from suflyor_engine.core.stt_types import KeyStore, SttConnect
-from suflyor_engine.server.app import EngineServer, KeyCheck
+from suflyor_engine.core.stt_types import KeyStore
+from suflyor_engine.server.app import EngineServer, KeyCheck, SttConnector
 
 VERSION = "0.1.0"
 SHUTDOWN_LINE = "SHUTDOWN"
@@ -71,7 +71,7 @@ async def run(
     stdin: TextIO | None = sys.stdin,
     key_store: KeyStore | None = None,
     settings_store: SettingsStore | None = None,
-    connectors: Mapping[str, SttConnect] | None = None,
+    connectors: Mapping[str, SttConnector] | None = None,
     checkers: Mapping[str, KeyCheck] | None = None,
 ) -> None:
     """Serve until SHUTDOWN/EOF on stdin. The keyword arguments replace the real

@@ -14,7 +14,6 @@ from websockets.http11 import Request, Response
 
 from suflyor_engine.adapters.stt.soniox import (
     SONIOX_API,
-    SONIOX_CONFIG,
     SONIOX_WS_URL,
     check_soniox_key,
     connect_soniox,
@@ -85,8 +84,37 @@ async def test_sends_bearer_header_and_config_without_api_key() -> None:
     assert "api_key" not in seen.config
     assert seen.config["model"] == "stt-rt-v6"
     assert seen.config["audio_format"] == "pcm_s16le"
-    assert seen.config == SONIOX_CONFIG
+    assert seen.config == {
+        "model": "stt-rt-v6",
+        "audio_format": "pcm_s16le",
+        "sample_rate": 16000,
+        "num_channels": 1,
+        "language_hints": ["ru", "uk", "en"],
+        "enable_language_identification": True,
+        "enable_endpoint_detection": True,
+        "max_endpoint_delay_ms": 1000,
+    }
     assert SONIOX_WS_URL == "wss://stt-rt.soniox.com/transcribe-websocket"
+
+
+async def test_config_carries_the_chosen_language_hints() -> None:
+    async def scenario(ws: ServerConnection, seen: Seen) -> None:
+        await ws.send(json.dumps({"tokens": [], "finished": True}))
+
+    async with soniox_server(scenario) as (url, seen):
+        stream = await connect_soniox(KEY, languages=("uk", "en"), url=url)
+        await collect(stream.events())
+        await stream.close()
+    assert seen.config["language_hints"] == ["uk", "en"]
+    assert seen.config["model"] == "stt-rt-v6"  # the rest is unchanged
+    async with soniox_server(scenario) as (
+        url,
+        seen,
+    ):  # nothing leaked into the next call
+        stream = await connect_soniox(KEY, url=url)
+        await collect(stream.events())
+        await stream.close()
+    assert seen.config["language_hints"] == ["ru", "uk", "en"]
 
 
 async def test_audio_is_binary_frames() -> None:

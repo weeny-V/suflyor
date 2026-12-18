@@ -247,7 +247,7 @@ describe("reduce: transcript and stt", () => {
   });
 
   test("STT_NO_KEY clears on keys.state with a key for the current provider only", () => {
-    const base = { ...sttErr("STT_NO_KEY"), settings: { sttProvider: "gladia" as const } };
+    const base = { ...sttErr("STT_NO_KEY"), settings: { sttProvider: "gladia" as const, sttLanguages: ["ru", "uk", "en"] as ("ru" | "uk" | "en")[] } };
     expect(reduce(base, { type: "keys.state", soniox: true, gladia: false }).sttError.them).toEqual({
       code: "STT_NO_KEY",
     });
@@ -277,16 +277,19 @@ describe("reduce: transcript and stt", () => {
 
   test("keys.state and settings.state are stored", () => {
     let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false });
-    s = reduce(s, { type: "settings.state", stt_provider: "gladia" });
+    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"] });
     expect(s.keys).toEqual({ soniox: true, gladia: false });
     expect(s.settings.sttProvider).toBe("gladia");
+    expect(s.settings.sttLanguages).toEqual(["ru", "uk", "en"]);
+    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["uk"] });
+    expect(s.settings.sttLanguages).toEqual(["uk"]);
   });
 
   test("received flags turn on with the first keys.state / settings.state", () => {
     expect(initialView.received).toEqual({ keys: false, settings: false });
     let s = reduce(initialView, { type: "keys.state", soniox: false, gladia: false });
     expect(s.received).toEqual({ keys: true, settings: false });
-    s = reduce(s, { type: "settings.state", stt_provider: "soniox" });
+    s = reduce(s, { type: "settings.state", stt_provider: "soniox", stt_languages: ["ru", "uk", "en"] });
     expect(s.received).toEqual({ keys: true, settings: true });
   });
 

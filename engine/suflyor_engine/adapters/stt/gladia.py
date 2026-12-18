@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import httpx
@@ -31,15 +31,24 @@ _ws_log = logging.getLogger(__name__ + ".ws")
 _ws_log.setLevel(logging.WARNING)
 
 GLADIA_API = "https://api.gladia.io/v2"
-GLADIA_INIT_BODY: dict[str, Any] = {
-    "encoding": "wav/pcm",
-    "bit_depth": 16,
-    "sample_rate": 16000,
-    "channels": 1,
-    "language_config": {"languages": ["ru", "uk", "en"], "code_switching": True},
-    "endpointing": 0.5,
-    "messages_config": {"receive_partial_transcripts": True},
-}
+DEFAULT_LANGUAGES = ("ru", "uk", "en")
+
+
+def gladia_init_body(languages: Sequence[str] = DEFAULT_LANGUAGES) -> dict[str, Any]:
+    """The init request body, built per call; code switching only makes sense for 2+."""
+    return {
+        "encoding": "wav/pcm",
+        "bit_depth": 16,
+        "sample_rate": 16000,
+        "channels": 1,
+        "language_config": {
+            "languages": list(languages),
+            "code_switching": len(languages) > 1,
+        },
+        "endpointing": 0.5,
+        "messages_config": {"receive_partial_transcripts": True},
+    }
+
 
 HTTP_TIMEOUT_S = 10.0
 OPEN_TIMEOUT_S = 10.0
@@ -141,7 +150,10 @@ class GladiaStream:
 
 
 async def _init_session(
-    key: str, api: str, transport: httpx.AsyncBaseTransport | None
+    key: str,
+    api: str,
+    transport: httpx.AsyncBaseTransport | None,
+    languages: Sequence[str] = DEFAULT_LANGUAGES,
 ) -> str:
     """POST /live and return the WebSocket URL (a secret: never log it)."""
     try:
@@ -149,7 +161,9 @@ async def _init_session(
             timeout=HTTP_TIMEOUT_S, transport=transport
         ) as client:
             resp = await client.post(
-                f"{api}/live", headers={"x-gladia-key": key}, json=GLADIA_INIT_BODY
+                f"{api}/live",
+                headers={"x-gladia-key": key},
+                json=gladia_init_body(languages),
             )
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise SttError("network", f"init failed: {type(exc).__name__}") from None
@@ -171,12 +185,13 @@ async def _init_session(
 async def connect_gladia(
     key: str,
     *,
+    languages: Sequence[str] = DEFAULT_LANGUAGES,
     api: str = GLADIA_API,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> GladiaStream:
     """Create a session and open its socket. Raises SttError; no secret appears in it."""
     _reject_non_ascii(key)
-    url = await _init_session(key, api, transport)
+    url = await _init_session(key, api, transport, languages)
     try:
         ws = await connect(
             url,

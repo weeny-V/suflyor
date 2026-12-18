@@ -7,7 +7,7 @@ const loaded = {
   received: { keys: true, settings: true },
   keys: { soniox: true, gladia: false },
   // Pinned rather than relying on the default provider (Gladia).
-  settings: { sttProvider: "soniox" as const },
+  settings: { sttProvider: "soniox" as const, sttLanguages: ["ru", "uk", "en"] as ("ru" | "uk" | "en")[] },
 };
 
 beforeEach(() => useEngine.setState({ ...initialView, ...loaded }));
@@ -35,7 +35,7 @@ describe("SttSettings", () => {
   test("shows whether a key is saved for the chosen provider", () => {
     render(<SttSettings send={vi.fn(() => true)} />);
     expect(screen.getByText("Ключ сохранён")).toBeTruthy();
-    act(() => useEngine.getState().apply({ type: "settings.state", stt_provider: "gladia" }));
+    act(() => useEngine.getState().apply({ type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"] }));
     expect(screen.queryByText("Ключ сохранён")).toBeNull();
     expect(screen.getByText("Ключа нет")).toBeTruthy();
   });
@@ -102,6 +102,63 @@ describe("SttSettings", () => {
     expect((screen.getByRole("radio", { name: "Soniox" }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("radio", { name: "Gladia" }));
     expect(send).toHaveBeenCalledWith({ type: "settings.set", stt_provider: "gladia" });
+  });
+
+  describe("call languages", () => {
+    const box = (name: string) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+
+    test("a group of three boxes in the fixed order reflects the store", () => {
+      useEngine.setState({ settings: { sttProvider: "soniox", sttLanguages: ["uk", "en"] } });
+      render(<SttSettings send={vi.fn(() => true)} />);
+      expect(screen.getByRole("group", { name: "На каких языках говорит собеседник" })).toBeTruthy();
+      expect(screen.getAllByRole("checkbox").map((c) => (c.parentElement as HTMLElement).textContent)).toEqual([
+        "Русский",
+        "Украинский",
+        "Английский",
+      ]);
+      expect([box("Русский").checked, box("Украинский").checked, box("Английский").checked]).toEqual([
+        false,
+        true,
+        true,
+      ]);
+      expect(screen.getByText(/сними «Русский»/)).toBeTruthy();
+    });
+
+    test("unchecking sends the rest in canonical order", () => {
+      const send = vi.fn(() => true);
+      render(<SttSettings send={send} />);
+      fireEvent.click(box("Русский"));
+      expect(send).toHaveBeenCalledWith({ type: "settings.set", stt_languages: ["uk", "en"] });
+    });
+
+    test("checking one back keeps the canonical order", () => {
+      useEngine.setState({ settings: { sttProvider: "soniox", sttLanguages: ["en"] } });
+      const send = vi.fn(() => true);
+      render(<SttSettings send={send} />);
+      fireEvent.click(box("Русский"));
+      expect(send).toHaveBeenCalledWith({ type: "settings.set", stt_languages: ["ru", "en"] });
+    });
+
+    test("the last checked box cannot be unchecked", () => {
+      useEngine.setState({ settings: { sttProvider: "soniox", sttLanguages: ["uk"] } });
+      const send = vi.fn(() => true);
+      render(<SttSettings send={send} />);
+      expect(box("Украинский").disabled).toBe(true);
+      expect(box("Русский").disabled).toBe(false);
+      fireEvent.click(box("Украинский"));
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    test("follows settings.state from the engine", () => {
+      render(<SttSettings send={vi.fn(() => true)} />);
+      act(() =>
+        useEngine
+          .getState()
+          .apply({ type: "settings.state", stt_provider: "soniox", stt_languages: ["uk"] }),
+      );
+      expect(box("Русский").checked).toBe(false);
+      expect(box("Украинский").checked).toBe(true);
+    });
   });
 
   test("names the console where the key is taken", () => {

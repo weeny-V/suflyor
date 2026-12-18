@@ -10,6 +10,7 @@ export type Command =
   | KeysCheckCommand
   | SettingsSetCommand;
 export type SttProvider = "soniox" | "gladia";
+export type SttLanguage = "ru" | "uk" | "en";
 export type Event =
   | EngineReadyEvent
   | AudioStateEvent
@@ -69,7 +70,11 @@ export interface KeysCheckCommand {
 }
 export interface SettingsSetCommand {
   type: "settings.set";
-  stt_provider: SttProvider;
+  stt_provider?: SttProvider;
+  /**
+   * @minItems 1
+   */
+  stt_languages?: [SttLanguage, ...SttLanguage[]];
 }
 export interface EngineReadyEvent {
   type: "engine.ready";
@@ -148,4 +153,8 @@ export interface KeysCheckedEvent {
 export interface SettingsStateEvent {
   type: "settings.state";
   stt_provider: SttProvider;
+  /**
+   * @minItems 1
+   */
+  stt_languages: [SttLanguage, ...SttLanguage[]];
 }

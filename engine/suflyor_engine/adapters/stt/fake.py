@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Sequence
 
 from suflyor_engine.core.stt_types import SttEndpoint, SttStream, SttUpdate
 
@@ -104,6 +104,7 @@ class FakeSttConnector:
         self._answer_finish = answer_finish
         self.gate: asyncio.Event | None = None
         self.keys: list[str] = []
+        self.languages: list[tuple[str, ...]] = []
         self.streams: list[FakeSttStream] = []
 
     @property
@@ -114,8 +115,9 @@ class FakeSttConnector:
     def open_streams(self) -> list[FakeSttStream]:
         return [s for s in self.streams if not s.closed]
 
-    async def __call__(self, key: str) -> SttStream:
+    async def __call__(self, key: str, languages: Sequence[str] = ()) -> SttStream:
         self.keys.append(key)
+        self.languages.append(tuple(languages))
         if self.gate is not None:
             await self.gate.wait()
         if self._outcomes:

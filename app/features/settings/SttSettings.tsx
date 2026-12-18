@@ -1,5 +1,5 @@
-import type { Command } from "../../lib/ws/protocol";
-import { keyCheckText, strings } from "../../ui/strings";
+import type { Command, SttLanguage } from "../../lib/ws/protocol";
+import { keyCheckText, languageNames, languageOrder, strings } from "../../ui/strings";
 import { useEngine } from "../engine/store";
 import { KeyInput, ProviderPicker, useKeyInput } from "./KeyField";
 import "./settings.css";
@@ -24,10 +24,35 @@ export function SttSettings({ send }: { send: (cmd: Command) => boolean }) {
     send({ type: "keys.set", provider, key: "" });
   };
 
+  const languages = settings.sttLanguages;
+  const toggleLanguage = (lang: SttLanguage) => {
+    const next = languageOrder.filter((l) => (l === lang ? !languages.includes(l) : languages.includes(l)));
+    if (next.length === 0) return;
+    send({ type: "settings.set", stt_languages: next as [SttLanguage, ...SttLanguage[]] });
+  };
+
   return (
     <section className="stt">
       <h2>{strings.sttTitle}</h2>
       <ProviderPicker value={provider} onChange={(p) => send({ type: "settings.set", stt_provider: p })} />
+      <fieldset className="languages">
+        <legend>{strings.sttLanguagesLabel}</legend>
+        {languageOrder.map((lang) => {
+          const checked = languages.includes(lang);
+          return (
+            <label key={lang}>
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={checked && languages.length === 1}
+                onChange={() => toggleLanguage(lang)}
+              />
+              {languageNames[lang]}
+            </label>
+          );
+        })}
+      </fieldset>
+      <p className="hint">{strings.sttLanguagesHint}</p>
       <p>{hasKey ? strings.sttKeySaved : strings.sttKeyMissing}</p>
       <KeyInput value={input.value} onChange={input.setValue} />
       <p className="hint">{strings.sttKeyConsole(provider)}</p>

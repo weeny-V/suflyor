@@ -4,6 +4,7 @@ import type {
   ErrorCode,
   ErrorDetails,
   Event,
+  SttLanguage,
   SttProvider,
   Source,
   SttStateEvent,
@@ -37,7 +38,7 @@ export type EngineView = {
   sttError: Record<Source, EngineError | null>;
   transcript: Record<Source, TranscriptView>;
   keys: { soniox: boolean; gladia: boolean };
-  settings: { sttProvider: SttProvider };
+  settings: { sttProvider: SttProvider; sttLanguages: SttLanguage[] };
   /** True once the engine has sent the first `keys.state` / `settings.state` of this connection. */
   received: { keys: boolean; settings: boolean };
   /** Result of the last «check the key» request; dropped when a new check starts or the key changes. */
@@ -58,7 +59,7 @@ export const initialView: EngineView = {
   sttError: { them: null, me: null },
   transcript: { them: { finals: [], partial: "" }, me: { finals: [], partial: "" } },
   keys: { soniox: false, gladia: false },
-  settings: { sttProvider: "gladia" },
+  settings: { sttProvider: "gladia", sttLanguages: ["ru", "uk", "en"] },
   received: { keys: false, settings: false },
   keyCheck: null,
 };
@@ -175,7 +176,7 @@ export function reduce(s: EngineView, e: Event): EngineView {
       };
     }
     case "settings.state":
-      return { ...s, settings: { sttProvider: e.stt_provider }, received: { ...s.received, settings: true } };
+      return { ...s, settings: { sttProvider: e.stt_provider, sttLanguages: [...e.stt_languages] }, received: { ...s.received, settings: true } };
   }
 }
 

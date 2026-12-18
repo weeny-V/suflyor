@@ -380,7 +380,11 @@ async def test_snapshot_on_connect_has_stt_keys_settings_history(stt):
         "provider": None,
     }
     assert events[4] == {"type": "keys.state", "soniox": False, "gladia": True}
-    assert events[5] == {"type": "settings.state", "stt_provider": "gladia"}
+    assert events[5] == {
+        "type": "settings.state",
+        "stt_provider": "gladia",
+        "stt_languages": ["ru", "uk", "en"],
+    }
     assert events[6] == {"type": "transcript.history", "items": []}
 
 
@@ -553,13 +557,99 @@ async def test_settings_switch_reopens_stream(server, stt):
         assert stt.connectors["gladia"].keys == ["g-key"]
         assert len(stt.open_streams()) == 1  # exactly one stream afterwards
         assert json.loads(stt.settings_path.read_text("utf-8")) == {
-            "stt_provider": "gladia"
+            "stt_provider": "gladia",
+            "stt_languages": ["ru", "uk", "en"],
         }
         async with await _open(server) as late:
             assert (await _next(late, "settings.state"))["stt_provider"] == "gladia"
         await a.send('{"type":"audio.stop"}')
         await _next(a, "stt.state", state="off")
         assert stt.open_streams() == []
+
+
+async def test_settings_languages_only_saves_broadcasts_and_restarts(server, stt):
+    stt.keys.set("soniox", "s-key")
+    soniox = stt.connectors["soniox"]
+    async with await _open(server) as a, await _open(server) as b:
+        await a.send('{"type":"audio.start"}')
+        await _next(a, "stt.state", state="live", provider="soniox")
+        (old,) = soniox.streams
+        assert soniox.languages == [("ru", "uk", "en")]
+        # sent out of order: stored and applied in the canonical order
+        await a.send('{"type":"settings.set","stt_languages":["en","uk"]}')
+        for c in (a, b):
+            msg = await _next(c, "settings.state", stt_languages=["uk", "en"])
+            assert msg["stt_provider"] == "soniox"  # untouched
+        await _next(a, "stt.state", state="live", provider="soniox")
+        assert old.closed
+        assert soniox.languages == [("ru", "uk", "en"), ("uk", "en")]
+        assert len(stt.open_streams()) == 1
+        assert json.loads(stt.settings_path.read_text("utf-8")) == {
+            "stt_provider": "soniox",
+            "stt_languages": ["uk", "en"],
+        }
+        async with await _open(server) as late:
+            assert (await _next(late, "settings.state"))["stt_languages"] == [
+                "uk",
+                "en",
+            ]
+        await a.send('{"type":"audio.stop"}')
+        await _next(a, "stt.state", state="off")
+
+
+async def test_settings_same_languages_do_not_restart(server, stt):
+    stt.keys.set("soniox", "s-key")
+    async with await _open(server) as a:
+        await a.send('{"type":"audio.start"}')
+        await _next(a, "stt.state", state="live", provider="soniox")
+        await a.send('{"type":"settings.set","stt_languages":["ru","uk","en"]}')
+        await _next(a, "settings.state")
+        await a.send('{"type":"ping"}')
+        await _next(a, "pong")
+        assert stt.connectors["soniox"].connects == 1
+
+
+async def test_settings_provider_only_keeps_languages(server, stt):
+    stt.settings_path.write_text(
+        '{"stt_provider": "soniox", "stt_languages": ["uk"]}', encoding="utf-8"
+    )
+    srv = _make_server(stt.tmp_path, stt)
+    ready = asyncio.Event()
+    task = asyncio.create_task(srv.serve(_free_port(), on_listening=ready.set))
+    try:
+        await asyncio.wait_for(ready.wait(), 5)
+        async with await _open(srv) as a:
+            await a.send('{"type":"settings.set","stt_provider":"gladia"}')
+            msg = await _next(a, "settings.state", stt_provider="gladia")
+            assert msg["stt_languages"] == ["uk"]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '{"type":"settings.set","stt_languages":[]}',
+        '{"type":"settings.set","stt_languages":["de"]}',
+        '{"type":"settings.set","stt_languages":["uk","uk"]}',
+        '{"type":"settings.set","stt_languages":"uk"}',
+        '{"type":"settings.set"}',
+        '{"type":"settings.set","stt_provider":"gladia","stt_languages":[]}',
+    ],
+)
+async def test_settings_invalid_languages_change_nothing(server, stt, payload):
+    stt.keys.set("soniox", "s-key")
+    before = stt.settings_path.read_text("utf-8")
+    async with await _open(server) as a:
+        await a.send('{"type":"audio.start"}')
+        await _next(a, "stt.state", state="live", provider="soniox")
+        await a.send(payload)
+        await _next(a, "error", code="BAD_MESSAGE")
+        await a.send('{"type":"ping"}')
+        await _next(a, "pong")
+        assert stt.connectors["soniox"].connects == 1
+        assert stt.settings_path.read_text("utf-8") == before
 
 
 async def test_settings_set_when_not_listening_opens_nothing(server, stt):

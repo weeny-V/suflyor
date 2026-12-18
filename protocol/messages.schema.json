@@ -126,6 +126,7 @@
     },
     "Source": { "enum": ["them", "me"] },
     "SttProvider": { "enum": ["soniox", "gladia"] },
+    "SttLanguage": { "enum": ["ru", "uk", "en"] },
     "KeysSetCommand": {
       "type": "object",
       "properties": {
@@ -149,9 +150,15 @@
       "type": "object",
       "properties": {
         "type": { "const": "settings.set" },
-        "stt_provider": { "$ref": "#/$defs/SttProvider" }
+        "stt_provider": { "$ref": "#/$defs/SttProvider" },
+        "stt_languages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SttLanguage" },
+          "minItems": 1,
+          "uniqueItems": true
+        }
       },
-      "required": ["type", "stt_provider"],
+      "required": ["type"],
       "additionalProperties": false
     },
     "TranscriptPartialEvent": {
@@ -225,9 +232,15 @@
       "type": "object",
       "properties": {
         "type": { "const": "settings.state" },
-        "stt_provider": { "$ref": "#/$defs/SttProvider" }
+        "stt_provider": { "$ref": "#/$defs/SttProvider" },
+        "stt_languages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SttLanguage" },
+          "minItems": 1,
+          "uniqueItems": true
+        }
       },
-      "required": ["type", "stt_provider"],
+      "required": ["type", "stt_provider", "stt_languages"],
       "additionalProperties": false
     },
     "Command": {
