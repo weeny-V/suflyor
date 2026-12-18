@@ -166,7 +166,7 @@
 **Interfaces:**
 - Produces: `TranscriptSink.final(self, u: Utterance, latency_ms: int) -> None` (раньше без `latency_ms`); `TranscriptService.clear_history(self) -> None`.
 
-Решение: `_audio_end` двигается **числом отсчётов** (`+= len(data) / BYTES_PER_S`), а не `max(…, now)`; лишнее от поздних кадров съедает следующий промежуток тишины. Отброшенное из буфера при открытом потоке добавляется к `_offset_ms`.
+Решение: `_audio_end` двигается **числом отсчётов** (`+= len(data) / BYTES_PER_S`), а не `max(…, now)`; лишнее от поздних кадров (часы убежали вперёд «сейчас») сразу уходит в `_offset_ms` — ждать тишины нельзя: пока звук идёт непрерывно, задержка была бы занижена на длину заминки. Отброшенное из буфера при открытом потоке добавляется к `_offset_ms`.
 
 - [ ] **Step 1: Тесты** — `test_timeline_does_not_drift_after_many_silences` (100 циклов: 1 с звука кадрами по 100 мс, первый опаздывает на 250 мс, затем 1 с без кадров, `tick` каждые 0,25 с → `abs(sent_samples / 16000 - elapsed_s) <= 0.35`); `test_latency_is_not_understated_after_silences` (реплика после 50 таких циклов, распознанная через 400 мс → `latency_ms` в 250…750); `test_trimmed_audio_shifts_offset`; `test_quiet_stream_counts_as_healthy` (поток прожил 60 с без событий и оборвался → пауза снова 1 с, а не следующая по счёту); `test_final_carries_latency`; сервер: `test_deleting_active_key_stops_stream` (`keys.set` с пустым ключом активного сервиса во время «Слушать» → поток закрыт, `STT_NO_KEY`).
 - [ ] **Step 2:** `cd engine; uv run pytest tests/core/test_transcript_service.py tests/server/test_app.py` — новые падают.
