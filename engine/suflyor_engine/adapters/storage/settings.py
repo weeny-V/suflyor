@@ -15,7 +15,7 @@ _PROVIDERS = ("soniox", "gladia")
 
 @dataclass
 class Settings:
-    stt_provider: str = "soniox"
+    stt_provider: str = "gladia"
 
 
 class SettingsStore:

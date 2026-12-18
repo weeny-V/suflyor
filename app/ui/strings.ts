@@ -7,9 +7,10 @@ const PROVIDER_CONSOLE: Record<SttProvider, string> = {
   gladia: "app.gladia.io",
 };
 function providerConsole(p?: SttProvider): string {
-  return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.soniox;
+  return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.gladia;
 }
-export const providerNames: Record<SttProvider, string> = { soniox: "Soniox", gladia: "Gladia" };
+// Order is the order of the provider picker: the default (Gladia) first.
+export const providerNames: Record<SttProvider, string> = { gladia: "Gladia", soniox: "Soniox" };
 
 export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   AUDIO_NO_DEVICE: () => "Не нашёл устройство вывода звука. Проверь, что колонки или наушники подключены.",

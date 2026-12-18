@@ -58,7 +58,7 @@ export const initialView: EngineView = {
   sttError: { them: null, me: null },
   transcript: { them: { finals: [], partial: "" }, me: { finals: [], partial: "" } },
   keys: { soniox: false, gladia: false },
-  settings: { sttProvider: "soniox" },
+  settings: { sttProvider: "gladia" },
   received: { keys: false, settings: false },
   keyCheck: null,
 };

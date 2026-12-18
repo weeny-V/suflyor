@@ -162,6 +162,9 @@ async def test_shutdown_closes_stt_within_2s(tmp_path: Path):
     """Exit while listening, with a provider that never confirms the end of the
     stream: the stream is still closed and the engine is gone before the shell's
     2 s kill deadline."""
+    (tmp_path / "settings.json").write_text(
+        '{"stt_provider": "soniox"}', encoding="utf-8"
+    )
     chunk = AudioChunk(np.full((1600, 2), 0.1, np.float32), 16000)
     keys = MemoryKeyStore()
     keys.set("soniox", "s-key")
@@ -202,6 +205,9 @@ async def test_shutdown_closes_stt_within_2s(tmp_path: Path):
 async def test_shutdown_after_provider_switch_saves_recording_in_time(tmp_path: Path):
     """Exit right after a provider switch, both providers hung on finish: the
     recording is still saved and the engine is gone well inside the shell's 2 s."""
+    (tmp_path / "settings.json").write_text(
+        '{"stt_provider": "soniox"}', encoding="utf-8"
+    )
     chunk = AudioChunk(np.full((1600, 2), 0.1, np.float32), 16000)
     keys = MemoryKeyStore()
     keys.set("soniox", "s-key")

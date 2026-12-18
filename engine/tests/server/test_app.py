@@ -75,7 +75,11 @@ class Stt:
 
 @pytest.fixture
 def stt(tmp_path: Path) -> Stt:
-    return Stt(tmp_path)
+    s = Stt(tmp_path)
+    # Pinned rather than relying on the default provider (Gladia), so these
+    # tests keep exercising a non-default choice; tests may overwrite it.
+    s.settings_path.write_text('{"stt_provider": "soniox"}', encoding="utf-8")
+    return s
 
 
 def _speakers() -> AudioSource:

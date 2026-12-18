@@ -74,10 +74,15 @@ def test_settings_default_when_missing(tmp_path: Path):
     assert SettingsStore(tmp_path / "settings.json").load() == Settings()
 
 
+def test_settings_default_provider_is_gladia():
+    # User decision 2026-12-18: Gladia is the default until Soniox is topped up.
+    assert Settings().stt_provider == "gladia"
+
+
 def test_settings_roundtrip(tmp_path: Path):
     store = SettingsStore(tmp_path / "settings.json")
-    store.save(Settings(stt_provider="gladia"))
-    assert store.load().stt_provider == "gladia"
+    store.save(Settings(stt_provider="soniox"))
+    assert store.load().stt_provider == "soniox"
 
 
 def test_settings_corrupt_file_falls_back_to_default(tmp_path: Path, caplog):
@@ -91,9 +96,9 @@ def test_settings_corrupt_file_falls_back_to_default(tmp_path: Path, caplog):
 def test_settings_tolerates_unknown_and_invalid_fields(tmp_path: Path):
     path = tmp_path / "settings.json"
     path.write_text(
-        json.dumps({"stt_provider": "gladia", "future": 1}), encoding="utf-8"
+        json.dumps({"stt_provider": "soniox", "future": 1}), encoding="utf-8"
     )
-    assert SettingsStore(path).load().stt_provider == "gladia"
+    assert SettingsStore(path).load().stt_provider == "soniox"
     path.write_text(json.dumps({"stt_provider": "nope"}), encoding="utf-8")
     assert SettingsStore(path).load() == Settings()
     path.write_text("[1, 2]", encoding="utf-8")

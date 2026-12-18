@@ -6,6 +6,8 @@ import { SttSettings } from "./SttSettings";
 const loaded = {
   received: { keys: true, settings: true },
   keys: { soniox: true, gladia: false },
+  // Pinned rather than relying on the default provider (Gladia).
+  settings: { sttProvider: "soniox" as const },
 };
 
 beforeEach(() => useEngine.setState({ ...initialView, ...loaded }));
