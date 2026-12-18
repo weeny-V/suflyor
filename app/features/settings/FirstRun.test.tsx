@@ -90,4 +90,37 @@ describe("FirstRun", () => {
     expect(send.mock.calls.length).toBe(before);
     expect(onDone).toHaveBeenCalledTimes(1);
   });
+
+  test("retry after a network failure sends only keys.check, without retyping", () => {
+    const send = vi.fn((_cmd: Command) => true);
+    render(<FirstRun send={send} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "good" } });
+    fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
+    act(() => useEngine.getState().apply({ type: "keys.state", soniox: true, gladia: false }));
+    act(() =>
+      useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_NETWORK" }),
+    );
+    send.mockClear();
+    const check = screen.getByRole("button", { name: "Проверить" }) as HTMLButtonElement;
+    expect(check.disabled).toBe(false);
+    fireEvent.click(check);
+    expect(send.mock.calls).toEqual([[{ type: "keys.check", provider: "soniox" }]]);
+  });
+
+  test("after a failed check the key can be deleted and step 1 stays", () => {
+    const send = vi.fn((_cmd: Command) => true);
+    render(<FirstRun send={send} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "bad" } });
+    fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
+    act(() => useEngine.getState().apply({ type: "keys.state", soniox: true, gladia: false }));
+    act(() =>
+      useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Удалить ключ" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "keys.set", provider: "soniox", key: "" });
+    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: false }));
+    expect(screen.getByLabelText("Ключ API")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Удалить ключ" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Проверить" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

@@ -14,13 +14,15 @@ type Props = {
 };
 
 export function FirstRun({ send, onDone, onPin }: Props) {
-  const { settings, keyCheck, audio, clearKeyCheck } = useEngine();
+  const { settings, keys, keyCheck, audio, clearKeyCheck } = useEngine();
   const provider = settings.sttProvider;
   const input = useKeyInput();
   const [step, setStep] = useState<1 | 2>(1);
   const [submitted, setSubmitted] = useState(false);
   const startedHere = useRef(false);
   const result = keyCheck && keyCheck.provider === provider ? keyCheck : null;
+
+  const failed = submitted && result !== null && !result.ok;
 
   // only a result that answers a check made in this wizard moves on
   useEffect(() => {
@@ -31,8 +33,14 @@ export function FirstRun({ send, onDone, onPin }: Props) {
     onPin?.();
     clearKeyCheck();
     setSubmitted(true);
-    send({ type: "keys.set", provider, key: input.take() });
+    // an empty field with a key already saved is a retry: only the check goes out
+    if (input.value !== "") send({ type: "keys.set", provider, key: input.take() });
     send({ type: "keys.check", provider });
+  };
+
+  const remove = () => {
+    clearKeyCheck();
+    send({ type: "keys.set", provider, key: "" });
   };
 
   const listen = () => {
@@ -72,12 +80,17 @@ export function FirstRun({ send, onDone, onPin }: Props) {
       <KeyInput value={input.value} onChange={input.setValue} />
       <p className="hint">{strings.sttKeyConsole(provider)}</p>
       <div className="row">
-        <button type="button" disabled={input.value.trim() === ""} onClick={check}>
+        <button type="button" disabled={input.value.trim() === "" && !keys[provider]} onClick={check}>
           {strings.wizardCheck}
         </button>
+        {failed && keys[provider] && (
+          <button type="button" onClick={remove}>
+            {strings.sttKeyDelete}
+          </button>
+        )}
       </div>
       <div role="status" className="result error">
-        {submitted && result && !result.ok ? errorText[result.code ?? "STT_FAILED"]({ provider }) : ""}
+        {failed && result ? errorText[result.code ?? "STT_FAILED"]({ provider }) : ""}
       </div>
     </section>
   );
