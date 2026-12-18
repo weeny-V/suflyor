@@ -25,3 +25,7 @@ def recordings_dir() -> Path:
 
 def logs_dir() -> Path:
     return _sub("logs")
+
+
+def settings_file() -> Path:
+    return data_dir() / "settings.json"

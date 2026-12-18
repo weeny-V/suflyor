@@ -10,6 +10,7 @@ dependencies = [
   "PyAudioWPatch; sys_platform == 'win32'",
   "comtypes>=1.5.0 ; sys_platform == 'win32'",
   "pycaw>=20260927 ; sys_platform == 'win32'",
+  "keyring>=25",
 ]
 
 [dependency-groups]
