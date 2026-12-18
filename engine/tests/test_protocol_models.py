@@ -1,7 +1,7 @@
 import pydantic
 import pytest
 
-from suflyor_engine.server.protocol_models import Command, Event
+from suflyor_engine.server.protocol_models import Command, ErrorEvent, Event
 
 
 def test_parses_record_start_with_label():
@@ -16,4 +16,6 @@ def test_rejects_unknown_type():
 
 def test_error_event_roundtrip():
     raw = '{"type":"error","code":"AUDIO_SILENCE","details":{"device":"Наушники","seconds":10},"debug":"x"}'
-    assert Event.model_validate_json(raw).root.details.seconds == 10
+    ev = Event.model_validate_json(raw).root
+    assert isinstance(ev, ErrorEvent) and ev.details is not None
+    assert ev.details.seconds == 10
