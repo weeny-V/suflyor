@@ -1,7 +1,9 @@
 import asyncio
 import json
+import logging
 import socket
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import get_args
 
@@ -13,8 +15,12 @@ from websockets.asyncio.client import ClientConnection, connect
 from suflyor_engine import paths
 from suflyor_engine.adapters.audio.base import AudioChunk
 from suflyor_engine.adapters.audio.fake import FakeAudioSource
+from suflyor_engine.adapters.storage.keys import MemoryKeyStore
+from suflyor_engine.adapters.storage.settings import SettingsStore
+from suflyor_engine.adapters.stt.fake import FakeSttConnector, FakeSttStream
 from suflyor_engine.core.audio_service import AudioService, AudioSink
 from suflyor_engine.core.recorder import WavRecorder
+from suflyor_engine.core.stt_types import SttEndpoint, SttError, SttUpdate
 from suflyor_engine.server.app import EngineServer
 from suflyor_engine.server.protocol_models import ErrorCode
 
@@ -31,8 +37,48 @@ def _chunk() -> AudioChunk:
     return AudioChunk(np.full((1600, 2), 0.1, np.float32), 16000)
 
 
+@dataclass
+class Stt:
+    """Fake speech recognition, key store and key checks behind the server."""
+
+    tmp_path: Path
+    keys: MemoryKeyStore = field(default_factory=MemoryKeyStore)
+    connectors: dict[str, FakeSttConnector] = field(
+        default_factory=lambda: {
+            "soniox": FakeSttConnector(),
+            "gladia": FakeSttConnector(),
+        }
+    )
+    # provider -> what its key check does: None = accept, an exception = raise it
+    check_outcome: dict[str, BaseException | None] = field(default_factory=dict)
+    checked_keys: list[str] = field(default_factory=list)
+    check_gate: asyncio.Event | None = None
+
+    @property
+    def settings_path(self) -> Path:
+        return self.tmp_path / "settings.json"
+
+    def checker(self, provider: str):
+        async def check(key: str) -> None:
+            self.checked_keys.append(key)
+            if self.check_gate is not None:
+                await self.check_gate.wait()
+            outcome = self.check_outcome.get(provider)
+            if outcome is not None:
+                raise outcome
+
+        return check
+
+    def open_streams(self) -> list[FakeSttStream]:
+        return [s for c in self.connectors.values() for s in c.open_streams]
+
+
 @pytest.fixture
-async def server(tmp_path: Path) -> AsyncIterator[EngineServer]:
+def stt(tmp_path: Path) -> Stt:
+    return Stt(tmp_path)
+
+
+def _make_server(tmp_path: Path, stt: Stt, **kw: object) -> EngineServer:
     def factory(sink: AudioSink) -> AudioService:
         return AudioService(
             lambda: FakeAudioSource("Fake Speakers", [_chunk()] * 200, delay_s=0.02),
@@ -40,7 +86,21 @@ async def server(tmp_path: Path) -> AsyncIterator[EngineServer]:
             WavRecorder(tmp_path),
         )
 
-    srv = EngineServer(TOKEN, factory, "9.9.9")
+    return EngineServer(
+        TOKEN,
+        factory,
+        "9.9.9",
+        key_store=stt.keys,
+        settings_store=SettingsStore(stt.settings_path),
+        connectors=dict(stt.connectors),
+        checkers={p: stt.checker(p) for p in ("soniox", "gladia")},
+        **kw,  # type: ignore[arg-type]
+    )
+
+
+@pytest.fixture
+async def server(tmp_path: Path, stt: Stt) -> AsyncIterator[EngineServer]:
+    srv = _make_server(tmp_path, stt, check_timeout_s=0.5)
     ready = asyncio.Event()
     srv.port = _free_port()
     task = asyncio.create_task(srv.serve(srv.port, on_listening=ready.set))
@@ -235,3 +295,314 @@ def test_paths_use_appdata(monkeypatch, tmp_path):
     assert paths.recordings_dir() == tmp_path / "Suflyor" / "recordings"
     assert paths.logs_dir() == tmp_path / "Suflyor" / "logs"
     assert paths.recordings_dir().is_dir()
+
+
+# --- speech recognition ---------------------------------------------------
+
+
+async def _drain(c: ClientConnection, seconds: float = 0.3) -> list[str]:
+    """Every raw message that arrives within `seconds`."""
+    out: list[str] = []
+    try:
+        async with asyncio.timeout(seconds):
+            while True:
+                out.append(str(await c.recv()))
+    except TimeoutError:
+        pass
+    return out
+
+
+async def _snapshot(c: ClientConnection) -> list[dict]:
+    return [json.loads(await asyncio.wait_for(c.recv(), 5)) for _ in range(7)]
+
+
+async def _wait_for(cond, timeout: float = 5) -> None:
+    async with asyncio.timeout(timeout):
+        while not cond():
+            await asyncio.sleep(0.01)
+
+
+async def test_snapshot_on_connect_has_stt_keys_settings_history(stt):
+    stt.keys.set("gladia", "g-key")
+    stt.settings_path.write_text('{"stt_provider": "gladia"}', encoding="utf-8")
+    # settings are read when the server starts: restart it on the prepared file
+    srv = _make_server(stt.tmp_path, stt)
+    ready = asyncio.Event()
+    task = asyncio.create_task(srv.serve(_free_port(), on_listening=ready.set))
+    try:
+        await asyncio.wait_for(ready.wait(), 5)
+        async with await _open(srv) as c:
+            events = await _snapshot(c)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert [e["type"] for e in events] == [
+        "engine.ready",
+        "audio.state",
+        "record.state",
+        "stt.state",
+        "keys.state",
+        "settings.state",
+        "transcript.history",
+    ]
+    assert events[3] == {
+        "type": "stt.state",
+        "source": "them",
+        "state": "off",
+        "provider": None,
+    }
+    assert events[4] == {"type": "keys.state", "soniox": False, "gladia": True}
+    assert events[5] == {"type": "settings.state", "stt_provider": "gladia"}
+    assert events[6] == {"type": "transcript.history", "items": []}
+
+
+async def test_audio_start_opens_stt_stream_and_streams_transcript(server, stt):
+    stt.keys.set("soniox", "s-key")
+    async with await _open(server) as c:
+        await c.send('{"type":"audio.start"}')
+        live = await _next(c, "stt.state", state="live")
+        assert live["source"] == "them" and live["provider"] == "soniox"
+        soniox = stt.connectors["soniox"]
+        assert soniox.keys == ["s-key"] and stt.connectors["gladia"].connects == 0
+        (stream,) = soniox.streams
+        await _wait_for(lambda: len(stream.sent) > 0)  # captured audio reaches STT
+
+        stream.push(SttUpdate(final="Привет", pending=" мир", lang="ru", end_ms=900))
+        partial = await _next(c, "transcript.partial")
+        assert partial == {
+            "type": "transcript.partial",
+            "source": "them",
+            "text": "Привет мир",
+            "lang": "ru",
+        }
+        stream.push(SttUpdate(final=" мир", pending="", lang="ru", end_ms=1200))
+        stream.push(SttEndpoint())
+        final = await _next(c, "transcript.final")
+        assert final["source"] == "them" and final["text"] == "Привет мир"
+        assert final["lang"] == "ru" and final["id"] == 1
+
+        async with await _open(server) as late:  # a reconnecting UI gets the history
+            history = await _next(late, "transcript.history")
+            assert history["items"] == [final]
+
+        await c.send('{"type":"audio.stop"}')
+        off = await _next(c, "stt.state", state="off")
+        assert off["provider"] is None
+        assert stream.finished and stream.closed
+        assert stt.open_streams() == []
+
+
+async def test_audio_start_without_key_reports_no_key(server, stt):
+    async with await _open(server) as c:
+        await c.send('{"type":"audio.start"}')
+        err = await _next(c, "error", code="STT_NO_KEY")
+        assert err["details"] == {"provider": "soniox"}
+        await _next(c, "stt.state", state="off")
+        assert stt.connectors["soniox"].connects == 0
+
+
+async def test_keys_set_never_echoes_key(server, stt, caplog):
+    secret = "SECRET-key-123"
+    caplog.set_level(
+        logging.INFO
+    )  # the engine's level (websockets traces frames at DEBUG)
+    async with await _open(server) as a, await _open(server) as b:
+        await _snapshot(a)
+        await _snapshot(b)
+        await a.send(
+            json.dumps(
+                {"type": "keys.set", "provider": "soniox", "key": f"  {secret} \n"}
+            )
+        )
+        for c in (a, b):  # everyone learns that a key exists, never the key
+            assert await _next(c, "keys.state") == {
+                "type": "keys.state",
+                "soniox": True,
+                "gladia": False,
+            }
+        assert stt.keys.get("soniox") == secret  # stored trimmed
+        # malformed commands that carry the key must not echo it either
+        await a.send(json.dumps({"type": "keys.set", "key": secret}))
+        await _next(a, "error", code="BAD_MESSAGE")
+        await a.send(json.dumps({"type": "keys.set", "provider": "x", "key": secret}))
+        await _next(a, "error", code="BAD_MESSAGE")
+        await a.send('{"type":"keys.check","provider":"soniox"}')
+        await _next(a, "keys.checked")
+        await a.send('{"type":"audio.start"}')
+        await _next(a, "stt.state", state="live")
+        await a.send('{"type":"audio.stop"}')
+        await _next(a, "stt.state", state="off")
+        await a.send(
+            json.dumps({"type": "keys.set", "provider": "soniox", "key": "   "})
+        )
+        assert (await _next(a, "keys.state"))["soniox"] is False  # blank deletes
+        assert stt.keys.get("soniox") is None
+        seen = await _drain(a) + await _drain(b)
+    assert all(secret not in m for m in seen)
+    assert caplog.records  # sanity: the engine did log
+    assert all(secret not in r.getMessage() for r in caplog.records)
+
+
+async def test_keys_checked_goes_only_to_requester(server, stt):
+    stt.keys.set("soniox", "s-key")
+    async with await _open(server) as a, await _open(server) as b:
+        await _snapshot(b)
+        await a.send('{"type":"keys.check","provider":"soniox"}')
+        assert await _next(a, "keys.checked") == {
+            "type": "keys.checked",
+            "provider": "soniox",
+            "ok": True,
+        }
+        assert stt.checked_keys == ["s-key"]
+        await b.send('{"type":"ping"}')
+        assert [json.loads(m)["type"] for m in await _drain(b)] == ["pong"]
+
+
+async def test_keys_check_does_not_block_other_commands(server, stt):
+    stt.keys.set("soniox", "s-key")
+    stt.check_gate = asyncio.Event()
+    async with await _open(server) as a:
+        await a.send('{"type":"keys.check","provider":"soniox"}')
+        await a.send('{"type":"ping"}')
+        await _next(a, "pong")
+        stt.check_gate.set()
+        assert (await _next(a, "keys.checked"))["ok"] is True
+
+
+@pytest.mark.parametrize(
+    ("outcome", "code"),
+    [
+        (SttError("bad_key", "HTTP 401"), "STT_BAD_KEY"),
+        (SttError("no_balance", "HTTP 402"), "STT_NO_BALANCE"),
+        (SttError("rate_limit", "HTTP 429"), "STT_RATE_LIMIT"),
+        (SttError("network", "ConnectError"), "STT_NETWORK"),
+        (SttError("failed", "HTTP 500"), "STT_FAILED"),
+        (RuntimeError("bug"), "STT_FAILED"),
+    ],
+)
+async def test_keys_check_maps_failures(server, stt, outcome, code):
+    stt.keys.set("gladia", "g-key")
+    stt.check_outcome["gladia"] = outcome
+    async with await _open(server) as a:
+        await a.send('{"type":"keys.check","provider":"gladia"}')
+        assert await _next(a, "keys.checked") == {
+            "type": "keys.checked",
+            "provider": "gladia",
+            "ok": False,
+            "code": code,
+        }
+
+
+async def test_keys_check_without_key_or_in_time(server, stt):
+    async with await _open(server) as a:
+        await a.send('{"type":"keys.check","provider":"soniox"}')
+        checked = await _next(a, "keys.checked")
+        assert checked["ok"] is False and checked["code"] == "STT_NO_KEY"
+        assert stt.checked_keys == []  # nothing to check
+        stt.keys.set("soniox", "s-key")
+        stt.check_gate = asyncio.Event()  # the provider never answers
+        await a.send('{"type":"keys.check","provider":"soniox"}')
+        checked = await _next(a, "keys.checked")  # check_timeout_s=0.5
+        assert checked["ok"] is False and checked["code"] == "STT_NETWORK"
+
+
+async def test_settings_switch_reopens_stream(server, stt):
+    stt.keys.set("soniox", "s-key")
+    stt.keys.set("gladia", "g-key")
+    async with await _open(server) as a, await _open(server) as b:
+        await a.send('{"type":"audio.start"}')
+        await _next(a, "stt.state", state="live", provider="soniox")
+        (old,) = stt.connectors["soniox"].streams
+        await a.send('{"type":"settings.set","stt_provider":"gladia"}')
+        for c in (a, b):
+            await _next(c, "settings.state", stt_provider="gladia")
+        await _next(a, "stt.state", state="live", provider="gladia")
+        assert old.closed
+        assert stt.connectors["gladia"].keys == ["g-key"]
+        assert len(stt.open_streams()) == 1  # exactly one stream afterwards
+        assert json.loads(stt.settings_path.read_text("utf-8")) == {
+            "stt_provider": "gladia"
+        }
+        async with await _open(server) as late:
+            assert (await _next(late, "settings.state"))["stt_provider"] == "gladia"
+        await a.send('{"type":"audio.stop"}')
+        await _next(a, "stt.state", state="off")
+        assert stt.open_streams() == []
+
+
+async def test_settings_set_when_not_listening_opens_nothing(server, stt):
+    stt.keys.set("gladia", "g-key")
+    async with await _open(server) as a:
+        await a.send('{"type":"settings.set","stt_provider":"gladia"}')
+        await _next(a, "settings.state", stt_provider="gladia")
+        await a.send('{"type":"ping"}')
+        await _next(a, "pong")
+    assert stt.connectors["gladia"].connects == 0
+
+
+async def test_keys_set_restarts_stream_stopped_by_key(server, stt):
+    async with await _open(server) as a:
+        await a.send('{"type":"audio.start"}')
+        await _next(a, "error", code="STT_NO_KEY")
+        await _next(a, "stt.state", state="off")
+        await a.send('{"type":"keys.set","provider":"soniox","key":"s-key"}')
+        await _next(a, "stt.state", state="live", provider="soniox")
+        assert stt.connectors["soniox"].keys == ["s-key"]
+
+        # a rejected key stops the stream; a new key brings it back
+        (stream,) = stt.connectors["soniox"].streams
+        stream.fail(SttError("bad_key", "HTTP 401"))
+        await _next(a, "error", code="STT_BAD_KEY")
+        await _next(a, "stt.state", state="stopped")
+        await a.send('{"type":"keys.set","provider":"soniox","key":"s-key-2"}')
+        await _next(a, "stt.state", state="live", provider="soniox")
+        assert stt.connectors["soniox"].keys == ["s-key", "s-key-2"]
+        assert len(stt.open_streams()) == 1
+
+        # a key for the other provider does not touch the running stream
+        await a.send('{"type":"keys.set","provider":"gladia","key":"g-key"}')
+        await _next(a, "keys.state", gladia=True)
+        assert stt.connectors["soniox"].connects == 2
+        assert stt.connectors["gladia"].connects == 0
+
+
+async def test_keys_set_when_not_listening_opens_nothing(server, stt):
+    async with await _open(server) as a:
+        await a.send('{"type":"keys.set","provider":"soniox","key":"s-key"}')
+        await _next(a, "keys.state", soniox=True)
+    assert stt.connectors["soniox"].connects == 0
+
+
+class BrokenKeyStore:
+    """Credential Manager unavailable (no keyring backend)."""
+
+    def get(self, provider: str) -> str | None:
+        raise RuntimeError("no backend")
+
+    def set(self, provider: str, key: str) -> None:
+        raise RuntimeError("no backend")
+
+    def delete(self, provider: str) -> None:
+        raise RuntimeError("no backend")
+
+
+async def test_key_store_failure_reports_stt_failed(tmp_path, stt, caplog):
+    stt.keys = BrokenKeyStore()  # type: ignore[assignment]
+    srv = _make_server(tmp_path, stt)
+    ready = asyncio.Event()
+    task = asyncio.create_task(srv.serve(_free_port(), on_listening=ready.set))
+    try:
+        await asyncio.wait_for(ready.wait(), 5)
+        async with await _open(srv) as a:
+            await _next(a, "settings.state")  # the snapshot still arrives
+            await a.send('{"type":"keys.set","provider":"soniox","key":"SECRET"}')
+            err = await _next(a, "error", code="STT_FAILED")
+            assert "SECRET" not in json.dumps(err)
+            await a.send('{"type":"keys.check","provider":"soniox"}')
+            await _next(a, "error", code="STT_FAILED")
+            await a.send('{"type":"ping"}')
+            await _next(a, "pong")
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert any("key" in r.getMessage() and r.exc_info for r in caplog.records)

@@ -8,16 +8,21 @@ import logging
 import logging.handlers
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TextIO
 
 from suflyor_engine import paths
 from suflyor_engine.adapters.audio.base import AudioSource
 from suflyor_engine.adapters.audio.wasapi_loopback import WasapiLoopbackSource
+from suflyor_engine.adapters.storage.keys import KeyringKeyStore
+from suflyor_engine.adapters.storage.settings import SettingsStore
+from suflyor_engine.adapters.stt.gladia import check_gladia_key, connect_gladia
+from suflyor_engine.adapters.stt.soniox import check_soniox_key, connect_soniox
 from suflyor_engine.core.audio_service import AudioService, AudioSink
 from suflyor_engine.core.recorder import WavRecorder
-from suflyor_engine.server.app import EngineServer
+from suflyor_engine.core.stt_types import KeyStore, SttConnect
+from suflyor_engine.server.app import EngineServer, KeyCheck
 
 VERSION = "0.1.0"
 SHUTDOWN_LINE = "SHUTDOWN"
@@ -64,11 +69,32 @@ async def run(
     *,
     source_factory: Callable[[], AudioSource] = WasapiLoopbackSource,
     stdin: TextIO | None = sys.stdin,
+    key_store: KeyStore | None = None,
+    settings_store: SettingsStore | None = None,
+    connectors: Mapping[str, SttConnect] | None = None,
+    checkers: Mapping[str, KeyCheck] | None = None,
 ) -> None:
+    """Serve until SHUTDOWN/EOF on stdin. The keyword arguments replace the real
+    Credential Manager, settings file and providers (tests)."""
+
     def factory(sink: AudioSink) -> AudioService:
         return AudioService(source_factory, sink, WavRecorder(recordings))
 
-    server = EngineServer(token, factory, VERSION)
+    if settings_store is None:
+        settings_store = SettingsStore(await asyncio.to_thread(paths.settings_file))
+    server = EngineServer(
+        token,
+        factory,
+        VERSION,
+        key_store=key_store if key_store is not None else KeyringKeyStore(),
+        settings_store=settings_store,
+        connectors=connectors
+        if connectors is not None
+        else {"soniox": connect_soniox, "gladia": connect_gladia},
+        checkers=checkers
+        if checkers is not None
+        else {"soniox": check_soniox_key, "gladia": check_gladia_key},
+    )
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
 
@@ -91,8 +117,9 @@ async def run(
         serving.result()  # re-raise a server crash
         return
     log.info("shutdown requested")
-    # While clients are still connected: finish an active recording and deliver
-    # record.saved. Only then cancel serve(), which closes every connection.
+    # While clients are still connected: close the speech streams, finish an active
+    # recording and deliver record.saved. Only then cancel serve(), which closes
+    # every connection.
     try:
         await server.shutdown()
     except Exception:

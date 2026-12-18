@@ -3,13 +3,26 @@
 # SHUTDOWN/EOF through stdin; the Tauri shell plugin hides the console window.
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files
+
 engine_dir = Path(SPECPATH)  # noqa: F821  (SPECPATH is injected by PyInstaller)
 
 a = Analysis(  # noqa: F821
     [str(engine_dir / "suflyor_engine" / "__main__.py")],
     pathex=[str(engine_dir)],
-    # imported lazily inside functions
-    hiddenimports=["pyaudiowpatch", "soxr", "comtypes", "pycaw.pycaw", "pycaw.constants"],
+    hiddenimports=[
+        # imported lazily inside functions
+        "pyaudiowpatch",
+        "soxr",
+        "comtypes",
+        "pycaw.pycaw",
+        "pycaw.constants",
+        # keyring picks its backend through entry points, invisible to the analysis
+        "keyring.backends.Windows",
+        "httpx",
+    ],
+    # CA bundle for wss:// (STT streams) and https:// (key checks, Gladia init)
+    datas=collect_data_files("certifi"),
     noarchive=False,
 )
 pyz = PYZ(a.pure)  # noqa: F821
