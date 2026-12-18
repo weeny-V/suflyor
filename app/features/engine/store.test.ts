@@ -50,6 +50,35 @@ describe("reduce", () => {
     expect(reduce(initialView, { type: "engine.ready", version: "0" }).engine).toBe("ready");
   });
 
+  test("engine.ready resets the recording but keeps lastSaved", () => {
+    const s: EngineView = {
+      ...initialView,
+      engine: "restarting",
+      record: { recording: true, seconds: 42, lastSaved: "C:\\r\\a.wav" },
+    };
+    expect(reduce(s, { type: "engine.ready", version: "0" }).record).toEqual({
+      recording: false,
+      seconds: 0,
+      lastSaved: "C:\\r\\a.wav",
+    });
+  });
+
+  test("engine.ready clears a stale AUDIO_SILENCE only", () => {
+    const silence: EngineView = { ...initialView, error: { code: "AUDIO_SILENCE" } };
+    expect(reduce(silence, { type: "engine.ready", version: "0" }).error).toBeNull();
+    const other: EngineView = { ...initialView, error: { code: "AUDIO_NO_DEVICE" } };
+    expect(reduce(other, { type: "engine.ready", version: "0" }).error).toEqual({ code: "AUDIO_NO_DEVICE" });
+  });
+
+  test("audio.state running=false clears AUDIO_SILENCE", () => {
+    const s: EngineView = {
+      ...initialView,
+      audio: { running: true, device: "A", db: -90 },
+      error: { code: "AUDIO_SILENCE", details: { device: "A", seconds: 10 } },
+    };
+    expect(reduce(s, { type: "audio.state", running: false, device: null }).error).toBeNull();
+  });
+
   test("pong leaves state untouched", () => {
     expect(reduce(initialView, { type: "pong" })).toBe(initialView);
   });

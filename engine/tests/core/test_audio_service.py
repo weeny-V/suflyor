@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from suflyor_engine.adapters.audio.base import (
     AudioChunk,
@@ -13,7 +14,7 @@ from suflyor_engine.adapters.audio.base import (
 )
 from suflyor_engine.adapters.audio.fake import FakeAudioSource
 from suflyor_engine.core.audio_service import AudioService
-from suflyor_engine.core.recorder import WavRecorder
+from suflyor_engine.core.recorder import RecordError, WavRecorder
 
 
 class Clock:
@@ -40,18 +41,27 @@ class Sink:
     states: list[tuple[bool, str | None]] = field(default_factory=list)
     rec_states: list[tuple[bool, float]] = field(default_factory=list)
     errors: list[ErrorCall] = field(default_factory=list)
+    saved: list[tuple[Path, float]] = field(default_factory=list)
+    log: list[str] = field(default_factory=list)  # event kinds in emission order
 
     def level(self, db: float) -> None:
         self.levels.append(db)
 
     def state(self, running: bool, device: str | None) -> None:
         self.states.append((running, device))
+        self.log.append(f"state:{running}")
 
     def record_state(self, recording: bool, seconds: float) -> None:
         self.rec_states.append((recording, seconds))
+        self.log.append(f"record_state:{recording}")
+
+    def record_saved(self, path: Path, seconds: float) -> None:
+        self.saved.append((path, seconds))
+        self.log.append("record_saved")
 
     def error(self, code: str, details: dict, debug: str) -> None:
         self.errors.append(ErrorCall(code, details, debug))
+        self.log.append(f"error:{code}")
 
 
 class ClockedSource:
@@ -187,7 +197,7 @@ async def test_silence_without_chunks_is_padded_in_recording(tmp_path: Path):
     svc, sink = make(tmp_path, lambda: FakeAudioSource("Колонки", []), clock)
     await svc.start()
     await until(lambda: bool(sink.states))
-    svc.start_recording("t")
+    await svc.start_recording("t")
     for _ in range(8):
         clock.advance(0.25)
         await svc.tick()
@@ -207,7 +217,7 @@ async def test_recording_real_chunks_has_real_duration(tmp_path: Path):
     svc, sink = make(tmp_path, lambda: src, clock)
     await svc.start()
     await until(lambda: bool(sink.states))
-    svc.start_recording(None)
+    await svc.start_recording(None)
     src.go.set()
     await until(lambda: src.done)
     result = svc.stop_recording()
@@ -278,4 +288,95 @@ async def test_factory_crash_is_reported_and_retried(tmp_path: Path):
     await svc.start()
     await until(lambda: bool(sink.states))
     assert sink.errors[0].code == "AUDIO_NO_DEVICE" and "boom" in sink.errors[0].debug
+    await svc.stop()
+
+
+async def test_record_start_starts_capture(tmp_path: Path):
+    clock = Clock()
+    svc, sink = make(tmp_path, lambda: FakeAudioSource("Колонки", []), clock)
+    await svc.start_recording("t")
+    await until(lambda: bool(sink.states))
+    assert sink.states[0] == (True, "Колонки")
+    assert sink.rec_states[0] == (True, 0.0)
+    assert svc.recording
+    await svc.stop()
+
+
+async def test_record_start_failure_leaves_capture_off(tmp_path: Path):
+    clock = Clock()
+    blocker = tmp_path / "file"
+    blocker.write_text("not a directory")
+    sink = Sink()
+    svc = AudioService(
+        lambda: FakeAudioSource("Колонки", []), sink, WavRecorder(blocker), clock=clock
+    )
+    with pytest.raises(RecordError):
+        await svc.start_recording("t")
+    await asyncio.sleep(0.01)
+    assert sink.states == []
+    assert not svc.recording
+
+
+async def test_audio_stop_saves_active_recording_first(tmp_path: Path):
+    clock = Clock()
+    svc, sink = make(tmp_path, lambda: FakeAudioSource("Колонки", []), clock)
+    await svc.start_recording("t")
+    await until(lambda: bool(sink.states))
+    clock.advance(1.0)
+    await svc.stop()
+    assert len(sink.saved) == 1
+    path, seconds = sink.saved[0]
+    assert path.exists() and abs(seconds - 1.0) <= 0.3
+    assert sink.log[-3:] == ["record_state:False", "record_saved", "state:False"]
+    assert not svc.recording
+
+
+async def test_stop_recording_emits_saved(tmp_path: Path):
+    clock = Clock()
+    svc, sink = make(tmp_path, lambda: FakeAudioSource("Колонки", []), clock)
+    await svc.start_recording(None)
+    result = svc.stop_recording()
+    assert sink.saved == [(result.path, result.seconds)]
+    assert sink.log[-2:] == ["record_state:False", "record_saved"]
+    await svc.stop()
+
+
+async def test_recording_keeps_time_while_capture_is_down(tmp_path: Path):
+    """No device (capture restarting): the timer and the file keep wall-clock time."""
+    clock = Clock()
+
+    def factory() -> AudioSource:
+        raise NoDevice()
+
+    svc, sink = make(tmp_path, factory, clock)
+    await svc.start_recording("t")
+    for _ in range(8):
+        clock.advance(0.25)
+        await svc.tick()
+    assert any(r and s >= 1.0 for r, s in sink.rec_states)
+    result = svc.stop_recording()
+    assert abs(result.seconds - 2.0) <= 0.3
+    await svc.stop()
+
+
+class FailingCloseRecorder(WavRecorder):
+    def stop(self):
+        super().stop()
+        raise RecordError("disk full")
+
+
+async def test_failed_finish_still_reports_not_recording(tmp_path: Path):
+    clock = Clock()
+    sink = Sink()
+    svc = AudioService(
+        lambda: FakeAudioSource("Колонки", []),
+        sink,
+        FailingCloseRecorder(tmp_path),
+        clock=clock,
+    )
+    await svc.start_recording(None)
+    with pytest.raises(RecordError):
+        svc.stop_recording()
+    assert sink.rec_states[-1][0] is False
+    assert sink.saved == []
     await svc.stop()

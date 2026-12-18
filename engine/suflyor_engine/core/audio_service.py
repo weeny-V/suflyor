@@ -8,6 +8,7 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
@@ -34,6 +35,7 @@ class AudioSink(Protocol):
     def level(self, db: float) -> None: ...
     def state(self, running: bool, device: str | None) -> None: ...
     def record_state(self, recording: bool, seconds: float) -> None: ...
+    def record_saved(self, path: Path, seconds: float) -> None: ...
     def error(self, code: str, details: dict, debug: str) -> None: ...
 
 
@@ -65,12 +67,28 @@ class AudioService:
         self._rec_cursor = 0.0  # recording is filled with audio or silence up to here
         self._last_rec_state = 0.0
 
+    @property
+    def recording(self) -> bool:
+        return self._recorder.recording
+
+    @property
+    def record_seconds(self) -> float:
+        return self._recorder.seconds if self._recorder.recording else 0.0
+
     async def start(self) -> None:
         if self._task is not None:
             return
         self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
+        """Stop listening. An active recording is finished and saved first."""
+        try:
+            if self._recorder.recording:
+                self.stop_recording()
+        finally:
+            await self._stop_capture()
+
+    async def _stop_capture(self) -> None:
         task, self._task = self._task, None
         if task is None:
             return
@@ -81,37 +99,51 @@ class AudioService:
         self._device = None
         self._sink.state(False, None)
 
-    def start_recording(self, label: str | None) -> None:
+    async def start_recording(self, label: str | None) -> None:
+        """Open a new WAV and make sure capture runs: a recording needs audio."""
         self._recorder.start(label, datetime.now())
         self._resampler = None  # fresh filter state for each recording
         now = self._clock()
         self._rec_cursor = now
         self._last_rec_state = now
         self._sink.record_state(True, 0.0)
+        await self.start()
 
     def stop_recording(self) -> RecordResult:
+        """Finish the WAV and report record.state(False) and record.saved."""
+        if not self._recorder.recording:
+            raise RecordError("no recording in progress")
         self._pad_recording(self._clock())
         if self._resampler is not None:
             self._write(self._resampler.flush())
             self._resampler = None
-        result = self._recorder.stop()
+        if not self._recorder.recording:  # the final write failed: already reported
+            raise RecordError("recording failed while finishing")
+        try:
+            result = self._recorder.stop()
+        except RecordError:
+            self._sink.record_state(False, self._recorder.seconds)
+            raise
         self._sink.record_state(False, result.seconds)
+        self._sink.record_saved(result.path, result.seconds)
         return result
 
     async def tick(self) -> None:
         """Time-driven work; call every ~0.25 s. Frames may not arrive at all in silence."""
-        if not self._active:
-            return
         now = self._clock()
-        if now - self._last_frame > NO_FRAMES_S:
-            self._emit_level(FLOOR_DB, now)
+        if self._active:
+            if now - self._last_frame > NO_FRAMES_S:
+                self._emit_level(FLOOR_DB, now)
+                self._pad_recording(now)
+            if self._watchdog.check(now):
+                self._sink.error(
+                    "AUDIO_SILENCE",
+                    {"device": self._device, "seconds": int(SILENCE_TIMEOUT_S)},
+                    f"no audible frames for {SILENCE_TIMEOUT_S} s",
+                )
+        else:
+            # capture is (re)starting or has no device: the recording keeps wall-clock time
             self._pad_recording(now)
-        if self._watchdog.check(now):
-            self._sink.error(
-                "AUDIO_SILENCE",
-                {"device": self._device, "seconds": int(SILENCE_TIMEOUT_S)},
-                f"no audible frames for {SILENCE_TIMEOUT_S} s",
-            )
         if self._recorder.recording and now - self._last_rec_state >= 1.0:
             self._last_rec_state = now
             self._sink.record_state(True, self._recorder.seconds)
