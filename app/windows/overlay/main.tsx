@@ -1,3 +1,7 @@
 import { createRoot } from "react-dom/client";
+import { startEngine } from "../../features/engine/start";
+import { OverlayStatus } from "../../features/overlay-status/OverlayStatus";
 
-createRoot(document.getElementById("root")!).render(<h1>Суфлёр — оверлей</h1>);
+const { client } = startEngine();
+
+createRoot(document.getElementById("root")!).render(<OverlayStatus send={(cmd) => client.send(cmd)} />);

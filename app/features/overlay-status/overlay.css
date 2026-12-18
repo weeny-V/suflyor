@@ -1,0 +1,71 @@
+html,
+body {
+  margin: 0;
+  background: transparent;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  color: #eee;
+  user-select: none;
+}
+.overlay {
+  box-sizing: border-box;
+  height: 100vh;
+  padding: 0 12px 12px;
+  background: rgba(20, 20, 24, 0.82);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.drag {
+  height: 16px;
+  margin: 0 -12px;
+  cursor: move;
+}
+.device {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+.meter {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.meter-fill {
+  height: 100%;
+  background: #4ade80;
+  transition: width 80ms linear;
+}
+.buttons {
+  display: flex;
+  gap: 8px;
+}
+button {
+  flex: 1;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.26);
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.status {
+  min-height: 1.4em;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+.status.error {
+  color: #fca5a5;
+  opacity: 1;
+}
