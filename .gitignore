@@ -10,3 +10,5 @@ src-tauri/binaries/*
 src-tauri/gen/
 tests/fixtures/audio/*.wav
 .superpowers/
+engine/dist/
+engine/build/
