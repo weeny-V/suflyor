@@ -144,19 +144,19 @@ describe("OverlayStatus: transcript and STT errors", () => {
   });
 
   test("no key text", () => {
-    useEngine.setState({ ...open, error: sttErr("STT_NO_KEY") });
+    useEngine.setState({ ...open, sttError: { them: sttErr("STT_NO_KEY"), me: null } });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.getByText("Нужен ключ распознавания — Ctrl+Shift+Alt+O")).toBeTruthy();
   });
 
   test("bad key names the console of the provider from details", () => {
-    useEngine.setState({ ...open, error: sttErr("STT_BAD_KEY", "gladia"), settings: { sttProvider: "soniox" } });
+    useEngine.setState({ ...open, sttError: { them: sttErr("STT_BAD_KEY", "gladia"), me: null }, settings: { sttProvider: "soniox" } });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
   });
 
   test("no balance falls back to the current provider", () => {
-    useEngine.setState({ ...open, error: sttErr("STT_NO_BALANCE"), settings: { sttProvider: "gladia" } });
+    useEngine.setState({ ...open, sttError: { them: sttErr("STT_NO_BALANCE"), me: null }, settings: { sttProvider: "gladia" } });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
   });
@@ -166,7 +166,7 @@ describe("OverlayStatus: transcript and STT errors", () => {
     useEngine.setState({
       ...open,
       stt: { ...initialView.stt, them: { state: "reconnecting", provider: "soniox", retryIn: 2 } },
-      error: sttErr("STT_NETWORK"),
+      sttError: { them: sttErr("STT_NETWORK"), me: null },
     });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.getByText("Нет связи с распознаванием, повтор через 2 с…")).toBeTruthy();
@@ -194,7 +194,7 @@ describe("OverlayStatus: transcript and STT errors", () => {
     useEngine.setState({
       ...open,
       stt: { ...initialView.stt, them: { state: "reconnecting", provider: "soniox", retryIn: 10 } },
-      error: sttErr("STT_RATE_LIMIT"),
+      sttError: { them: sttErr("STT_RATE_LIMIT"), me: null },
     });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     const text = screen.getByRole("status").textContent ?? "";
@@ -245,16 +245,77 @@ describe("OverlayStatus: transcript and STT errors", () => {
   });
 
   test.each(["STT_NO_KEY", "STT_BAD_KEY"] as const)("%s offers «Настроить», which opens the main window", (code) => {
-    useEngine.setState({ ...open, error: sttErr(code) });
+    useEngine.setState({ ...open, sttError: { them: sttErr(code), me: null } });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     fireEvent.click(screen.getByRole("button", { name: "Настроить" }));
     expect(openMainWindow).toHaveBeenCalledTimes(1);
   });
 
   test.each(["STT_NO_BALANCE", "STT_NETWORK", "STT_FAILED"] as const)("%s has no «Настроить»", (code) => {
-    useEngine.setState({ ...open, error: sttErr(code) });
+    useEngine.setState({ ...open, sttError: { them: sttErr(code), me: null } });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.queryByRole("button", { name: "Настроить" })).toBeNull();
+  });
+
+  const apply = (e: Parameters<ReturnType<typeof useEngine.getState>["apply"]>[0]) =>
+    act(() => useEngine.getState().apply(e));
+
+  test.each([
+    ["STT_NO_KEY", "off", "Нужен ключ распознавания", true],
+    ["STT_BAD_KEY", "stopped", "Ключ распознавания не подошёл", true],
+    ["STT_NO_BALANCE", "stopped", "кончились деньги", false],
+  ] as const)("%s stays through a silence error and the sound coming back", (code, state, text, setup) => {
+    useEngine.setState({ ...open, audio: { running: true, device: "Колонки", db: -30 } });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply({ type: "error", code, details: { provider: "soniox" }, debug: "d" });
+    apply({ type: "stt.state", source: "them", state, provider: state === "off" ? null : "soniox" });
+    apply({ type: "error", code: "AUDIO_SILENCE", details: { device: "Колонки", seconds: 10 }, debug: "d" });
+    expect(screen.getByRole("status").textContent).toContain(text);
+    expect(screen.queryByRole("button", { name: "Настроить" }) !== null).toBe(setup);
+    apply({ type: "audio.level", db: -20 });
+    expect(screen.getByRole("status").textContent).toContain(text);
+    expect(screen.queryByRole("button", { name: "Настроить" }) !== null).toBe(setup);
+  });
+
+  test("a stopped stream after a failure does not promise a reconnect", () => {
+    useEngine.setState({
+      ...open,
+      stt: { ...initialView.stt, them: { state: "stopped", provider: "soniox" } },
+      sttError: { them: sttErr("STT_FAILED"), me: null },
+    });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    const text = screen.getByRole("status").textContent ?? "";
+    expect(text).toContain("подробности — в логе");
+    expect(text).not.toMatch(/переподключ/);
+  });
+
+  test("a silence error shows while recognition is live", () => {
+    useEngine.setState({
+      ...open,
+      audio: { running: true, device: "Колонки", db: -30 },
+      stt: { ...initialView.stt, them: { state: "live", provider: "soniox" } },
+    });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply({ type: "error", code: "AUDIO_SILENCE", details: { device: "Колонки", seconds: 10 }, debug: "d" });
+    expect(screen.getByRole("status").textContent).toContain("Не слышу звук 10 с");
+  });
+
+  test("a live stream without capture (no device) reads «Стоп» and stops listening", () => {
+    useEngine.setState({ ...open, stt: { ...initialView.stt, them: { state: "live", provider: "soniox" } } });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    expect(screen.queryByRole("button", { name: "Слушать" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Стоп" }));
+    expect(send).toHaveBeenCalledWith({ type: "audio.stop" });
+  });
+
+  test("a stream waiting to reconnect without capture also reads «Стоп»", () => {
+    useEngine.setState({
+      ...open,
+      stt: { ...initialView.stt, them: { state: "reconnecting", provider: "soniox", retryIn: 5 } },
+    });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByRole("button", { name: "Стоп" })).toBeTruthy();
   });
 
   test("no «Настроить» without an error", () => {

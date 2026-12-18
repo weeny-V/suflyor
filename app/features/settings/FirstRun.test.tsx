@@ -107,6 +107,39 @@ describe("FirstRun", () => {
     expect(send.mock.calls).toEqual([[{ type: "keys.check", provider: "soniox" }]]);
   });
 
+  test("spaces only with a saved key: the check goes out, the saved key is not touched", () => {
+    const send = vi.fn((_cmd: Command) => true);
+    useEngine.setState({ keys: { soniox: true, gladia: false } });
+    render(<FirstRun send={send} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
+    expect(send.mock.calls).toEqual([[{ type: "keys.check", provider: "soniox" }]]);
+  });
+
+  test("step 2: a stream running without capture counts as listening", () => {
+    const { send, onDone } = step2();
+    act(() =>
+      useEngine.getState().apply({ type: "stt.state", source: "them", state: "live", provider: "soniox" }),
+    );
+    expect(screen.queryByRole("button", { name: "Слушать" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Готово" }));
+    expect(send.mock.calls.some(([c]) => c.type === "audio.stop")).toBe(false);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["STT_NETWORK", "STT_RATE_LIMIT", "STT_FAILED"] as const)(
+    "a failed check (%s) does not promise a reconnect",
+    (code) => {
+      render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+      fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+      fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
+      act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code }));
+      const text = screen.getByRole("status").textContent ?? "";
+      expect(text).not.toBe("");
+      expect(text).not.toMatch(/переподключ/);
+    },
+  );
+
   test("after a failed check the key can be deleted and step 1 stays", () => {
     const send = vi.fn((_cmd: Command) => true);
     render(<FirstRun send={send} onDone={vi.fn()} />);

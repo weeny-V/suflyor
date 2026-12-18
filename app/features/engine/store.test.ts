@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { initialView, reduce, type EngineView } from "./store";
+import { initialView, isListening, reduce, type EngineView } from "./store";
 
 describe("reduce", () => {
   test("audio.state sets device and running", () => {
@@ -192,38 +192,87 @@ describe("reduce: transcript and stt", () => {
     expect(s.stt.me.state).toBe("off");
   });
 
-  const err = (code: "STT_NO_KEY" | "STT_NETWORK" | "STT_BAD_KEY" | "AUDIO_SILENCE"): EngineView => ({
+  type SttCode = "STT_NO_KEY" | "STT_NETWORK" | "STT_BAD_KEY" | "STT_NO_BALANCE";
+  const sttErr = (code: SttCode): EngineView => ({
     ...initialView,
-    error: { code },
+    sttError: { them: { code }, me: null },
+  });
+  const error = (code: string) =>
+    ({ type: "error", code, details: { provider: "soniox" }, debug: "d" }) as Parameters<typeof reduce>[1];
+
+  test("STT errors go to the them stream's slot, not the shared one", () => {
+    const s = reduce(initialView, error("STT_BAD_KEY"));
+    expect(s.sttError.them).toEqual({ code: "STT_BAD_KEY", details: { provider: "soniox" } });
+    expect(s.sttError.me).toBeNull();
+    expect(s.error).toBeNull();
+    const silence = reduce(s, error("AUDIO_SILENCE"));
+    expect(silence.error?.code).toBe("AUDIO_SILENCE");
+    expect(silence.sttError.them?.code).toBe("STT_BAD_KEY");
   });
 
-  test("STT errors clear on connecting and live for them; others stay", () => {
+  test.each(["STT_NO_KEY", "STT_BAD_KEY", "STT_NO_BALANCE"] as const)(
+    "%s survives a silence error and the sound coming back",
+    (code) => {
+      let s = reduce(initialView, { type: "audio.state", running: true, device: "A" });
+      s = reduce(s, error(code));
+      s = reduce(s, { type: "stt.state", source: "them", state: code === "STT_NO_KEY" ? "off" : "stopped", provider: null });
+      s = reduce(s, { type: "error", code: "AUDIO_SILENCE", details: { device: "A", seconds: 10 }, debug: "d" });
+      s = reduce(s, { type: "audio.level", db: -20 });
+      expect(s.error).toBeNull();
+      expect(s.sttError.them?.code).toBe(code);
+    },
+  );
+
+  test("STT errors clear on connecting and live of their source; others stay", () => {
     for (const state of ["connecting", "live"] as const) {
-      expect(reduce(err("STT_NETWORK"), { type: "stt.state", source: "them", state, provider: "soniox" }).error).toBeNull();
+      expect(
+        reduce(sttErr("STT_NETWORK"), { type: "stt.state", source: "them", state, provider: "soniox" }).sttError.them,
+      ).toBeNull();
     }
     expect(
-      reduce(err("AUDIO_SILENCE"), { type: "stt.state", source: "them", state: "live", provider: "soniox" }).error,
-    ).toEqual({ code: "AUDIO_SILENCE" });
-    expect(
-      reduce(err("STT_NETWORK"), { type: "stt.state", source: "them", state: "off", provider: null }).error,
+      reduce(sttErr("STT_NETWORK"), { type: "stt.state", source: "me", state: "live", provider: "soniox" }).sttError
+        .them,
     ).toEqual({ code: "STT_NETWORK" });
     expect(
-      reduce(err("STT_BAD_KEY"), { type: "stt.state", source: "them", state: "stopped", provider: "soniox" }).error,
+      reduce(sttErr("STT_NETWORK"), { type: "stt.state", source: "them", state: "off", provider: null }).sttError.them,
+    ).toEqual({ code: "STT_NETWORK" });
+    expect(
+      reduce(sttErr("STT_BAD_KEY"), { type: "stt.state", source: "them", state: "stopped", provider: "soniox" })
+        .sttError.them,
     ).toEqual({ code: "STT_BAD_KEY" });
+    const silence: EngineView = { ...initialView, error: { code: "AUDIO_SILENCE" } };
+    expect(
+      reduce(silence, { type: "stt.state", source: "them", state: "live", provider: "soniox" }).error,
+    ).toEqual({ code: "AUDIO_SILENCE" });
   });
 
   test("STT_NO_KEY clears on keys.state with a key for the current provider only", () => {
-    const base = { ...err("STT_NO_KEY"), settings: { sttProvider: "gladia" as const } };
-    expect(reduce(base, { type: "keys.state", soniox: true, gladia: false }).error).toEqual({ code: "STT_NO_KEY" });
-    expect(reduce(base, { type: "keys.state", soniox: false, gladia: true }).error).toBeNull();
+    const base = { ...sttErr("STT_NO_KEY"), settings: { sttProvider: "gladia" as const } };
+    expect(reduce(base, { type: "keys.state", soniox: true, gladia: false }).sttError.them).toEqual({
+      code: "STT_NO_KEY",
+    });
+    expect(reduce(base, { type: "keys.state", soniox: false, gladia: true }).sttError.them).toBeNull();
+    expect(
+      reduce(sttErr("STT_BAD_KEY"), { type: "keys.state", soniox: true, gladia: true }).sttError.them,
+    ).toEqual({ code: "STT_BAD_KEY" });
   });
 
-  test("listening stops: all STT errors clear, others stay", () => {
-    expect(reduce(err("STT_BAD_KEY"), { type: "audio.state", running: false, device: null }).error).toBeNull();
-    expect(reduce(err("STT_NO_KEY"), { type: "audio.state", running: false, device: null }).error).toBeNull();
-    expect(reduce(err("STT_NETWORK"), { type: "audio.state", running: true, device: "A" }).error).toEqual({
+  test("listening stops: STT errors clear; running keeps them", () => {
+    expect(reduce(sttErr("STT_BAD_KEY"), { type: "audio.state", running: false, device: null }).sttError.them).toBeNull();
+    expect(reduce(sttErr("STT_NO_KEY"), { type: "audio.state", running: false, device: null }).sttError.them).toBeNull();
+    expect(reduce(sttErr("STT_NETWORK"), { type: "audio.state", running: true, device: "A" }).sttError.them).toEqual({
       code: "STT_NETWORK",
     });
+  });
+
+  test("isListening: capture runs or any stream is not off", () => {
+    expect(isListening(initialView)).toBe(false);
+    expect(isListening({ ...initialView, audio: { running: true, device: "A", db: -30 } })).toBe(true);
+    for (const state of ["connecting", "live", "reconnecting", "stopped"] as const) {
+      expect(isListening({ ...initialView, stt: { ...initialView.stt, them: { state, provider: "soniox" } } })).toBe(
+        true,
+      );
+    }
   });
 
   test("keys.state and settings.state are stored", () => {

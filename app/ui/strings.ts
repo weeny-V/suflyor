@@ -24,8 +24,28 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
     `На счёте распознавания кончились деньги. Пополни его в консоли ${providerConsole(d?.provider)}.`,
   STT_RATE_LIMIT: () => "Сервис распознавания временно ограничил запросы, переподключусь сам.",
   STT_NETWORK: () => "Нет связи с распознаванием, переподключаюсь.",
-  STT_FAILED: () => "Распознавание сбилось, переподключаюсь. Подробности — в логе.",
+  STT_FAILED: () =>
+    "Распознавание не работает из-за внутренней ошибки. Выключи и снова включи «Слушать»; подробности — в логе.",
 };
+
+/** The result of «check the key» in the main window: nothing reconnects there, and the
+ * hotkey to open this very window would be no help. */
+export function keyCheckText(code: ErrorCode | undefined, provider: SttProvider): string {
+  switch (code) {
+    case "STT_NO_KEY":
+      return "Ключ не сохранён. Введи его и проверь ещё раз.";
+    case "STT_BAD_KEY":
+      return `Ключ не подошёл. Проверь его в консоли ${providerConsole(provider)} и введи заново.`;
+    case "STT_RATE_LIMIT":
+      return "Сервис распознавания временно ограничил запросы. Подожди минуту и проверь ещё раз.";
+    case "STT_NETWORK":
+      return "Нет связи с сервисом распознавания. Проверь интернет и проверь ключ ещё раз.";
+    case "STT_NO_BALANCE":
+      return errorText.STT_NO_BALANCE({ provider });
+    default:
+      return "Не удалось проверить ключ из-за внутренней ошибки. Попробуй ещё раз; подробности — в логе.";
+  }
+}
 
 export const strings = {
   configure: "Настроить",

@@ -3,7 +3,7 @@ import { openMainWindow } from "../../lib/tauri/engine";
 import type { Command } from "../../lib/ws/protocol";
 import { LevelMeter } from "../../ui/LevelMeter";
 import { errorText, strings } from "../../ui/strings";
-import { useEngine } from "../engine/store";
+import { isListening, useEngine, type EngineError } from "../engine/store";
 import { TranscriptLine } from "../transcript/TranscriptLine";
 import "./overlay.css";
 
@@ -24,32 +24,45 @@ function useCountdown(active: boolean, target: number): number {
 }
 
 export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
-  const { conn, engine, audio, record, error, notice, stt, transcript, settings, clearNotice } = useEngine();
+  const { conn, engine, audio, record, error, notice, stt, sttError, transcript, settings, clearNotice } = useEngine();
   const them = stt.them;
+  const sttProblem = sttError.them;
   const reconnecting = them.state === "reconnecting";
+  const sttDown = them.state === "off" || them.state === "stopped";
+  const listening = isListening({ audio, stt });
   // the target is fixed when the event arrives: a new stt.state object restarts the countdown
   const retryTarget = useMemo(() => Date.now() + (them.retryIn ?? 0) * 1000, [them]);
   const retryLeft = useCountdown(reconnecting, retryTarget);
   const [label, setLabel] = useState("");
   const connected = conn === "open";
 
+  const describe = (e: EngineError) => errorText[e.code]({ provider: settings.sttProvider, ...e.details });
+
+  // priority: the engine link, why recognition is down, the reconnect countdown, other problems
   let status = "";
   let isError = false;
+  let shownStt: EngineError | null = null;
   if (engine === "restarting") status = strings.engineRestarting;
   else if (!connected) status = strings.connecting;
-  else if (reconnecting && (!error || error.code.startsWith("STT_"))) {
+  else if (sttProblem && sttDown) shownStt = sttProblem;
+  else if (reconnecting) {
     status =
-      error?.code === "STT_RATE_LIMIT"
+      sttProblem?.code === "STT_RATE_LIMIT"
         ? errorText.STT_RATE_LIMIT() + strings.sttRetrySuffix(retryLeft)
         : strings.sttReconnecting(retryLeft);
     isError = true;
   } else if (error) {
-    status = errorText[error.code]({ provider: settings.sttProvider, ...error.details });
+    status = describe(error);
     isError = true;
-  } else if (notice) status = strings[notice];
+  } else if (sttProblem) shownStt = sttProblem;
+  else if (notice) status = strings[notice];
   else if (record.lastSaved) status = strings.saved(baseName(record.lastSaved));
+  if (shownStt) {
+    status = describe(shownStt);
+    isError = true;
+  }
 
-  const needsSetup = connected && (error?.code === "STT_NO_KEY" || error?.code === "STT_BAD_KEY");
+  const needsSetup = shownStt?.code === "STT_NO_KEY" || shownStt?.code === "STT_BAD_KEY";
 
   // any user action dismisses the after-restart notice
   const act = (cmd: Command) => {
@@ -75,9 +88,9 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
         <button
           type="button"
           disabled={!connected}
-          onClick={() => act({ type: audio.running ? "audio.stop" : "audio.start" })}
+          onClick={() => act({ type: listening ? "audio.stop" : "audio.start" })}
         >
-          {audio.running ? strings.stop : strings.listen}
+          {listening ? strings.stop : strings.listen}
         </button>
         <button type="button" disabled={!connected} onClick={toggleRecord}>
           {record.recording ? strings.recordStop(record.seconds) : strings.record}
@@ -97,7 +110,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
         {status}
       </div>
       {needsSetup && (
-        <button type="button" onClick={() => void openMainWindow()}>
+        <button type="button" className="configure" onClick={() => void openMainWindow()}>
           {strings.configure}
         </button>
       )}

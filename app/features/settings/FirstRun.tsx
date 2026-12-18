@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Command } from "../../lib/ws/protocol";
 import { LevelMeter } from "../../ui/LevelMeter";
-import { errorText, strings } from "../../ui/strings";
-import { useEngine } from "../engine/store";
+import { keyCheckText, strings } from "../../ui/strings";
+import { isListening, useEngine } from "../engine/store";
 import { KeyInput, ProviderPicker, useKeyInput } from "./KeyField";
 import "./settings.css";
 
@@ -14,7 +14,8 @@ type Props = {
 };
 
 export function FirstRun({ send, onDone, onPin }: Props) {
-  const { settings, keys, keyCheck, audio, clearKeyCheck } = useEngine();
+  const { settings, keys, keyCheck, audio, stt, clearKeyCheck } = useEngine();
+  const listening = isListening({ audio, stt });
   const provider = settings.sttProvider;
   const input = useKeyInput();
   const [step, setStep] = useState<1 | 2>(1);
@@ -33,8 +34,9 @@ export function FirstRun({ send, onDone, onPin }: Props) {
     onPin?.();
     clearKeyCheck();
     setSubmitted(true);
-    // an empty field with a key already saved is a retry: only the check goes out
-    if (input.value !== "") send({ type: "keys.set", provider, key: input.take() });
+    // an empty (or blank) field with a key already saved is a retry: only the check goes
+    // out; a blank key would make the engine delete the saved one
+    if (input.value.trim() !== "") send({ type: "keys.set", provider, key: input.take() });
     send({ type: "keys.check", provider });
   };
 
@@ -60,7 +62,7 @@ export function FirstRun({ send, onDone, onPin }: Props) {
         <p className="hint">{strings.wizardStep2Hint}</p>
         <LevelMeter db={audio.db} />
         <div className="row">
-          {!audio.running && (
+          {!listening && (
             <button type="button" onClick={listen}>
               {strings.listen}
             </button>
@@ -90,7 +92,7 @@ export function FirstRun({ send, onDone, onPin }: Props) {
         )}
       </div>
       <div role="status" className="result error">
-        {failed && result ? errorText[result.code ?? "STT_FAILED"]({ provider }) : ""}
+        {failed && result ? keyCheckText(result.code, provider) : ""}
       </div>
     </section>
   );

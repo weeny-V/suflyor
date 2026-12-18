@@ -55,6 +55,17 @@ describe("SttSettings", () => {
     expect(screen.getByRole("status").textContent).toContain("console.soniox.com");
   });
 
+  test.each(["STT_NETWORK", "STT_RATE_LIMIT", "STT_FAILED", "STT_NO_KEY", "STT_BAD_KEY"] as const)(
+    "a failed check (%s) names no reconnect and no hotkey to this window",
+    (code) => {
+      render(<SttSettings send={vi.fn(() => true)} />);
+      act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code }));
+      const text = screen.getByRole("status").textContent ?? "";
+      expect(text).not.toBe("");
+      expect(text).not.toMatch(/переподключ|Ctrl\+Shift\+Alt\+O/);
+    },
+  );
+
   test("a new check clears the previous result", () => {
     useEngine.setState({ keyCheck: { provider: "soniox", ok: true } });
     render(<SttSettings send={vi.fn(() => true)} />);

@@ -1,5 +1,5 @@
 import type { Command } from "../../lib/ws/protocol";
-import { errorText, strings } from "../../ui/strings";
+import { keyCheckText, strings } from "../../ui/strings";
 import { useEngine } from "../engine/store";
 import { KeyInput, ProviderPicker, useKeyInput } from "./KeyField";
 import "./settings.css";
@@ -43,7 +43,7 @@ export function SttSettings({ send }: { send: (cmd: Command) => boolean }) {
         </button>
       </div>
       <div role="status" className={result && !result.ok ? "result error" : "result"}>
-        {result ? (result.ok ? strings.sttKeyWorks : errorText[result.code ?? "STT_FAILED"]({ provider })) : ""}
+        {result ? (result.ok ? strings.sttKeyWorks : keyCheckText(result.code, provider)) : ""}
       </div>
     </section>
   );

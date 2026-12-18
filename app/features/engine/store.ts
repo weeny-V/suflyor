@@ -17,6 +17,7 @@ export type Notice = "recordingInterrupted" | "listeningInterrupted";
 export type Utterance = Pick<TranscriptFinalEvent, "id" | "text" | "lang">;
 export type SttView = { state: SttStateEvent["state"]; provider: SttProvider | null; retryIn?: number };
 export type TranscriptView = { finals: Utterance[]; partial: string };
+export type EngineError = { code: ErrorCode; details?: ErrorDetails };
 
 const SOURCES: Source[] = ["them", "me"];
 const KEEP_FINALS = 2;
@@ -26,10 +27,14 @@ export type EngineView = {
   engine: EngineStatus;
   audio: { running: boolean; device: string | null; db: number };
   record: { recording: boolean; seconds: number; lastSaved: string | null };
-  error: { code: ErrorCode; details?: ErrorDetails } | null;
+  /** The last problem outside speech recognition (audio, recording, protocol). */
+  error: EngineError | null;
   notice: Notice | null;
   /** Both sources are always present; the overlay renders only `them`. */
   stt: Record<Source, SttView>;
+  /** The speech-recognition problem of each source, kept apart from `error` so that
+   * a later audio error cannot hide why recognition stopped. */
+  sttError: Record<Source, EngineError | null>;
   transcript: Record<Source, TranscriptView>;
   keys: { soniox: boolean; gladia: boolean };
   settings: { sttProvider: SttProvider };
@@ -50,6 +55,7 @@ export const initialView: EngineView = {
   error: null,
   notice: null,
   stt: { them: { state: "off", provider: null }, me: { state: "off", provider: null } },
+  sttError: { them: null, me: null },
   transcript: { them: { finals: [], partial: "" }, me: { finals: [], partial: "" } },
   keys: { soniox: false, gladia: false },
   settings: { sttProvider: "soniox" },
@@ -61,12 +67,12 @@ function clearIf(error: EngineView["error"], code: ErrorCode): EngineView["error
   return error?.code === code ? null : error;
 }
 
-function isSttError(error: EngineView["error"]): boolean {
-  return error !== null && error.code.startsWith("STT_");
-}
+const NO_STT_ERRORS: EngineView["sttError"] = { them: null, me: null };
 
-function clearStt(error: EngineView["error"]): EngineView["error"] {
-  return isSttError(error) ? null : error;
+/** Listening is on in the engine: capture runs, or a speech stream is not off
+ * (a stream runs even while capture has no device and sends silence). */
+export function isListening(s: Pick<EngineView, "audio" | "stt">): boolean {
+  return s.audio.running || SOURCES.some((source) => s.stt[source].state !== "off");
 }
 
 function lastFinals(items: Utterance[]): Utterance[] {
@@ -93,7 +99,8 @@ export function reduce(s: EngineView, e: Event): EngineView {
       return {
         ...s,
         audio: { running: e.running, device: e.device, db: e.running ? s.audio.db : FLOOR_DB },
-        error: e.running ? clearIf(s.error, "AUDIO_NO_DEVICE") : clearStt(clearIf(s.error, "AUDIO_SILENCE")),
+        error: e.running ? clearIf(s.error, "AUDIO_NO_DEVICE") : clearIf(s.error, "AUDIO_SILENCE"),
+        sttError: e.running ? s.sttError : NO_STT_ERRORS,
         notice: e.running ? null : s.notice,
       };
     case "audio.level":
@@ -115,8 +122,12 @@ export function reduce(s: EngineView, e: Event): EngineView {
       };
     case "record.saved":
       return { ...s, record: { recording: false, seconds: 0, lastSaved: e.path } };
-    case "error":
-      return { ...s, error: e.details ? { code: e.code, details: e.details } : { code: e.code } };
+    case "error": {
+      const error: EngineError = e.details ? { code: e.code, details: e.details } : { code: e.code };
+      // errors carry no source yet: every STT error is about the only stream, `them` (stage 3b adds `me`)
+      if (e.code.startsWith("STT_")) return { ...s, sttError: { ...s.sttError, them: error } };
+      return { ...s, error };
+    }
     case "pong":
       return s;
     case "keys.checked": {
@@ -144,11 +155,11 @@ export function reduce(s: EngineView, e: Event): EngineView {
     case "stt.state": {
       const view: SttView = { state: e.state, provider: e.provider };
       if (e.state === "reconnecting" && e.retry_in_s !== undefined) view.retryIn = e.retry_in_s;
-      const recovered = e.source === "them" && (e.state === "connecting" || e.state === "live");
+      const recovered = e.state === "connecting" || e.state === "live";
       return {
         ...s,
         stt: { ...s.stt, [e.source]: view },
-        error: recovered ? clearStt(s.error) : s.error,
+        sttError: recovered ? { ...s.sttError, [e.source]: null } : s.sttError,
       };
     }
     case "keys.state": {
@@ -158,7 +169,9 @@ export function reduce(s: EngineView, e: Event): EngineView {
         keys,
         received: { ...s.received, keys: true },
         keyCheck: s.keyCheck && keys[s.keyCheck.provider] !== s.keys[s.keyCheck.provider] ? null : s.keyCheck,
-        error: keys[s.settings.sttProvider] ? clearIf(s.error, "STT_NO_KEY") : s.error,
+        sttError: keys[s.settings.sttProvider]
+          ? { them: clearIf(s.sttError.them, "STT_NO_KEY"), me: clearIf(s.sttError.me, "STT_NO_KEY") }
+          : s.sttError,
       };
     }
     case "settings.state":
