@@ -549,14 +549,16 @@ class EngineServer(AudioSink):
 
     async def _handle(self, ws: ServerConnection) -> None:
         queue: asyncio.Queue[str] = asyncio.Queue()
-        keys_event: BaseModel
+        keys_events: list[BaseModel]
         try:
-            keys_event = await self._keys_state()
+            keys_events = [await self._keys_state()]
         except Exception as e:  # e.g. no keyring backend: the rest still arrives
             log.exception("cannot read the saved keys")
-            keys_event = _error(
-                "STT_FAILED", f"cannot read the keys: {type(e).__name__}"
-            )
+            # the main window waits for a keys.state: it gets one with no key known
+            keys_events = [
+                _error("STT_FAILED", f"cannot read the keys: {type(e).__name__}"),
+                KeysStateEvent(type="keys.state", **{p: False for p in PROVIDERS}),
+            ]
         # the snapshot is queued in one go, with no await before the queue joins
         # the broadcast: a client never misses an event or sees it out of order
         snapshot: list[BaseModel] = [
@@ -568,7 +570,7 @@ class EngineServer(AudioSink):
                 seconds=self._service.record_seconds,
             ),
             *(relay.state_event for relay in self._relays.values()),
-            keys_event,
+            *keys_events,
             self._settings_state(),
             self._history(),
         ]

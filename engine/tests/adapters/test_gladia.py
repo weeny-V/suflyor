@@ -200,6 +200,19 @@ async def test_init_transport_failures_are_network() -> None:
     assert info2.value.kind == "network"
 
 
+async def test_init_value_error_is_not_a_bad_key() -> None:
+    """Only a non-ASCII key is a key problem; another ValueError on the way is not."""
+
+    def odd(request: httpx.Request) -> httpx.Response:
+        raise ValueError("something odd on the way")
+
+    for call in (connect_gladia, check_gladia_key):
+        with pytest.raises(Exception) as info:
+            await call(KEY, transport=httpx.MockTransport(odd))
+        err = info.value
+        assert not (isinstance(err, SttError) and err.kind == "bad_key")
+
+
 async def test_malformed_init_response_is_failed() -> None:
     for body in (b"not json", json.dumps({"id": "x"}).encode(), b"[1]"):
         transport = httpx.MockTransport(

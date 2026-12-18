@@ -17,7 +17,6 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import (
     ConnectionClosed,
     ConnectionClosedOK,
-    InvalidHeader,
     InvalidStatus,
     WebSocketException,
 )
@@ -78,6 +77,26 @@ def _kind_for_status(status: int) -> SttErrorKind:
     if status >= 500:
         return "network"
     return "failed"
+
+
+def _kind_for_error(error_type: str, error_code: object) -> SttErrorKind:
+    """A known `error_type` decides; for an unknown one the HTTP-like `error_code` does,
+    so a dead key or an empty balance is not retried forever."""
+    kind = _kind_for_error_type(error_type)
+    if kind != "failed":
+        return kind
+    if isinstance(error_code, str) and error_code.isdigit():
+        error_code = int(error_code)
+    if isinstance(error_code, int) and not isinstance(error_code, bool):
+        return _kind_for_status(error_code)
+    return "failed"
+
+
+def _reject_non_ascii(key: str) -> None:
+    """A non-ASCII key cannot go in a header and can never be valid. Checked before any
+    I/O, so no library exception (which would carry the key) is ever raised for it."""
+    if not key.isascii():
+        raise SttError("bad_key", "key rejected: not ASCII")
 
 
 def _updates_from_tokens(tokens: list[dict[str, Any]]) -> list[SttUpdate | SttEndpoint]:
@@ -148,7 +167,7 @@ class SonioxStream:
             if "error_code" in msg or "error_type" in msg:
                 error_type = str(msg.get("error_type", ""))
                 raise SttError(
-                    _kind_for_error_type(error_type),
+                    _kind_for_error(error_type, msg.get("error_code")),
                     f"soniox error {msg.get('error_code')} {error_type}",
                 )
             for ev in _updates_from_tokens(msg.get("tokens") or []):
@@ -171,7 +190,7 @@ class SonioxStream:
 
 async def connect_soniox(key: str, *, url: str = SONIOX_WS_URL) -> SonioxStream:
     """Open a stream and send the config. Raises SttError; the key never appears in it."""
-    ws: ClientConnection | None = None
+    _reject_non_ascii(key)
     try:
         ws = await connect(
             url,
@@ -181,10 +200,6 @@ async def connect_soniox(key: str, *, url: str = SONIOX_WS_URL) -> SonioxStream:
             max_size=None,
             logger=_ws_log,
         )
-    except (UnicodeError, InvalidHeader):
-        # A non-ASCII key cannot be put in a header and can never be valid; the
-        # exception carries the key, so it is dropped (ws stays None).
-        pass
     except InvalidStatus as exc:
         status = exc.response.status_code
         raise SttError(
@@ -194,9 +209,6 @@ async def connect_soniox(key: str, *, url: str = SONIOX_WS_URL) -> SonioxStream:
         raise SttError("network", f"cannot connect: {type(exc).__name__}") from None
     except WebSocketException as exc:  # other handshake errors; text kept ours
         raise SttError("network", f"cannot connect: {type(exc).__name__}") from None
-    if ws is None:
-        # Raised outside the except block: no key-bearing __context__ is kept.
-        raise SttError("bad_key", "key rejected: not ASCII")
     try:
         await ws.send(json.dumps(SONIOX_CONFIG))
     except BaseException:
@@ -213,7 +225,7 @@ async def check_soniox_key(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> None:
     """Return normally if the key is accepted; raise SttError otherwise."""
-    resp: httpx.Response | None = None
+    _reject_non_ascii(key)
     try:
         async with httpx.AsyncClient(
             timeout=HTTP_TIMEOUT_S, transport=transport
@@ -221,12 +233,8 @@ async def check_soniox_key(
             resp = await client.get(
                 f"{base}/models", headers={"Authorization": f"Bearer {key}"}
             )
-    except UnicodeError:
-        pass
     except httpx.HTTPError as exc:
         raise SttError("network", f"key check failed: {type(exc).__name__}") from None
-    if resp is None:
-        raise SttError("bad_key", "key rejected: not ASCII")
     if resp.is_success:
         return
     raise SttError(

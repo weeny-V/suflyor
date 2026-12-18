@@ -204,6 +204,55 @@ async def test_error_types_map_to_kinds(error_type: str, kind: SttErrorKind) -> 
     assert KEY not in str(info.value)
 
 
+@pytest.mark.parametrize(
+    ("error_code", "kind"),
+    [
+        (401, "bad_key"),
+        (403, "bad_key"),
+        (402, "no_balance"),
+        (429, "rate_limit"),
+        (503, "network"),
+        (400, "failed"),
+        ("401", "bad_key"),
+        (None, "failed"),
+    ],
+)
+async def test_unknown_error_type_falls_back_to_error_code(
+    error_code: object, kind: SttErrorKind
+) -> None:
+    async def scenario(ws: ServerConnection, seen: Seen) -> None:
+        await ws.send(
+            json.dumps(
+                {
+                    "error_code": error_code,
+                    "error_type": "brand_new_type",
+                    "error_message": "x",
+                }
+            )
+        )
+        await ws.wait_closed()
+
+    async with soniox_server(scenario) as (url, _):
+        stream = await connect_soniox(KEY, url=url)
+        with pytest.raises(SttError) as info:
+            await collect(stream.events())
+        await stream.close()
+    assert info.value.kind == kind
+
+
+async def test_known_error_type_wins_over_error_code() -> None:
+    async def scenario(ws: ServerConnection, seen: Seen) -> None:
+        await ws.send(json.dumps({"error_code": 401, "error_type": "limit_exceeded"}))
+        await ws.wait_closed()
+
+    async with soniox_server(scenario) as (url, _):
+        stream = await connect_soniox(KEY, url=url)
+        with pytest.raises(SttError) as info:
+            await collect(stream.events())
+        await stream.close()
+    assert info.value.kind == "rate_limit"
+
+
 async def test_abnormal_close_is_network() -> None:
     async def scenario(ws: ServerConnection, seen: Seen) -> None:
         await ws.close(code=1011)
@@ -232,6 +281,31 @@ async def test_handshake_rejected_401_is_bad_key() -> None:
         with pytest.raises(SttError) as info:
             await connect_soniox(KEY, url=f"ws://127.0.0.1:{port}")
     assert info.value.kind == "bad_key"
+    assert KEY not in str(info.value) and KEY not in info.value.debug
+
+
+async def test_server_handshake_fault_is_network_not_bad_key() -> None:
+    """A broken handshake answer (proxy, server bug) is no verdict on the key."""
+
+    async def handle(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(
+            b"HTTP/1.1 101 Switching Protocols\r\n"
+            b"Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            b"Sec-WebSocket-Accept: not-the-right-value\r\n\r\n"
+        )
+        await writer.drain()
+        await reader.read()  # until the client gives up and closes
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+        with pytest.raises(SttError) as info:
+            await connect_soniox(KEY, url=f"ws://127.0.0.1:{port}")
+    assert info.value.kind == "network"
     assert KEY not in str(info.value) and KEY not in info.value.debug
 
 

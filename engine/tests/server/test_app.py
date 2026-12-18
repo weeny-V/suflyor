@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, get_args
@@ -13,7 +13,7 @@ import websockets
 from websockets.asyncio.client import ClientConnection, connect
 
 from suflyor_engine import paths
-from suflyor_engine.adapters.audio.base import AudioChunk
+from suflyor_engine.adapters.audio.base import AudioChunk, AudioSource, NoDevice
 from suflyor_engine.adapters.audio.fake import FakeAudioSource
 from suflyor_engine.adapters.storage.keys import MemoryKeyStore
 from suflyor_engine.adapters.storage.settings import SettingsStore
@@ -78,13 +78,19 @@ def stt(tmp_path: Path) -> Stt:
     return Stt(tmp_path)
 
 
-def _make_server(tmp_path: Path, stt: Stt, **kw: object) -> EngineServer:
+def _speakers() -> AudioSource:
+    return FakeAudioSource("Fake Speakers", [_chunk()] * 200, delay_s=0.02)
+
+
+def _make_server(
+    tmp_path: Path,
+    stt: Stt,
+    *,
+    source: Callable[[], AudioSource] = _speakers,
+    **kw: object,
+) -> EngineServer:
     def factory(sink: AudioSink) -> AudioService:
-        return AudioService(
-            lambda: FakeAudioSource("Fake Speakers", [_chunk()] * 200, delay_s=0.02),
-            sink,
-            WavRecorder(tmp_path),
-        )
+        return AudioService(source, sink, WavRecorder(tmp_path))
 
     return EngineServer(
         TOKEN,
@@ -638,3 +644,53 @@ async def test_key_store_failure_reports_stt_failed(tmp_path, stt, caplog):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
     assert any("key" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+async def _serving(srv: EngineServer) -> asyncio.Task[None]:
+    ready = asyncio.Event()
+    task = asyncio.create_task(srv.serve(_free_port(), on_listening=ready.set))
+    await asyncio.wait_for(ready.wait(), 5)
+    return task
+
+
+async def test_key_read_failure_on_connect_still_sends_keys_state(tmp_path, stt):
+    """The main window waits for keys.state: a broken key store must not leave it
+    on «connecting» forever."""
+    stt.keys = BrokenKeyStore()  # type: ignore[assignment]
+    srv = _make_server(tmp_path, stt)
+    task = await _serving(srv)
+    try:
+        async with await _open(srv) as a:
+            await _next(a, "settings.state")
+            events = [json.loads(m) for m in a.frames]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    errors = [e for e in events if e["type"] == "error"]
+    assert [e["code"] for e in errors] == ["STT_FAILED"]
+    keys = [e for e in events if e["type"] == "keys.state"]
+    assert keys == [{"type": "keys.state", "soniox": False, "gladia": False}]
+
+
+async def test_audio_stop_stops_stt_when_capture_never_started(tmp_path, stt):
+    """No output device: capture never runs, but the paid stream does; «Стоп» ends it."""
+
+    def no_device() -> AudioSource:
+        raise NoDevice("none")
+
+    stt.keys.set("soniox", "s-key")
+    srv = _make_server(tmp_path, stt, source=no_device)
+    task = await _serving(srv)
+    try:
+        async with await _open(srv) as c:
+            await c.send('{"type":"audio.start"}')
+            await _next(c, "stt.state", state="live")
+            (stream,) = stt.connectors["soniox"].streams
+            assert srv._audio_state.running is False  # capture never started
+            await c.send('{"type":"audio.stop"}')
+            await _next(c, "stt.state", state="off")
+            assert stream.closed
+            assert stt.open_streams() == []
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

@@ -58,6 +58,13 @@ def _kind_for_status(status: int) -> SttErrorKind:
     return "failed"
 
 
+def _reject_non_ascii(key: str) -> None:
+    """A non-ASCII key cannot go in a header and can never be valid. Checked before any
+    I/O, so no library exception (which would carry the key) is ever raised for it."""
+    if not key.isascii():
+        raise SttError("bad_key", "key rejected: not ASCII")
+
+
 def _events_from_message(msg: dict[str, Any]) -> list[SttUpdate | SttEndpoint]:
     if msg.get("type") != "transcript":
         return []
@@ -137,7 +144,6 @@ async def _init_session(
     key: str, api: str, transport: httpx.AsyncBaseTransport | None
 ) -> str:
     """POST /live and return the WebSocket URL (a secret: never log it)."""
-    resp: httpx.Response | None = None
     try:
         async with httpx.AsyncClient(
             timeout=HTTP_TIMEOUT_S, transport=transport
@@ -145,16 +151,8 @@ async def _init_session(
             resp = await client.post(
                 f"{api}/live", headers={"x-gladia-key": key}, json=GLADIA_INIT_BODY
             )
-    except ValueError:
-        # Header encoding fails (UnicodeEncodeError) for a non-ASCII key, which can never
-        # be valid. The exception carries the key, so it is dropped (resp stays None).
-        pass
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise SttError("network", f"init failed: {type(exc).__name__}") from None
-    if resp is None:
-        # Raised outside the except block so the key-bearing exception is not even
-        # kept as __context__.
-        raise SttError("bad_key", "key rejected: not ASCII")
     if not resp.is_success:
         raise SttError(
             _kind_for_status(resp.status_code), f"init: HTTP {resp.status_code}"
@@ -177,6 +175,7 @@ async def connect_gladia(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> GladiaStream:
     """Create a session and open its socket. Raises SttError; no secret appears in it."""
+    _reject_non_ascii(key)
     url = await _init_session(key, api, transport)
     try:
         ws = await connect(
@@ -208,4 +207,5 @@ async def check_gladia_key(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> None:
     """Return normally if init accepts the key (socket is not opened); raise SttError."""
+    _reject_non_ascii(key)
     await _init_session(key, api, transport)
