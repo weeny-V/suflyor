@@ -1,0 +1,224 @@
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from suflyor_engine.adapters.audio.base import (
+    AudioChunk,
+    AudioSource,
+    DeviceLost,
+    NoDevice,
+)
+from suflyor_engine.adapters.audio.fake import FakeAudioSource
+from suflyor_engine.core.audio_service import AudioService
+from suflyor_engine.core.recorder import WavRecorder
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, dt: float) -> None:
+        self.t += dt
+
+
+@dataclass
+class ErrorCall:
+    code: str
+    details: dict
+    debug: str
+
+
+@dataclass
+class Sink:
+    levels: list[float] = field(default_factory=list)
+    states: list[tuple[bool, str | None]] = field(default_factory=list)
+    rec_states: list[tuple[bool, float]] = field(default_factory=list)
+    errors: list[ErrorCall] = field(default_factory=list)
+
+    def level(self, db: float) -> None:
+        self.levels.append(db)
+
+    def state(self, running: bool, device: str | None) -> None:
+        self.states.append((running, device))
+
+    def record_state(self, recording: bool, seconds: float) -> None:
+        self.rec_states.append((recording, seconds))
+
+    def error(self, code: str, details: dict, debug: str) -> None:
+        self.errors.append(ErrorCall(code, details, debug))
+
+
+class ClockedSource:
+    """Advances the fake clock before each chunk, like real-time capture."""
+
+    def __init__(
+        self, name: str, clock: Clock, n: int, dt: float, frames: int, rate: int
+    ):
+        self.device_name: str | None = name
+        self._clock, self._n, self._dt = clock, n, dt
+        self._chunk = chunk(frames, rate)
+        self.done = False
+        self.go = asyncio.Event()
+        self.go.set()
+
+    async def chunks(self) -> AsyncIterator[AudioChunk]:
+        await self.go.wait()
+        for _ in range(self._n):
+            await asyncio.sleep(0)
+            self._clock.advance(self._dt)
+            yield self._chunk
+        self.done = True
+
+    async def close(self) -> None:
+        pass
+
+
+def chunk(frames: int = 480, rate: int = 48000, amp: float = 0.1) -> AudioChunk:
+    return AudioChunk(np.full((frames, 2), amp, np.float32), rate)
+
+
+async def until(cond: Callable[[], bool], timeout: float = 2.0) -> None:
+    async def loop() -> None:
+        while not cond():
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(loop(), timeout)
+
+
+def make(
+    tmp_path: Path, factory: Callable[[], AudioSource], clock: Clock
+) -> tuple[AudioService, Sink]:
+    sink = Sink()
+    svc = AudioService(
+        factory,
+        sink,
+        WavRecorder(tmp_path),
+        clock=clock,
+        restart_delay_s=0.001,
+        no_device_retry_s=0.001,
+    )
+    return svc, sink
+
+
+async def test_emits_state_and_throttled_levels(tmp_path: Path):
+    clock = Clock()
+    src = ClockedSource("Колонки", clock, 20, 0.01, 480, 48000)
+    svc, sink = make(tmp_path, lambda: src, clock)
+    await svc.start()
+    await until(lambda: src.done)
+    await svc.stop()
+    assert sink.states[0] == (True, "Колонки")
+    assert 1 <= len(sink.levels) <= 3
+    assert all(-30 < db < -10 for db in sink.levels)
+
+
+async def test_restarts_on_device_lost(tmp_path: Path):
+    clock = Clock()
+    sources = iter(
+        [
+            FakeAudioSource("Колонки", [chunk(), DeviceLost()]),
+            FakeAudioSource("Наушники", [chunk()]),
+        ]
+    )
+    svc, sink = make(tmp_path, lambda: next(sources), clock)
+    await svc.start()
+    await until(lambda: len(sink.states) >= 2)
+    assert sink.states == [(True, "Колонки"), (True, "Наушники")]
+    assert sink.errors == []
+    await svc.stop()
+
+
+async def test_no_device_reports_and_retries(tmp_path: Path):
+    clock = Clock()
+    calls = []
+
+    def factory() -> AudioSource:
+        calls.append(1)
+        if len(calls) == 1:
+            raise NoDevice()
+        return FakeAudioSource("Колонки", [chunk()])
+
+    svc, sink = make(tmp_path, factory, clock)
+    await svc.start()
+    await until(lambda: bool(sink.states))
+    assert sink.errors[0].code == "AUDIO_NO_DEVICE"
+    assert sink.states[0] == (True, "Колонки")
+    await svc.stop()
+
+
+async def test_no_device_raised_while_iterating_also_retries(tmp_path: Path):
+    clock = Clock()
+    sources = iter(
+        [
+            FakeAudioSource("Колонки", [NoDevice()]),
+            FakeAudioSource("Наушники", [chunk()]),
+        ]
+    )
+    svc, sink = make(tmp_path, lambda: next(sources), clock)
+    await svc.start()
+    await until(lambda: (True, "Наушники") in sink.states)
+    assert [e.code for e in sink.errors] == ["AUDIO_NO_DEVICE"]
+    await svc.stop()
+
+
+async def test_silence_without_chunks_reports_after_10s(tmp_path: Path):
+    clock = Clock()
+    svc, sink = make(tmp_path, lambda: FakeAudioSource("Колонки", []), clock)
+    await svc.start()
+    await until(lambda: bool(sink.states))
+    while clock.t < 10.5:
+        clock.advance(0.25)
+        await svc.tick()
+    silences = [e for e in sink.errors if e.code == "AUDIO_SILENCE"]
+    assert len(silences) == 1
+    assert silences[0].details == {"device": "Колонки", "seconds": 10}
+    assert -120.0 in sink.levels
+    await svc.stop()
+
+
+async def test_silence_without_chunks_is_padded_in_recording(tmp_path: Path):
+    clock = Clock()
+    svc, sink = make(tmp_path, lambda: FakeAudioSource("Колонки", []), clock)
+    await svc.start()
+    await until(lambda: bool(sink.states))
+    svc.start_recording("t")
+    for _ in range(8):
+        clock.advance(0.25)
+        await svc.tick()
+    result = svc.stop_recording()
+    assert abs(result.seconds - 2.0) <= 0.3
+    assert result.path.exists()
+    assert sink.rec_states[0] == (True, 0.0)
+    assert sink.rec_states[-1][0] is False
+    assert any(r and s >= 1.0 for r, s in sink.rec_states)
+    await svc.stop()
+
+
+async def test_recording_real_chunks_has_real_duration(tmp_path: Path):
+    clock = Clock()
+    src = ClockedSource("Колонки", clock, 10, 0.1, 4800, 48000)
+    src.go.clear()
+    svc, sink = make(tmp_path, lambda: src, clock)
+    await svc.start()
+    await until(lambda: bool(sink.states))
+    svc.start_recording(None)
+    src.go.set()
+    await until(lambda: src.done)
+    result = svc.stop_recording()
+    assert abs(result.seconds - 1.0) <= 0.1
+    await svc.stop()
+
+
+async def test_stop_reports_not_running(tmp_path: Path):
+    clock = Clock()
+    svc, sink = make(tmp_path, lambda: FakeAudioSource("Колонки", []), clock)
+    await svc.start()
+    await until(lambda: bool(sink.states))
+    await svc.stop()
+    assert sink.states[-1] == (False, None)
