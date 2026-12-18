@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Suflyor",
+  "version": "0.1.0",
+  "identifier": "com.suflyor.app",
+  "build": {
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../app/dist",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "overlay",
+        "title": "Суфлёр — подсказки",
+        "url": "windows/overlay/index.html",
+        "width": 420,
+        "height": 260,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "contentProtected": true,
+        "resizable": true,
+        "focus": false,
+        "visible": true
+      },
+      {
+        "label": "main",
+        "title": "Суфлёр",
+        "url": "windows/main/index.html",
+        "width": 900,
+        "height": 640,
+        "visible": false,
+        "skipTaskbar": true,
+        "contentProtected": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  }
+}
