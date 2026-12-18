@@ -7,7 +7,10 @@ import asyncio
 import logging
 import logging.handlers
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 from suflyor_engine import paths
 from suflyor_engine.adapters.audio.wasapi_loopback import WasapiLoopbackSource
@@ -16,6 +19,9 @@ from suflyor_engine.core.recorder import WavRecorder
 from suflyor_engine.server.app import EngineServer
 
 VERSION = "0.1.0"
+SHUTDOWN_LINE = "SHUTDOWN"
+
+log = logging.getLogger("suflyor_engine")
 
 
 def setup_logging(log_dir: Path) -> None:
@@ -35,12 +41,55 @@ def _announce_ready() -> None:
     print("READY", flush=True)
 
 
+def watch_stdin(stream: TextIO, on_shutdown: Callable[[], None]) -> None:
+    """Read lines until SHUTDOWN, EOF or a broken stream, then call on_shutdown once.
+
+    The shell holds our stdin pipe open while it lives, so EOF means the shell
+    is gone: an orphaned engine stops by itself.
+    """
+    try:
+        for line in stream:
+            if line.strip() == SHUTDOWN_LINE:
+                break
+    except (OSError, ValueError):
+        pass
+    on_shutdown()
+
+
 async def run(port: int, token: str, recordings: Path) -> None:
     def factory(sink: AudioSink) -> AudioService:
         return AudioService(WasapiLoopbackSource, sink, WavRecorder(recordings))
 
     server = EngineServer(token, factory, VERSION)
-    await server.serve(port, on_listening=_announce_ready)
+    loop = asyncio.get_running_loop()
+    stop = asyncio.Event()
+
+    def request_stop() -> None:
+        loop.call_soon_threadsafe(stop.set)
+
+    if sys.stdin is not None:
+        threading.Thread(
+            target=watch_stdin,
+            args=(sys.stdin, request_stop),
+            name="stdin-watch",
+            daemon=True,
+        ).start()
+
+    serving = asyncio.create_task(server.serve(port, on_listening=_announce_ready))
+    stopping = asyncio.create_task(stop.wait())
+    await asyncio.wait({serving, stopping}, return_when=asyncio.FIRST_COMPLETED)
+    if serving.done():
+        stopping.cancel()
+        serving.result()  # re-raise a server crash
+        return
+    log.info("shutdown requested")
+    # cancelling serve() closes the listener and awaits service.stop(),
+    # which finalizes an active recording
+    serving.cancel()
+    for result in await asyncio.gather(serving, return_exceptions=True):
+        if isinstance(result, Exception):
+            log.error("error during shutdown", exc_info=result)
+    log.info("engine stopped")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,7 +98,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token", required=True)
     args = parser.parse_args(argv)
     setup_logging(paths.logs_dir())
-    log = logging.getLogger("suflyor_engine")
     log.info("engine starting on port %d", args.port)
     try:
         asyncio.run(run(args.port, args.token, paths.recordings_dir()))
