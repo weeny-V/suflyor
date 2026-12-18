@@ -1,7 +1,9 @@
 //! Window visibility and the tray icon. Windows themselves are declared in tauri.conf.json.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
+
 use tauri::{App, AppHandle, Manager, Window, WindowEvent};
 
 pub const OVERLAY: &str = "overlay";
@@ -13,13 +15,45 @@ const MENU_OPEN: (&str, &str) = ("open", "Открыть Суфлёр");
 const MENU_TOGGLE: (&str, &str) = ("toggle-overlay", "Показать/скрыть подсказки");
 const MENU_QUIT: (&str, &str) = ("quit", "Выход");
 
+const TRAY_ID: &str = "tray";
+
+/// Whether the tray icon is shown. The tray API has no getter, so the state lives here.
+static TRAY_VISIBLE: AtomicBool = AtomicBool::new(true);
+
+pub fn set_tray_visible(app: &AppHandle, visible: bool) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    match tray.set_visible(visible) {
+        Ok(()) => TRAY_VISIBLE.store(visible, Ordering::Relaxed),
+        Err(e) => log::warn!("could not change the tray icon: {e}"),
+    }
+}
+
+pub fn toggle_tray(app: &AppHandle) {
+    set_tray_visible(app, !TRAY_VISIBLE.load(Ordering::Relaxed));
+}
+
+/// A second launch of the app (e.g. from the Start menu) brings everything back into reach,
+/// for when the tray icon is hidden and the hotkeys are forgotten.
+pub fn on_second_launch(app: &AppHandle) {
+    set_tray_visible(app, true);
+    show_main(app);
+}
+
+/// «Выход» in the main window: the same as the tray's «Выход».
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 pub fn setup_tray(app: &App) -> tauri::Result<()> {
     let item = |(id, text): (&str, &str)| MenuItem::with_id(app, id, text, true, None::<&str>);
     let menu = Menu::with_items(
         app,
         &[&item(MENU_OPEN)?, &item(MENU_TOGGLE)?, &item(MENU_QUIT)?],
     )?;
-    let mut tray = TrayIconBuilder::with_id("tray")
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(TRAY_TOOLTIP)
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {

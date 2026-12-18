@@ -7,6 +7,11 @@ export function getEngineConnection(): Promise<{ port: number; token: string }> 
   return invoke<{ port: number; token: string }>("engine_connection");
 }
 
+/** Quits the whole app, the same as the tray's «Выход». */
+export function quitApp(): Promise<void> {
+  return invoke("quit_app");
+}
+
 /** Subscribes to `engine://status`; returns a synchronous unsubscribe. */
 export function onEngineStatus(cb: (s: EngineStatus) => void): () => void {
   let stopped = false;

@@ -31,4 +31,14 @@ export const strings = {
   mainTitle: "Суфлёр",
   mainPlaceholder: "Профили и настройки появятся на следующих этапах",
   overlayTitle: "Суфлёр — оверлей",
+  hotkeysTitle: "Горячие клавиши",
+  // keep in step with src-tauri/src/hotkeys.rs
+  hotkeys: [
+    ["Ctrl+Shift+Space", "показать или скрыть подсказки"],
+    ["Ctrl+Shift+Alt+S", "показать или скрыть значок в трее"],
+    ["Ctrl+Shift+Alt+O", "открыть это окно"],
+  ],
+  relaunchHint:
+    "Значок в трее скрыт, а клавиши забылись? Запусти Суфлёр ещё раз из меню «Пуск»: значок и это окно вернутся.",
+  quit: "Выйти из Суфлёра",
 } as const;

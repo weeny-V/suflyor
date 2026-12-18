@@ -15,6 +15,10 @@ use crate::engine_conn::{EngineConn, SharedConn};
 
 pub fn run() {
     tauri::Builder::default()
+        // must be the first plugin: a second launch exits at once and wakes this instance
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            windows::on_second_launch(app)
+        }))
         .plugin(log_plugin())
         .plugin(
             tauri_plugin_window_state::Builder::default()
@@ -23,7 +27,10 @@ pub fn run() {
         )
         .plugin(tauri_plugin_shell::init())
         .manage(SharedConn::new(EngineConn::generate()))
-        .invoke_handler(tauri::generate_handler![engine_conn::engine_connection])
+        .invoke_handler(tauri::generate_handler![
+            engine_conn::engine_connection,
+            windows::quit_app
+        ])
         .setup(move |app| {
             windows::hide_all_from_share_pickers(app.handle());
             windows::setup_tray(app)?;
