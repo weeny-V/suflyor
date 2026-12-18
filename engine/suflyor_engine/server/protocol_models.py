@@ -14,18 +14,32 @@ class Model(RootModel[Any]):
 
 class ErrorCode(
     RootModel[
-        Literal['AUDIO_NO_DEVICE', 'AUDIO_SILENCE', 'BAD_MESSAGE', 'RECORD_FAILED']
+        Literal[
+            'AUDIO_NO_DEVICE',
+            'AUDIO_SILENCE',
+            'BAD_MESSAGE',
+            'RECORD_FAILED',
+            'STT_NO_KEY',
+            'STT_BAD_KEY',
+            'STT_NO_BALANCE',
+            'STT_RATE_LIMIT',
+            'STT_NETWORK',
+            'STT_FAILED',
+        ]
     ]
 ):
-    root: Literal['AUDIO_NO_DEVICE', 'AUDIO_SILENCE', 'BAD_MESSAGE', 'RECORD_FAILED']
-
-
-class ErrorDetails(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    device: str | None = None
-    seconds: float | None = None
+    root: Literal[
+        'AUDIO_NO_DEVICE',
+        'AUDIO_SILENCE',
+        'BAD_MESSAGE',
+        'RECORD_FAILED',
+        'STT_NO_KEY',
+        'STT_BAD_KEY',
+        'STT_NO_BALANCE',
+        'STT_RATE_LIMIT',
+        'STT_NETWORK',
+        'STT_FAILED',
+    ]
 
 
 class AudioStartCommand(BaseModel):
@@ -107,21 +121,113 @@ class RecordSavedEvent(BaseModel):
     seconds: float
 
 
-class ErrorEvent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    type: Literal['error']
-    code: ErrorCode
-    details: ErrorDetails | None = None
-    debug: str
-
-
 class PongEvent(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     type: Literal['pong']
+
+
+class Source(RootModel[Literal['them', 'me']]):
+    root: Literal['them', 'me']
+
+
+class SttProvider(RootModel[Literal['soniox', 'gladia']]):
+    root: Literal['soniox', 'gladia']
+
+
+class KeysSetCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['keys.set']
+    provider: SttProvider
+    key: str
+
+
+class KeysCheckCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['keys.check']
+    provider: SttProvider
+
+
+class SettingsSetCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['settings.set']
+    stt_provider: SttProvider
+
+
+class TranscriptPartialEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['transcript.partial']
+    source: Source
+    text: str
+    lang: str | None
+
+
+class TranscriptFinalEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['transcript.final']
+    source: Source
+    id: int
+    text: str
+    lang: str | None
+    start_ms: int
+    end_ms: int
+
+
+class TranscriptHistoryEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['transcript.history']
+    items: list[TranscriptFinalEvent]
+
+
+class SttStateEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['stt.state']
+    source: Source
+    state: Literal['off', 'connecting', 'live', 'reconnecting', 'stopped']
+    provider: SttProvider | None
+    retry_in_s: float | None = None
+
+
+class KeysStateEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['keys.state']
+    soniox: bool
+    gladia: bool
+
+
+class KeysCheckedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['keys.checked']
+    provider: SttProvider
+    ok: bool
+    code: ErrorCode | None = None
+
+
+class SettingsStateEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['settings.state']
+    stt_provider: SttProvider
 
 
 class Command(
@@ -131,6 +237,9 @@ class Command(
         | RecordStartCommand
         | RecordStopCommand
         | PingCommand
+        | KeysSetCommand
+        | KeysCheckCommand
+        | SettingsSetCommand
     ]
 ):
     root: Annotated[
@@ -138,9 +247,31 @@ class Command(
         | AudioStopCommand
         | RecordStartCommand
         | RecordStopCommand
-        | PingCommand,
+        | PingCommand
+        | KeysSetCommand
+        | KeysCheckCommand
+        | SettingsSetCommand,
         Field(discriminator='type'),
     ]
+
+
+class ErrorDetails(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    device: str | None = None
+    seconds: float | None = None
+    provider: SttProvider | None = None
+
+
+class ErrorEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['error']
+    code: ErrorCode
+    details: ErrorDetails | None = None
+    debug: str
 
 
 class Event(
@@ -152,6 +283,13 @@ class Event(
         | RecordSavedEvent
         | ErrorEvent
         | PongEvent
+        | TranscriptPartialEvent
+        | TranscriptFinalEvent
+        | TranscriptHistoryEvent
+        | SttStateEvent
+        | KeysStateEvent
+        | KeysCheckedEvent
+        | SettingsStateEvent
     ]
 ):
     root: Annotated[
@@ -161,6 +299,13 @@ class Event(
         | RecordStateEvent
         | RecordSavedEvent
         | ErrorEvent
-        | PongEvent,
+        | PongEvent
+        | TranscriptPartialEvent
+        | TranscriptFinalEvent
+        | TranscriptHistoryEvent
+        | SttStateEvent
+        | KeysStateEvent
+        | KeysCheckedEvent
+        | SettingsStateEvent,
         Field(discriminator='type'),
     ]

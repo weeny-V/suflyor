@@ -4,13 +4,25 @@
   "$comment": "WebSocket message contract between the UI and the engine. Discriminator: `type`.",
   "$defs": {
     "ErrorCode": {
-      "enum": ["AUDIO_NO_DEVICE", "AUDIO_SILENCE", "BAD_MESSAGE", "RECORD_FAILED"]
+      "enum": [
+        "AUDIO_NO_DEVICE",
+        "AUDIO_SILENCE",
+        "BAD_MESSAGE",
+        "RECORD_FAILED",
+        "STT_NO_KEY",
+        "STT_BAD_KEY",
+        "STT_NO_BALANCE",
+        "STT_RATE_LIMIT",
+        "STT_NETWORK",
+        "STT_FAILED"
+      ]
     },
     "ErrorDetails": {
       "type": "object",
       "properties": {
         "device": { "type": "string" },
-        "seconds": { "type": "number" }
+        "seconds": { "type": "number" },
+        "provider": { "$ref": "#/$defs/SttProvider" }
       },
       "additionalProperties": false
     },
@@ -112,13 +124,122 @@
       "required": ["type"],
       "additionalProperties": false
     },
+    "Source": { "enum": ["them", "me"] },
+    "SttProvider": { "enum": ["soniox", "gladia"] },
+    "KeysSetCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "keys.set" },
+        "provider": { "$ref": "#/$defs/SttProvider" },
+        "key": { "type": "string" }
+      },
+      "required": ["type", "provider", "key"],
+      "additionalProperties": false
+    },
+    "KeysCheckCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "keys.check" },
+        "provider": { "$ref": "#/$defs/SttProvider" }
+      },
+      "required": ["type", "provider"],
+      "additionalProperties": false
+    },
+    "SettingsSetCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "settings.set" },
+        "stt_provider": { "$ref": "#/$defs/SttProvider" }
+      },
+      "required": ["type", "stt_provider"],
+      "additionalProperties": false
+    },
+    "TranscriptPartialEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "transcript.partial" },
+        "source": { "$ref": "#/$defs/Source" },
+        "text": { "type": "string" },
+        "lang": { "type": ["string", "null"] }
+      },
+      "required": ["type", "source", "text", "lang"],
+      "additionalProperties": false
+    },
+    "TranscriptFinalEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "transcript.final" },
+        "source": { "$ref": "#/$defs/Source" },
+        "id": { "type": "integer" },
+        "text": { "type": "string" },
+        "lang": { "type": ["string", "null"] },
+        "start_ms": { "type": "integer" },
+        "end_ms": { "type": "integer" }
+      },
+      "required": ["type", "source", "id", "text", "lang", "start_ms", "end_ms"],
+      "additionalProperties": false
+    },
+    "TranscriptHistoryEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "transcript.history" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/TranscriptFinalEvent" } }
+      },
+      "required": ["type", "items"],
+      "additionalProperties": false
+    },
+    "SttStateEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "stt.state" },
+        "source": { "$ref": "#/$defs/Source" },
+        "state": { "enum": ["off", "connecting", "live", "reconnecting", "stopped"] },
+        "provider": { "oneOf": [{ "$ref": "#/$defs/SttProvider" }, { "type": "null" }] },
+        "retry_in_s": { "type": "number" }
+      },
+      "required": ["type", "source", "state", "provider"],
+      "additionalProperties": false
+    },
+    "KeysStateEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "keys.state" },
+        "soniox": { "type": "boolean" },
+        "gladia": { "type": "boolean" }
+      },
+      "required": ["type", "soniox", "gladia"],
+      "additionalProperties": false
+    },
+    "KeysCheckedEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "keys.checked" },
+        "provider": { "$ref": "#/$defs/SttProvider" },
+        "ok": { "type": "boolean" },
+        "code": { "$ref": "#/$defs/ErrorCode" }
+      },
+      "required": ["type", "provider", "ok"],
+      "additionalProperties": false
+    },
+    "SettingsStateEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "settings.state" },
+        "stt_provider": { "$ref": "#/$defs/SttProvider" }
+      },
+      "required": ["type", "stt_provider"],
+      "additionalProperties": false
+    },
     "Command": {
       "oneOf": [
         { "$ref": "#/$defs/AudioStartCommand" },
         { "$ref": "#/$defs/AudioStopCommand" },
         { "$ref": "#/$defs/RecordStartCommand" },
         { "$ref": "#/$defs/RecordStopCommand" },
-        { "$ref": "#/$defs/PingCommand" }
+        { "$ref": "#/$defs/PingCommand" },
+        { "$ref": "#/$defs/KeysSetCommand" },
+        { "$ref": "#/$defs/KeysCheckCommand" },
+        { "$ref": "#/$defs/SettingsSetCommand" }
       ],
       "discriminator": {
         "propertyName": "type",
@@ -127,7 +248,10 @@
           "audio.stop": "#/$defs/AudioStopCommand",
           "record.start": "#/$defs/RecordStartCommand",
           "record.stop": "#/$defs/RecordStopCommand",
-          "ping": "#/$defs/PingCommand"
+          "ping": "#/$defs/PingCommand",
+          "keys.set": "#/$defs/KeysSetCommand",
+          "keys.check": "#/$defs/KeysCheckCommand",
+          "settings.set": "#/$defs/SettingsSetCommand"
         }
       }
     },
@@ -139,7 +263,14 @@
         { "$ref": "#/$defs/RecordStateEvent" },
         { "$ref": "#/$defs/RecordSavedEvent" },
         { "$ref": "#/$defs/ErrorEvent" },
-        { "$ref": "#/$defs/PongEvent" }
+        { "$ref": "#/$defs/PongEvent" },
+        { "$ref": "#/$defs/TranscriptPartialEvent" },
+        { "$ref": "#/$defs/TranscriptFinalEvent" },
+        { "$ref": "#/$defs/TranscriptHistoryEvent" },
+        { "$ref": "#/$defs/SttStateEvent" },
+        { "$ref": "#/$defs/KeysStateEvent" },
+        { "$ref": "#/$defs/KeysCheckedEvent" },
+        { "$ref": "#/$defs/SettingsStateEvent" }
       ],
       "discriminator": {
         "propertyName": "type",
@@ -150,7 +281,14 @@
           "record.state": "#/$defs/RecordStateEvent",
           "record.saved": "#/$defs/RecordSavedEvent",
           "error": "#/$defs/ErrorEvent",
-          "pong": "#/$defs/PongEvent"
+          "pong": "#/$defs/PongEvent",
+          "transcript.partial": "#/$defs/TranscriptPartialEvent",
+          "transcript.final": "#/$defs/TranscriptFinalEvent",
+          "transcript.history": "#/$defs/TranscriptHistoryEvent",
+          "stt.state": "#/$defs/SttStateEvent",
+          "keys.state": "#/$defs/KeysStateEvent",
+          "keys.checked": "#/$defs/KeysCheckedEvent",
+          "settings.state": "#/$defs/SettingsStateEvent"
         }
       }
     }

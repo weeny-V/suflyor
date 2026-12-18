@@ -1,6 +1,6 @@
 import type { ErrorCode } from "../lib/ws/protocol";
 
-type ErrorDetails = { device?: string; seconds?: number };
+type ErrorDetails = { device?: string; seconds?: number; provider?: "soniox" | "gladia" };
 
 export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   AUDIO_NO_DEVICE: () => "Не нашёл устройство вывода звука. Проверь, что колонки или наушники подключены.",
@@ -8,6 +8,12 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
     `Не слышу звук ${d?.seconds ?? 0} с. Проверь, что звук созвона идёт на «${d?.device ?? ""}».`,
   BAD_MESSAGE: () => "Внутренняя ошибка связи с движком. Подробности — в логе.",
   RECORD_FAILED: () => "Не удалось сохранить запись. Подробности — в логе.",
+  STT_NO_KEY: () => "Нет ключа сервиса распознавания. Добавь его в настройках.",
+  STT_BAD_KEY: () => "Ключ сервиса распознавания не подошёл. Проверь его в настройках.",
+  STT_NO_BALANCE: () => "На счёте сервиса распознавания кончились деньги. Пополни его в консоли провайдера.",
+  STT_RATE_LIMIT: () => "Сервис распознавания временно ограничил запросы. Подожди немного.",
+  STT_NETWORK: () => "Нет связи с сервисом распознавания. Переподключаюсь.",
+  STT_FAILED: () => "Распознавание остановилось. Подробности — в логе.",
 };
 
 export const strings = {

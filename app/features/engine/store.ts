@@ -72,6 +72,14 @@ export function reduce(s: EngineView, e: Event): EngineView {
     case "error":
       return { ...s, error: e.details ? { code: e.code, details: e.details } : { code: e.code } };
     case "pong":
+    // stage 2 events: the UI consumes them in later tasks
+    case "transcript.partial":
+    case "transcript.final":
+    case "transcript.history":
+    case "stt.state":
+    case "keys.state":
+    case "keys.checked":
+    case "settings.state":
       return s;
   }
 }
