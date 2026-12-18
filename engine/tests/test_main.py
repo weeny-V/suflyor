@@ -1,13 +1,21 @@
+import asyncio
 import io
+import json
 import os
 import socket
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed
 
-from suflyor_engine.__main__ import watch_stdin
+from suflyor_engine.__main__ import run, watch_stdin
+from suflyor_engine.adapters.audio.base import AudioChunk
+from suflyor_engine.adapters.audio.fake import FakeAudioSource
 
 
 def _watch(text: str) -> tuple[int, io.StringIO]:
@@ -85,3 +93,60 @@ def test_engine_exits_gracefully_on_stdin_signal(tmp_path: Path, how: str) -> No
             proc.wait()
     log = (tmp_path / "Suflyor" / "logs" / "engine.log").read_text("utf-8")
     assert "shutdown requested" in log
+
+
+async def _connect(port: int) -> ClientConnection:
+    for _ in range(200):
+        try:
+            return await connect(f"ws://127.0.0.1:{port}/?token=t")
+        except OSError:
+            await asyncio.sleep(0.025)
+    raise TimeoutError("engine did not start listening")
+
+
+async def _next(c: ClientConnection, type_: str, **fields: object) -> dict:
+    async def go() -> dict:
+        while True:
+            msg = json.loads(await c.recv())
+            if msg["type"] == type_ and all(msg[k] == v for k, v in fields.items()):
+                return msg
+
+    return await asyncio.wait_for(go(), 5)
+
+
+async def test_shutdown_saves_active_recording_and_tells_the_ui(tmp_path: Path):
+    """Tray «Выход» mid-recording: the file is finished and record.saved arrives
+    before the engine closes the socket."""
+    chunk = AudioChunk(np.full((1600, 2), 0.1, np.float32), 16000)
+    port = _free_port()
+    r, w = os.pipe()
+    stdin = os.fdopen(r, "r", encoding="utf-8")
+    engine = asyncio.create_task(
+        run(
+            port,
+            "t",
+            tmp_path,
+            source_factory=lambda: FakeAudioSource("Fake", [chunk] * 1000, 0.02),
+            stdin=stdin,
+        )
+    )
+    try:
+        async with await _connect(port) as ws:
+            await ws.send('{"type":"record.start","label":"bye"}')
+            await _next(ws, "record.state", recording=True)
+            await asyncio.sleep(0.3)
+            os.write(w, b"SHUTDOWN\n")
+            saved = await _next(ws, "record.saved")
+            with pytest.raises(ConnectionClosed):  # the engine closes after that
+                while True:
+                    await asyncio.wait_for(ws.recv(), 5)
+        await asyncio.wait_for(engine, 5)
+    finally:
+        os.close(w)
+        engine.cancel()
+        await asyncio.gather(engine, return_exceptions=True)
+    path = Path(saved["path"])
+    assert path.parent == tmp_path and path.name.endswith("_bye.wav")
+    with wave.open(str(path)) as wf:
+        assert wf.getnframes() / wf.getframerate() == pytest.approx(saved["seconds"])
+    assert saved["seconds"] > 0.2

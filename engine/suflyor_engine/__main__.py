@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TextIO
 
 from suflyor_engine import paths
+from suflyor_engine.adapters.audio.base import AudioSource
 from suflyor_engine.adapters.audio.wasapi_loopback import WasapiLoopbackSource
 from suflyor_engine.core.audio_service import AudioService, AudioSink
 from suflyor_engine.core.recorder import WavRecorder
@@ -56,9 +57,16 @@ def watch_stdin(stream: TextIO, on_shutdown: Callable[[], None]) -> None:
     on_shutdown()
 
 
-async def run(port: int, token: str, recordings: Path) -> None:
+async def run(
+    port: int,
+    token: str,
+    recordings: Path,
+    *,
+    source_factory: Callable[[], AudioSource] = WasapiLoopbackSource,
+    stdin: TextIO | None = sys.stdin,
+) -> None:
     def factory(sink: AudioSink) -> AudioService:
-        return AudioService(WasapiLoopbackSource, sink, WavRecorder(recordings))
+        return AudioService(source_factory, sink, WavRecorder(recordings))
 
     server = EngineServer(token, factory, VERSION)
     loop = asyncio.get_running_loop()
@@ -67,10 +75,10 @@ async def run(port: int, token: str, recordings: Path) -> None:
     def request_stop() -> None:
         loop.call_soon_threadsafe(stop.set)
 
-    if sys.stdin is not None:
+    if stdin is not None:
         threading.Thread(
             target=watch_stdin,
-            args=(sys.stdin, request_stop),
+            args=(stdin, request_stop),
             name="stdin-watch",
             daemon=True,
         ).start()
@@ -83,8 +91,12 @@ async def run(port: int, token: str, recordings: Path) -> None:
         serving.result()  # re-raise a server crash
         return
     log.info("shutdown requested")
-    # cancelling serve() closes the listener and awaits service.stop(),
-    # which finalizes an active recording
+    # While clients are still connected: finish an active recording and deliver
+    # record.saved. Only then cancel serve(), which closes every connection.
+    try:
+        await server.shutdown()
+    except Exception:
+        log.exception("error while finishing before shutdown")
     serving.cancel()
     for result in await asyncio.gather(serving, return_exceptions=True):
         if isinstance(result, Exception):
