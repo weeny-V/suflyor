@@ -1,0 +1,26 @@
+import { resolve } from "node:path";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+const root = resolve(__dirname, "app");
+
+export default defineConfig({
+  root,
+  plugins: [react()],
+  server: { port: 5173, strictPort: true },
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        overlay: resolve(root, "windows/overlay/index.html"),
+        main: resolve(root, "windows/main/index.html"),
+      },
+    },
+  },
+  test: {
+    environment: "jsdom",
+    root: __dirname,
+    include: ["app/**/*.test.{ts,tsx}"],
+  },
+});

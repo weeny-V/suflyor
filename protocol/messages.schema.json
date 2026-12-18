@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://suflyor.local/protocol/messages.schema.json",
+  "$comment": "WebSocket message contract between the UI and the engine. Discriminator: `type`.",
+  "$defs": {
+    "ErrorCode": {
+      "enum": ["AUDIO_NO_DEVICE", "AUDIO_SILENCE", "BAD_MESSAGE", "RECORD_FAILED"]
+    },
+    "ErrorDetails": {
+      "type": "object",
+      "properties": {
+        "device": { "type": "string" },
+        "seconds": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "AudioStartCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "audio.start" } },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "AudioStopCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "audio.stop" } },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "RecordStartCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "record.start" },
+        "label": { "type": "string" }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "RecordStopCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "record.stop" } },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "PingCommand": {
+      "type": "object",
+      "properties": { "type": { "const": "ping" } },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "EngineReadyEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "engine.ready" },
+        "version": { "type": "string" }
+      },
+      "required": ["type", "version"],
+      "additionalProperties": false
+    },
+    "AudioStateEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "audio.state" },
+        "running": { "type": "boolean" },
+        "device": { "type": ["string", "null"] }
+      },
+      "required": ["type", "running", "device"],
+      "additionalProperties": false
+    },
+    "AudioLevelEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "audio.level" },
+        "db": { "type": "number", "minimum": -120, "maximum": 0 }
+      },
+      "required": ["type", "db"],
+      "additionalProperties": false
+    },
+    "RecordStateEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "record.state" },
+        "recording": { "type": "boolean" },
+        "seconds": { "type": "number" }
+      },
+      "required": ["type", "recording", "seconds"],
+      "additionalProperties": false
+    },
+    "RecordSavedEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "record.saved" },
+        "path": { "type": "string" },
+        "seconds": { "type": "number" }
+      },
+      "required": ["type", "path", "seconds"],
+      "additionalProperties": false
+    },
+    "ErrorEvent": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "error" },
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "details": { "$ref": "#/$defs/ErrorDetails" },
+        "debug": { "type": "string" }
+      },
+      "required": ["type", "code", "debug"],
+      "additionalProperties": false
+    },
+    "PongEvent": {
+      "type": "object",
+      "properties": { "type": { "const": "pong" } },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "Command": {
+      "oneOf": [
+        { "$ref": "#/$defs/AudioStartCommand" },
+        { "$ref": "#/$defs/AudioStopCommand" },
+        { "$ref": "#/$defs/RecordStartCommand" },
+        { "$ref": "#/$defs/RecordStopCommand" },
+        { "$ref": "#/$defs/PingCommand" }
+      ],
+      "discriminator": {
+        "propertyName": "type",
+        "mapping": {
+          "audio.start": "#/$defs/AudioStartCommand",
+          "audio.stop": "#/$defs/AudioStopCommand",
+          "record.start": "#/$defs/RecordStartCommand",
+          "record.stop": "#/$defs/RecordStopCommand",
+          "ping": "#/$defs/PingCommand"
+        }
+      }
+    },
+    "Event": {
+      "oneOf": [
+        { "$ref": "#/$defs/EngineReadyEvent" },
+        { "$ref": "#/$defs/AudioStateEvent" },
+        { "$ref": "#/$defs/AudioLevelEvent" },
+        { "$ref": "#/$defs/RecordStateEvent" },
+        { "$ref": "#/$defs/RecordSavedEvent" },
+        { "$ref": "#/$defs/ErrorEvent" },
+        { "$ref": "#/$defs/PongEvent" }
+      ],
+      "discriminator": {
+        "propertyName": "type",
+        "mapping": {
+          "engine.ready": "#/$defs/EngineReadyEvent",
+          "audio.state": "#/$defs/AudioStateEvent",
+          "audio.level": "#/$defs/AudioLevelEvent",
+          "record.state": "#/$defs/RecordStateEvent",
+          "record.saved": "#/$defs/RecordSavedEvent",
+          "error": "#/$defs/ErrorEvent",
+          "pong": "#/$defs/PongEvent"
+        }
+      }
+    }
+  }
+}
