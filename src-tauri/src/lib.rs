@@ -25,6 +25,7 @@ pub fn run() {
         .manage(SharedConn::new(EngineConn::generate()))
         .invoke_handler(tauri::generate_handler![engine_conn::engine_connection])
         .setup(move |app| {
+            windows::hide_all_from_share_pickers(app.handle());
             windows::setup_tray(app)?;
             hotkeys::register(app)?;
             sidecar::spawn_engine(app.handle().clone());

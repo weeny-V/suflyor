@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "overlay",
-        "title": "Суфлёр — подсказки",
+        "title": "",
         "url": "windows/overlay/index.html",
         "width": 420,
         "height": 260,
@@ -29,7 +29,7 @@
       },
       {
         "label": "main",
-        "title": "Суфлёр",
+        "title": "",
         "url": "windows/main/index.html",
         "width": 900,
         "height": 640,
