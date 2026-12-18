@@ -116,3 +116,83 @@ describe("OverlayStatus", () => {
     expect((bar.firstElementChild as HTMLElement).style.width).toBe("50%");
   });
 });
+
+describe("OverlayStatus: transcript and STT errors", () => {
+  const sttErr = (code: "STT_NO_KEY" | "STT_BAD_KEY" | "STT_NO_BALANCE" | "STT_RATE_LIMIT" | "STT_NETWORK" | "STT_FAILED", provider?: "soniox" | "gladia") =>
+    ({ code, ...(provider ? { details: { provider } } : {}) }) as const;
+
+  afterEach(() => vi.useRealTimers());
+
+  test("shows the them transcript, not the me one", () => {
+    useEngine.setState({
+      ...open,
+      transcript: {
+        them: { finals: [{ id: 1, text: "Вопрос собеседника", lang: "ru" }], partial: "хвост" },
+        me: { finals: [{ id: 2, text: "моя реплика", lang: "ru" }], partial: "" },
+      },
+    });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByText("Вопрос собеседника")).toBeTruthy();
+    expect(screen.getByText("хвост")).toBeTruthy();
+    expect(screen.queryByText("моя реплика")).toBeNull();
+  });
+
+  test("no key text", () => {
+    useEngine.setState({ ...open, error: sttErr("STT_NO_KEY") });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByText("Нужен ключ распознавания — Ctrl+Shift+Alt+O")).toBeTruthy();
+  });
+
+  test("bad key names the console of the provider from details", () => {
+    useEngine.setState({ ...open, error: sttErr("STT_BAD_KEY", "gladia"), settings: { sttProvider: "soniox" } });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
+  });
+
+  test("no balance falls back to the current provider", () => {
+    useEngine.setState({ ...open, error: sttErr("STT_NO_BALANCE"), settings: { sttProvider: "gladia" } });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
+  });
+
+  test("reconnecting counts down every second and never goes below 0", () => {
+    vi.useFakeTimers();
+    useEngine.setState({
+      ...open,
+      stt: { ...initialView.stt, them: { state: "reconnecting", provider: "soniox", retryIn: 2 } },
+      error: sttErr("STT_NETWORK"),
+    });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByText("Нет связи с распознаванием, повтор через 2 с…")).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(screen.getByText("Нет связи с распознаванием, повтор через 1 с…")).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(screen.getByText("Нет связи с распознаванием, повтор через 0 с…")).toBeTruthy();
+  });
+
+  test("a new stt.state restarts the countdown", () => {
+    vi.useFakeTimers();
+    useEngine.setState({
+      ...open,
+      stt: { ...initialView.stt, them: { state: "reconnecting", provider: "soniox", retryIn: 2 } },
+    });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    act(() => void vi.advanceTimersByTime(2000));
+    act(() =>
+      useEngine.getState().apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 5 }),
+    );
+    expect(screen.getByText("Нет связи с распознаванием, повтор через 5 с…")).toBeTruthy();
+  });
+
+  test("rate limit shows its own text with the countdown suffix", () => {
+    useEngine.setState({
+      ...open,
+      stt: { ...initialView.stt, them: { state: "reconnecting", provider: "soniox", retryIn: 10 } },
+      error: sttErr("STT_RATE_LIMIT"),
+    });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    const text = screen.getByRole("status").textContent ?? "";
+    expect(text).toContain("ограничил запросы");
+    expect(text).toContain("через 10 с");
+  });
+});

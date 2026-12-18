@@ -1,6 +1,14 @@
-import type { ErrorCode } from "../lib/ws/protocol";
+import type { ErrorCode, SttProvider } from "../lib/ws/protocol";
 
-type ErrorDetails = { device?: string; seconds?: number; provider?: "soniox" | "gladia" };
+type ErrorDetails = { device?: string; seconds?: number; provider?: SttProvider };
+
+const PROVIDER_CONSOLE: Record<SttProvider, string> = {
+  soniox: "console.soniox.com",
+  gladia: "app.gladia.io",
+};
+function providerConsole(p?: SttProvider): string {
+  return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.soniox;
+}
 
 export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   AUDIO_NO_DEVICE: () => "Не нашёл устройство вывода звука. Проверь, что колонки или наушники подключены.",
@@ -8,15 +16,19 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
     `Не слышу звук ${d?.seconds ?? 0} с. Проверь, что звук созвона идёт на «${d?.device ?? ""}».`,
   BAD_MESSAGE: () => "Внутренняя ошибка связи с движком. Подробности — в логе.",
   RECORD_FAILED: () => "Не удалось сохранить запись. Подробности — в логе.",
-  STT_NO_KEY: () => "Нет ключа сервиса распознавания. Добавь его в настройках.",
-  STT_BAD_KEY: () => "Ключ сервиса распознавания не подошёл. Проверь его в настройках.",
-  STT_NO_BALANCE: () => "На счёте сервиса распознавания кончились деньги. Пополни его в консоли провайдера.",
-  STT_RATE_LIMIT: () => "Сервис распознавания временно ограничил запросы. Подожди немного.",
-  STT_NETWORK: () => "Нет связи с сервисом распознавания. Переподключаюсь.",
-  STT_FAILED: () => "Распознавание остановилось. Подробности — в логе.",
+  STT_NO_KEY: () => "Нужен ключ распознавания — Ctrl+Shift+Alt+O",
+  STT_BAD_KEY: (d) =>
+    `Ключ распознавания не подошёл. Проверь его в консоли ${providerConsole(d?.provider)} и введи заново (Ctrl+Shift+Alt+O).`,
+  STT_NO_BALANCE: (d) =>
+    `На счёте распознавания кончились деньги. Пополни его в консоли ${providerConsole(d?.provider)}.`,
+  STT_RATE_LIMIT: () => "Сервис распознавания временно ограничил запросы, переподключусь сам.",
+  STT_NETWORK: () => "Нет связи с распознаванием, переподключаюсь.",
+  STT_FAILED: () => "Распознавание сбилось, переподключаюсь. Подробности — в логе.",
 };
 
 export const strings = {
+  sttReconnecting: (seconds: number) => `Нет связи с распознаванием, повтор через ${seconds} с…`,
+  sttRetrySuffix: (seconds: number) => ` Повтор через ${seconds} с…`,
   engineRestarting: "Движок перезапускается…",
   connecting: "Подключаюсь к движку…",
   noDevice: "Устройство не определено",

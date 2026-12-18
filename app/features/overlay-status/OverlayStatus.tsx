@@ -1,16 +1,34 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Command } from "../../lib/ws/protocol";
 import { LevelMeter } from "../../ui/LevelMeter";
 import { errorText, strings } from "../../ui/strings";
 import { useEngine } from "../engine/store";
+import { TranscriptLine } from "../transcript/TranscriptLine";
 import "./overlay.css";
 
 function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
+/** Whole seconds left until `target` (ms since epoch), re-rendered every second; never below 0. */
+function useCountdown(active: boolean, target: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active, target]);
+  return Math.max(0, Math.ceil((target - now) / 1000));
+}
+
 export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
-  const { conn, engine, audio, record, error, notice, clearNotice } = useEngine();
+  const { conn, engine, audio, record, error, notice, stt, transcript, settings, clearNotice } = useEngine();
+  const them = stt.them;
+  const reconnecting = them.state === "reconnecting";
+  // the target is fixed when the event arrives: a new stt.state object restarts the countdown
+  const retryTarget = useMemo(() => Date.now() + (them.retryIn ?? 0) * 1000, [them]);
+  const retryLeft = useCountdown(reconnecting, retryTarget);
   const [label, setLabel] = useState("");
   const connected = conn === "open";
 
@@ -18,8 +36,14 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   let isError = false;
   if (engine === "restarting") status = strings.engineRestarting;
   else if (!connected) status = strings.connecting;
-  else if (error) {
-    status = errorText[error.code](error.details);
+  else if (reconnecting && (!error || error.code.startsWith("STT_"))) {
+    status =
+      error?.code === "STT_RATE_LIMIT"
+        ? errorText.STT_RATE_LIMIT() + strings.sttRetrySuffix(retryLeft)
+        : strings.sttReconnecting(retryLeft);
+    isError = true;
+  } else if (error) {
+    status = errorText[error.code]({ provider: settings.sttProvider, ...error.details });
     isError = true;
   } else if (notice) status = strings[notice];
   else if (record.lastSaved) status = strings.saved(baseName(record.lastSaved));
@@ -42,6 +66,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
       <div className="device" title={audio.device ?? undefined}>
         {audio.device ?? strings.noDevice}
       </div>
+      <TranscriptLine finals={transcript.them.finals} partial={transcript.them.partial} />
       <LevelMeter db={audio.db} />
       <div className="buttons">
         <button

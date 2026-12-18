@@ -1,18 +1,38 @@
 import { create } from "zustand";
 import type { ConnState } from "../../lib/ws/client";
-import type { ErrorCode, Event } from "../../lib/ws/protocol";
+import type {
+  ErrorCode,
+  ErrorDetails,
+  Event,
+  SttProvider,
+  Source,
+  SttStateEvent,
+  TranscriptFinalEvent,
+} from "../../lib/ws/protocol";
 
 export type EngineStatus = "starting" | "ready" | "restarting";
 /** One-line hint after an engine restart cut off what the user was doing. */
 export type Notice = "recordingInterrupted" | "listeningInterrupted";
+
+export type Utterance = Pick<TranscriptFinalEvent, "id" | "text" | "lang">;
+export type SttView = { state: SttStateEvent["state"]; provider: SttProvider | null; retryIn?: number };
+export type TranscriptView = { finals: Utterance[]; partial: string };
+
+const SOURCES: Source[] = ["them", "me"];
+const KEEP_FINALS = 2;
 
 export type EngineView = {
   conn: ConnState;
   engine: EngineStatus;
   audio: { running: boolean; device: string | null; db: number };
   record: { recording: boolean; seconds: number; lastSaved: string | null };
-  error: { code: ErrorCode; details?: { device?: string; seconds?: number } } | null;
+  error: { code: ErrorCode; details?: ErrorDetails } | null;
   notice: Notice | null;
+  /** Both sources are always present; the overlay renders only `them`. */
+  stt: Record<Source, SttView>;
+  transcript: Record<Source, TranscriptView>;
+  keys: { soniox: boolean; gladia: boolean };
+  settings: { sttProvider: SttProvider };
 };
 
 export const SILENCE_CLEAR_DB = -50;
@@ -25,10 +45,26 @@ export const initialView: EngineView = {
   record: { recording: false, seconds: 0, lastSaved: null },
   error: null,
   notice: null,
+  stt: { them: { state: "off", provider: null }, me: { state: "off", provider: null } },
+  transcript: { them: { finals: [], partial: "" }, me: { finals: [], partial: "" } },
+  keys: { soniox: false, gladia: false },
+  settings: { sttProvider: "soniox" },
 };
 
 function clearIf(error: EngineView["error"], code: ErrorCode): EngineView["error"] {
   return error?.code === code ? null : error;
+}
+
+function isSttError(error: EngineView["error"]): boolean {
+  return error !== null && error.code.startsWith("STT_");
+}
+
+function clearStt(error: EngineView["error"]): EngineView["error"] {
+  return isSttError(error) ? null : error;
+}
+
+function lastFinals(items: Utterance[]): Utterance[] {
+  return items.slice(-KEEP_FINALS);
 }
 
 export function reduce(s: EngineView, e: Event): EngineView {
@@ -41,13 +77,17 @@ export function reduce(s: EngineView, e: Event): EngineView {
         engine: "ready",
         record: { recording: false, seconds: 0, lastSaved: s.record.lastSaved },
         error: clearIf(s.error, "AUDIO_SILENCE"),
+        transcript: {
+          them: { ...s.transcript.them, partial: "" },
+          me: { ...s.transcript.me, partial: "" },
+        },
         notice: s.record.recording ? "recordingInterrupted" : s.audio.running ? "listeningInterrupted" : s.notice,
       };
     case "audio.state":
       return {
         ...s,
         audio: { running: e.running, device: e.device, db: e.running ? s.audio.db : FLOOR_DB },
-        error: clearIf(s.error, e.running ? "AUDIO_NO_DEVICE" : "AUDIO_SILENCE"),
+        error: e.running ? clearIf(s.error, "AUDIO_NO_DEVICE") : clearStt(clearIf(s.error, "AUDIO_SILENCE")),
         notice: e.running ? null : s.notice,
       };
     case "audio.level":
@@ -72,15 +112,45 @@ export function reduce(s: EngineView, e: Event): EngineView {
     case "error":
       return { ...s, error: e.details ? { code: e.code, details: e.details } : { code: e.code } };
     case "pong":
-    // stage 2 events: the UI consumes them in later tasks
-    case "transcript.partial":
-    case "transcript.final":
-    case "transcript.history":
-    case "stt.state":
-    case "keys.state":
     case "keys.checked":
-    case "settings.state":
       return s;
+    case "transcript.partial":
+      return { ...s, transcript: { ...s.transcript, [e.source]: { ...s.transcript[e.source], partial: e.text } } };
+    case "transcript.final": {
+      const prev = s.transcript[e.source].finals.filter((u) => u.id !== e.id);
+      const finals = lastFinals([...prev, { id: e.id, text: e.text, lang: e.lang }]);
+      return { ...s, transcript: { ...s.transcript, [e.source]: { finals, partial: "" } } };
+    }
+    case "transcript.history": {
+      const transcript = { ...s.transcript };
+      for (const source of SOURCES) {
+        const items = e.items
+          .filter((u) => u.source === source)
+          .map((u): Utterance => ({ id: u.id, text: u.text, lang: u.lang }));
+        transcript[source] = { ...s.transcript[source], finals: lastFinals(items) };
+      }
+      return { ...s, transcript };
+    }
+    case "stt.state": {
+      const view: SttView = { state: e.state, provider: e.provider };
+      if (e.state === "reconnecting" && e.retry_in_s !== undefined) view.retryIn = e.retry_in_s;
+      const recovered = e.source === "them" && (e.state === "connecting" || e.state === "live");
+      return {
+        ...s,
+        stt: { ...s.stt, [e.source]: view },
+        error: recovered ? clearStt(s.error) : s.error,
+      };
+    }
+    case "keys.state": {
+      const keys = { soniox: e.soniox, gladia: e.gladia };
+      return {
+        ...s,
+        keys,
+        error: keys[s.settings.sttProvider] ? clearIf(s.error, "STT_NO_KEY") : s.error,
+      };
+    }
+    case "settings.state":
+      return { ...s, settings: { sttProvider: e.stt_provider } };
   }
 }
 

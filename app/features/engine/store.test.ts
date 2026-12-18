@@ -135,3 +135,102 @@ describe("reduce", () => {
     expect(reduce(initialView, { type: "pong" })).toBe(initialView);
   });
 });
+
+describe("reduce: transcript and stt", () => {
+  const fin = (id: number, text: string, source: "them" | "me" = "them") =>
+    ({ type: "transcript.final", source, id, text, lang: "ru", start_ms: 0, end_ms: 1 }) as const;
+
+  test("initial view has both sources", () => {
+    expect(Object.keys(initialView.stt).sort()).toEqual(["me", "them"]);
+    expect(Object.keys(initialView.transcript).sort()).toEqual(["me", "them"]);
+    expect(initialView.stt.me).toEqual({ state: "off", provider: null });
+  });
+
+  test("final stores the utterance and clears that source's partial", () => {
+    let s = reduce(initialView, { type: "transcript.partial", source: "them", text: "при", lang: "ru" });
+    s = reduce(s, { type: "transcript.partial", source: "me", text: "my", lang: "en" });
+    s = reduce(s, fin(1, "привет"));
+    expect(s.transcript.them).toEqual({ finals: [{ id: 1, text: "привет", lang: "ru" }], partial: "" });
+    expect(s.transcript.me.partial).toBe("my");
+  });
+
+  test("keeps only the last 2 finals; a repeated id does not duplicate", () => {
+    let s = reduce(initialView, fin(1, "a"));
+    s = reduce(s, fin(2, "b"));
+    s = reduce(s, fin(2, "b"));
+    s = reduce(s, fin(3, "c"));
+    expect(s.transcript.them.finals.map((u) => u.text)).toEqual(["b", "c"]);
+  });
+
+  test("a me utterance does not land in them", () => {
+    const s = reduce(initialView, fin(1, "mine", "me"));
+    expect(s.transcript.them.finals).toEqual([]);
+    expect(s.transcript.me.finals).toHaveLength(1);
+  });
+
+  test("history fills the last 2 per source", () => {
+    const s = reduce(initialView, {
+      type: "transcript.history",
+      items: [fin(1, "a"), fin(2, "b"), fin(3, "c"), fin(4, "m", "me")],
+    });
+    expect(s.transcript.them.finals.map((u) => u.id)).toEqual([2, 3]);
+    expect(s.transcript.me.finals.map((u) => u.id)).toEqual([4]);
+  });
+
+  test("engine.ready clears partials but keeps finals", () => {
+    let s = reduce(initialView, fin(1, "a"));
+    s = reduce(s, { type: "transcript.partial", source: "them", text: "tail", lang: null });
+    s = reduce(s, { type: "engine.ready", version: "0" });
+    expect(s.transcript.them).toEqual({ finals: [{ id: 1, text: "a", lang: "ru" }], partial: "" });
+  });
+
+  test("stt.state stores state, provider and retry_in_s", () => {
+    let s = reduce(initialView, { type: "stt.state", source: "them", state: "reconnecting", provider: "soniox", retry_in_s: 5 });
+    expect(s.stt.them).toEqual({ state: "reconnecting", provider: "soniox", retryIn: 5 });
+    s = reduce(s, { type: "stt.state", source: "them", state: "live", provider: "soniox" });
+    expect(s.stt.them).toEqual({ state: "live", provider: "soniox" });
+    expect(s.stt.me.state).toBe("off");
+  });
+
+  const err = (code: "STT_NO_KEY" | "STT_NETWORK" | "STT_BAD_KEY" | "AUDIO_SILENCE"): EngineView => ({
+    ...initialView,
+    error: { code },
+  });
+
+  test("STT errors clear on connecting and live for them; others stay", () => {
+    for (const state of ["connecting", "live"] as const) {
+      expect(reduce(err("STT_NETWORK"), { type: "stt.state", source: "them", state, provider: "soniox" }).error).toBeNull();
+    }
+    expect(
+      reduce(err("AUDIO_SILENCE"), { type: "stt.state", source: "them", state: "live", provider: "soniox" }).error,
+    ).toEqual({ code: "AUDIO_SILENCE" });
+    expect(
+      reduce(err("STT_NETWORK"), { type: "stt.state", source: "them", state: "off", provider: null }).error,
+    ).toEqual({ code: "STT_NETWORK" });
+    expect(
+      reduce(err("STT_BAD_KEY"), { type: "stt.state", source: "them", state: "stopped", provider: "soniox" }).error,
+    ).toEqual({ code: "STT_BAD_KEY" });
+  });
+
+  test("STT_NO_KEY clears on keys.state with a key for the current provider only", () => {
+    const base = { ...err("STT_NO_KEY"), settings: { sttProvider: "gladia" as const } };
+    expect(reduce(base, { type: "keys.state", soniox: true, gladia: false }).error).toEqual({ code: "STT_NO_KEY" });
+    expect(reduce(base, { type: "keys.state", soniox: false, gladia: true }).error).toBeNull();
+  });
+
+  test("listening stops: all STT errors clear, others stay", () => {
+    expect(reduce(err("STT_BAD_KEY"), { type: "audio.state", running: false, device: null }).error).toBeNull();
+    expect(reduce(err("STT_NO_KEY"), { type: "audio.state", running: false, device: null }).error).toBeNull();
+    expect(reduce(err("STT_NETWORK"), { type: "audio.state", running: true, device: "A" }).error).toEqual({
+      code: "STT_NETWORK",
+    });
+  });
+
+  test("keys.state and settings.state are stored; keys.checked changes nothing", () => {
+    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false });
+    s = reduce(s, { type: "settings.state", stt_provider: "gladia" });
+    expect(s.keys).toEqual({ soniox: true, gladia: false });
+    expect(s.settings.sttProvider).toBe("gladia");
+    expect(reduce(s, { type: "keys.checked", provider: "soniox", ok: true })).toBe(s);
+  });
+});
