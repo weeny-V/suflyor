@@ -187,7 +187,7 @@ class _TranscriptRelay:
             )
         )
 
-    def final(self, u: Utterance) -> None:
+    def final(self, u: Utterance, latency_ms: int) -> None:
         self._server.broadcast(_final_event(u))
 
     def stt_state(
@@ -364,6 +364,19 @@ class EngineServer(AudioSink):
                     log.info("stt %s: new key saved, restarting the stream", source)
                     await transcript.start()
 
+    async def _stop_after_key_deleted(self, provider: str) -> None:
+        """The key of the provider in use is gone: close its streams, say so once."""
+        async with self._listen_lock:
+            if not self._listening or provider != self._settings.stt_provider:
+                return
+            for source, transcript in self._transcripts.items():
+                if transcript.state in ("off", "stopped"):
+                    continue  # already down; its own error was reported
+                self._relays[source].error(
+                    "STT_NO_KEY", {"provider": provider}, "the API key was deleted"
+                )
+                await transcript.stop()
+
     # --- keys and settings ----------------------------------------------
 
     async def _keys_state(self) -> KeysStateEvent:
@@ -406,6 +419,8 @@ class EngineServer(AudioSink):
         self.broadcast(state)
         if key:
             await self._retry_after_key(provider)
+        else:
+            await self._stop_after_key_deleted(provider)
 
     async def _check_key(
         self, provider: str, reply: Callable[[BaseModel], None]

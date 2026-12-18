@@ -691,6 +691,38 @@ async def test_keys_set_restarts_stream_stopped_by_key(server, stt):
         assert stt.connectors["gladia"].connects == 0
 
 
+async def test_deleting_active_key_stops_stream(server, stt):
+    stt.keys.set("soniox", "s-key")
+    async with await _open(server) as a:
+        await a.send('{"type":"audio.start"}')
+        await _next(a, "stt.state", state="live")
+        (stream,) = stt.connectors["soniox"].streams
+        await a.send('{"type":"keys.set","provider":"soniox","key":""}')
+        err = await _next(a, "error", code="STT_NO_KEY")
+        assert err["details"] == {"provider": "soniox"}
+        await _next(a, "stt.state", state="off")
+        assert stream.closed and stt.open_streams() == []
+        rest = [json.loads(m) for m in await _drain(a)]
+        assert [m for m in rest if m["type"] == "error"] == []  # reported once
+        # a new key brings the stream back
+        await a.send('{"type":"keys.set","provider":"soniox","key":"s-key-2"}')
+        await _next(a, "stt.state", state="live")
+        assert stt.connectors["soniox"].keys == ["s-key", "s-key-2"]
+
+
+async def test_deleting_another_providers_key_changes_nothing(server, stt):
+    stt.keys.set("soniox", "s-key")
+    stt.keys.set("gladia", "g-key")
+    async with await _open(server) as a:
+        await a.send('{"type":"audio.start"}')
+        await _next(a, "stt.state", state="live")
+        await a.send('{"type":"keys.set","provider":"gladia","key":""}')
+        await _next(a, "keys.state", gladia=False)
+        rest = [json.loads(m) for m in await _drain(a)]
+        assert [m for m in rest if m["type"] in ("error", "stt.state")] == []
+        assert len(stt.open_streams()) == 1
+
+
 async def test_keys_set_when_not_listening_opens_nothing(server, stt):
     async with await _open(server) as a:
         await a.send('{"type":"keys.set","provider":"soniox","key":"s-key"}')

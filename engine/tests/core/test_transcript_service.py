@@ -26,6 +26,7 @@ from suflyor_engine.core.transcript_service import (
     CLOSE_TIMEOUT_S,
     CONNECT_TIMEOUT_S,
     FINISH_TIMEOUT_S,
+    HEALTHY_AFTER_S,
     SEND_TIMEOUT_S,
     TranscriptService,
 )
@@ -52,6 +53,7 @@ class Clock:
 class Sink:
     partials: list[tuple[str, str, str | None]] = field(default_factory=list)
     finals: list[Utterance] = field(default_factory=list)
+    latencies: list[int] = field(default_factory=list)
     states: list[tuple[str, str, str | None, float | None]] = field(
         default_factory=list
     )
@@ -60,8 +62,9 @@ class Sink:
     def partial(self, source, text, lang) -> None:
         self.partials.append((source, text, lang))
 
-    def final(self, u: Utterance) -> None:
+    def final(self, u: Utterance, latency_ms: int) -> None:
         self.finals.append(u)
+        self.latencies.append(latency_ms)
 
     def stt_state(self, source, state, provider, retry_in_s) -> None:
         self.states.append((source, state, provider, retry_in_s))
@@ -646,4 +649,138 @@ async def test_history_keeps_last_20():
         stream.push(SttEndpoint())
     await until(lambda: len(rig.sink.finals) == 25)
     assert [u.id for u in rig.svc.history] == list(range(6, 26))
+    await rig.svc.stop()
+
+
+# --- the speech timeline follows the wall clock -----------------------
+
+
+async def run_cycles(rig: Rig, cycles: int) -> None:
+    """Cycles of 2 s with 1 s of audio in 100 ms frames, ticks every 0.25 s. In even
+    cycles the frames all come 250 ms late; in odd ones the source stalls for 0.45 s
+    and delivers the missed frames in a burst: late frames, with a tick before them."""
+    for n in range(cycles):
+        t = round(rig.clock.t * 1000)
+        if n % 2 == 0:
+            due = [100 * (k + 1) + 250 for k in range(10)]
+        else:
+            due = [100, 200, 300] + [750] * 4 + [800, 900, 1000]
+        for step in range(1, 41):  # 50 ms steps
+            rig.clock.t = (t + step * 50) / 1000
+            while due and due[0] <= step * 50:
+                due.pop(0)
+                rig.svc.feed(pcm(0.1, 3), rig.clock.t)
+            if step % 5 == 0:
+                await rig.svc.tick(rig.clock.t)
+            await asyncio.sleep(0)
+        await settle()
+
+
+async def test_timeline_does_not_drift_after_many_silences():
+    rig = make()
+    await rig.svc.start()
+    stream = await live(rig)
+    await run_cycles(rig, 100)
+    await settle()
+    assert abs(len(stream.sent) / BYTES_PER_S - rig.clock.t) <= 0.35
+    await rig.svc.stop()
+
+
+async def test_latency_is_not_understated_after_silences():
+    rig = make()
+    await rig.svc.start()
+    stream = await live(rig)
+    await run_cycles(rig, 50)
+    rig.clock.advance(0.1)
+    rig.svc.feed(pcm(0.1, 3), rig.clock.t)  # the last words of the utterance
+    await settle()
+    spoken_ms = round(len(stream.sent) / 32)  # the provider's clock at their end
+    rig.clock.advance(0.4)
+    stream.push(SttUpdate("Раз", "", "ru", spoken_ms))
+    stream.push(SttEndpoint())
+    await until(lambda: len(rig.sink.finals) == 1)
+    assert 250 <= rig.sink.latencies[0] <= 750
+    await rig.svc.stop()
+
+
+class SlowSendStream(FakeSttStream):
+    """Holds every send until `release` is set: the audio piles up in the buffer."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+
+    async def send(self, pcm: bytes) -> None:
+        await self.release.wait()
+        await super().send(pcm)
+
+
+async def test_trimmed_audio_shifts_offset():
+    slow = SlowSendStream()
+    rig = make(FakeSttConnector([slow]))
+    await rig.svc.start()
+    await live(rig)
+    # 7 s of audio: the first second is in flight, the buffer keeps 5 s
+    for _ in range(7):
+        rig.clock.advance(1.0)
+        rig.svc.feed(pcm(1.0, 3), rig.clock.t)
+        await settle()
+    slow.release.set()
+    # 1 s of the 7 never got there
+    await until(lambda: len(slow.sent) == 6 * BYTES_PER_S)
+    # stream second 3 is session second 4: the dropped second sits after the first one
+    slow.push(SttUpdate("Раз", "", "ru", 3000))
+    slow.push(SttEndpoint())
+    await until(lambda: len(rig.sink.finals) == 1)
+    assert rig.sink.finals[0].end_ms == 4000
+    await rig.svc.stop()
+
+
+async def test_quiet_stream_counts_as_healthy():
+    e = SttError("network")
+    quiet = FakeSttStream()  # connected, heard nothing, no event for a long call
+    rig = make(FakeSttConnector([e, e, quiet, e]))
+    await rig.svc.start()
+    await live(rig)
+    rig.clock.advance(HEALTHY_AFTER_S)
+    quiet.fail(SttError("network"))
+    await live(rig, 2)
+    assert rig.delays == [1.0, 2.0, 1.0, 2.0]
+    await rig.svc.stop()
+
+
+async def test_stream_dying_before_the_healthy_time_keeps_backing_off():
+    e = SttError("network")
+    young = FakeSttStream()
+    rig = make(FakeSttConnector([e, e, young, e]))
+    await rig.svc.start()
+    await live(rig)
+    rig.clock.advance(HEALTHY_AFTER_S - 1)
+    young.fail(SttError("network"))
+    await live(rig, 2)
+    assert rig.delays == [1.0, 2.0, 5.0, 10.0]
+    await rig.svc.stop()
+
+
+async def test_final_carries_latency():
+    rig = make()
+    await rig.svc.start()
+    stream = await live(rig)
+    rig.clock.advance(1.4)
+    stream.push(SttUpdate("Раз", "", "ru", 1000))
+    stream.push(SttEndpoint())
+    await until(lambda: len(rig.sink.finals) == 1)
+    assert rig.sink.latencies == [400]  # 1.4 s on the wall clock, speech ended at 1.0 s
+    await rig.svc.stop()
+
+
+async def test_clear_history_forgets_past_utterances():
+    rig = make()
+    await rig.svc.start()
+    stream = await live(rig)
+    stream.push(SttUpdate("Раз", "", "ru", 500))
+    stream.push(SttEndpoint())
+    await until(lambda: len(rig.svc.history) == 1)
+    rig.svc.clear_history()
+    assert rig.svc.history == []
     await rig.svc.stop()
