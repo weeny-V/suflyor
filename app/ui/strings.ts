@@ -1,0 +1,30 @@
+import type { ErrorCode } from "../lib/ws/protocol";
+
+type ErrorDetails = { device?: string; seconds?: number };
+
+export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
+  AUDIO_NO_DEVICE: () => "Не нашёл устройство вывода звука. Проверь, что колонки или наушники подключены.",
+  AUDIO_SILENCE: (d) =>
+    `Не слышу звук ${d?.seconds ?? 0} с. Проверь, что звук созвона идёт на «${d?.device ?? ""}».`,
+  BAD_MESSAGE: () => "Внутренняя ошибка связи с движком. Подробности — в логе.",
+  RECORD_FAILED: () => "Не удалось сохранить запись. Подробности — в логе.",
+};
+
+export const strings = {
+  engineRestarting: "Движок перезапускается…",
+  connecting: "Подключаюсь к движку…",
+  noDevice: "Устройство не определено",
+  listen: "Слушать",
+  stop: "Стоп",
+  record: "● Запись",
+  recordStop: (seconds: number) => {
+    const total = Math.max(0, Math.floor(seconds));
+    const m = Math.floor(total / 60);
+    const s = String(total % 60).padStart(2, "0");
+    return `■ Стоп ${m}:${s}`;
+  },
+  saved: (fileName: string) => `Сохранено: ${fileName}`,
+  mainTitle: "Суфлёр",
+  mainPlaceholder: "Профили и настройки появятся на следующих этапах",
+  overlayTitle: "Суфлёр — оверлей",
+} as const;
