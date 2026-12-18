@@ -28,8 +28,7 @@ const tsRoot = {
 const ts = await compile(tsRoot, "ProtocolRoot", {
   declareExternallyReferenced: true,
   additionalProperties: false,
-  bannerComment:
-    "/* GENERATED from protocol/messages.schema.json by scripts/gen-protocol.mjs. Do not edit. */",
+  bannerComment: "/* GENERATED from protocol/messages.schema.json by scripts/gen-protocol.mjs. Do not edit. */",
   cwd: dirname(schemaPath),
 });
 mkdirSync(dirname(tsOut), { recursive: true });
@@ -38,15 +37,24 @@ writeFileSync(tsOut, ts.replace(/\r\n/g, "\n"));
 const py = spawnSync(
   "uv",
   [
-    "run", "--project", "engine", "datamodel-codegen",
-    "--input", schemaPath,
-    "--input-file-type", "jsonschema",
-    "--output-model-type", "pydantic_v2.BaseModel",
+    "run",
+    "--project",
+    "engine",
+    "datamodel-codegen",
+    "--input",
+    schemaPath,
+    "--input-file-type",
+    "jsonschema",
+    "--output-model-type",
+    "pydantic_v2.BaseModel",
     "--use-annotated",
-    "--formatters", "builtin",
+    "--formatters",
+    "builtin",
     "--disable-timestamp",
-    "--enum-field-as-literal", "all",
-    "--output", pyOut,
+    "--enum-field-as-literal",
+    "all",
+    "--output",
+    pyOut,
   ],
   { cwd: root, stdio: "inherit", shell: process.platform === "win32" },
 );

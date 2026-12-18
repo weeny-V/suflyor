@@ -26,7 +26,11 @@ export class EngineClient {
   private readonly eventHandlers = new Set<(e: Event) => void>();
   private readonly stateHandlers = new Set<(s: ConnState) => void>();
 
-  constructor(opts: { url: string | (() => Promise<string>); wsFactory?: (url: string) => WebSocketLike; retryMs?: number[] }) {
+  constructor(opts: {
+    url: string | (() => Promise<string>);
+    wsFactory?: (url: string) => WebSocketLike;
+    retryMs?: number[];
+  }) {
     this.url = opts.url;
     this.wsFactory = opts.wsFactory ?? ((u) => new WebSocket(u) as unknown as WebSocketLike);
     this.retryMs = opts.retryMs && opts.retryMs.length > 0 ? opts.retryMs : [250, 500, 1000, 2000];

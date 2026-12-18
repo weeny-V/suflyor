@@ -35,7 +35,9 @@ describe("SttSettings", () => {
   test("shows whether a key is saved for the chosen provider", () => {
     render(<SttSettings send={vi.fn(() => true)} />);
     expect(screen.getByText("Ключ сохранён")).toBeTruthy();
-    act(() => useEngine.getState().apply({ type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"] }));
+    act(() =>
+      useEngine.getState().apply({ type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"] }),
+    );
     expect(screen.queryByText("Ключ сохранён")).toBeNull();
     expect(screen.getByText("Ключа нет")).toBeTruthy();
   });
@@ -51,9 +53,7 @@ describe("SttSettings", () => {
 
   test("a failed check shows the error text with the provider console", () => {
     render(<SttSettings send={vi.fn(() => true)} />);
-    act(() =>
-      useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" }),
-    );
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" }));
     expect(screen.getByRole("status").textContent).toContain("console.soniox.com");
   });
 
@@ -151,11 +151,7 @@ describe("SttSettings", () => {
 
     test("follows settings.state from the engine", () => {
       render(<SttSettings send={vi.fn(() => true)} />);
-      act(() =>
-        useEngine
-          .getState()
-          .apply({ type: "settings.state", stt_provider: "soniox", stt_languages: ["uk"] }),
-      );
+      act(() => useEngine.getState().apply({ type: "settings.state", stt_provider: "soniox", stt_languages: ["uk"] }));
       expect(box("Русский").checked).toBe(false);
       expect(box("Украинский").checked).toBe(true);
     });

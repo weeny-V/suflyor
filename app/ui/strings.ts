@@ -17,8 +17,7 @@ export const providerNames: Record<SttProvider, string> = { gladia: "Gladia", so
 
 export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   AUDIO_NO_DEVICE: () => "Не нашёл устройство вывода звука. Проверь, что колонки или наушники подключены.",
-  AUDIO_SILENCE: (d) =>
-    `Не слышу звук ${d?.seconds ?? 0} с. Проверь, что звук созвона идёт на «${d?.device ?? ""}».`,
+  AUDIO_SILENCE: (d) => `Не слышу звук ${d?.seconds ?? 0} с. Проверь, что звук созвона идёт на «${d?.device ?? ""}».`,
   BAD_MESSAGE: () => "Внутренняя ошибка связи с движком. Подробности — в логе.",
   RECORD_FAILED: () => "Не удалось сохранить запись. Подробности — в логе.",
   STT_NO_KEY: () => "Нужен ключ распознавания — Ctrl+Shift+Alt+O",
@@ -56,7 +55,8 @@ export const strings = {
   sttTitle: "Распознавание речи",
   sttProviderLabel: "Сервис распознавания",
   sttLanguagesLabel: "На каких языках говорит собеседник",
-  sttLanguagesHint: "Перед созвоном только на украинском сними «Русский» — так распознавание не спутает украинский с русским.",
+  sttLanguagesHint:
+    "Перед созвоном только на украинском сними «Русский» — так распознавание не спутает украинский с русским.",
   sttKeyLabel: "Ключ API",
   sttKeyConsole: (provider: SttProvider) => `Ключ берётся в консоли ${providerConsole(provider)}`,
   sttKeySave: "Сохранить ключ",

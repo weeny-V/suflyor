@@ -49,9 +49,7 @@ describe("FirstRun", () => {
     render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "bad" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
-    act(() =>
-      useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_BAD_KEY" }),
-    );
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_BAD_KEY" }));
     expect(screen.getByRole("status").textContent).toContain("app.gladia.io");
     expect(screen.queryByText("Включи любое видео")).toBeNull();
   });
@@ -104,9 +102,7 @@ describe("FirstRun", () => {
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "good" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
     act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: true }));
-    act(() =>
-      useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_NETWORK" }),
-    );
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_NETWORK" }));
     send.mockClear();
     const check = screen.getByRole("button", { name: "Проверить" }) as HTMLButtonElement;
     expect(check.disabled).toBe(false);
@@ -125,9 +121,7 @@ describe("FirstRun", () => {
 
   test("step 2: a stream running without capture counts as listening", () => {
     const { send, onDone } = step2();
-    act(() =>
-      useEngine.getState().apply({ type: "stt.state", source: "them", state: "live", provider: "gladia" }),
-    );
+    act(() => useEngine.getState().apply({ type: "stt.state", source: "them", state: "live", provider: "gladia" }));
     expect(screen.queryByRole("button", { name: "Слушать" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Готово" }));
     expect(send.mock.calls.some(([c]) => c.type === "audio.stop")).toBe(false);
@@ -153,9 +147,7 @@ describe("FirstRun", () => {
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "bad" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
     act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: true }));
-    act(() =>
-      useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_BAD_KEY" }),
-    );
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_BAD_KEY" }));
     fireEvent.click(screen.getByRole("button", { name: "Удалить ключ" }));
     expect(send).toHaveBeenLastCalledWith({ type: "keys.set", provider: "gladia", key: "" });
     act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: false }));
