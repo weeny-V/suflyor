@@ -7,6 +7,7 @@ import hmac
 import logging
 from collections.abc import Callable
 from http import HTTPStatus
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel, ValidationError
@@ -89,6 +90,11 @@ class EngineServer(AudioSink):
             RecordStateEvent(type="record.state", recording=recording, seconds=seconds)
         )
 
+    def record_saved(self, path: Path, seconds: float) -> None:
+        self._broadcast(
+            RecordSavedEvent(type="record.saved", path=str(path), seconds=seconds)
+        )
+
     def error(self, code: str, details: dict, debug: str) -> None:
         details = {k: v for k, v in details.items() if v is not None}
         self._broadcast(_error(code, debug, details))
@@ -152,6 +158,15 @@ class EngineServer(AudioSink):
             ).model_dump_json()
         )
         queue.put_nowait(_dump(self._audio_state))
+        queue.put_nowait(
+            _dump(
+                RecordStateEvent(
+                    type="record.state",
+                    recording=self._service.recording,
+                    seconds=self._service.record_seconds,
+                )
+            )
+        )
         self._queues.add(queue)
         sender = asyncio.create_task(self._send_loop(ws, queue))
         try:
@@ -188,16 +203,9 @@ class EngineServer(AudioSink):
                 case AudioStopCommand():
                     await self._service.stop()
                 case RecordStartCommand():
-                    self._service.start_recording(cmd.label)
+                    await self._service.start_recording(cmd.label)
                 case RecordStopCommand():
-                    result = self._service.stop_recording()
-                    self._broadcast(
-                        RecordSavedEvent(
-                            type="record.saved",
-                            path=str(result.path),
-                            seconds=result.seconds,
-                        )
-                    )
+                    self._service.stop_recording()  # broadcasts record.saved
                 case PingCommand():
                     reply(PongEvent(type="pong"))
         except RecordError as e:

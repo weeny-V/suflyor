@@ -60,11 +60,15 @@ async def client(server: EngineServer) -> AsyncIterator[ClientConnection]:
         yield c
 
 
-async def _next(c: ClientConnection, type_: str, timeout: float = 5) -> dict:
+async def _next(
+    c: ClientConnection, type_: str, timeout: float = 5, **fields: object
+) -> dict:
+    """Next event of this type (and with these field values)."""
+
     async def go() -> dict:
         while True:
             msg = json.loads(await c.recv())
-            if msg["type"] == type_:
+            if msg["type"] == type_ and all(msg[k] == v for k, v in fields.items()):
                 return msg
 
     return await asyncio.wait_for(go(), timeout)
@@ -87,6 +91,8 @@ async def test_ready_on_connect(client):
     assert msg == {"type": "engine.ready", "version": "9.9.9"}
     state = json.loads(await client.recv())
     assert state == {"type": "audio.state", "running": False, "device": None}
+    rec = json.loads(await asyncio.wait_for(client.recv(), 5))
+    assert rec == {"type": "record.state", "recording": False, "seconds": 0.0}
 
 
 async def test_ping_pong(client):
@@ -112,7 +118,7 @@ async def test_record_start_stop_emits_saved(client, tmp_path):
     await client.send('{"type":"audio.start"}')
     await _next(client, "audio.state")
     await client.send('{"type":"record.start","label":"t"}')
-    assert (await _next(client, "record.state"))["recording"] is True
+    await _next(client, "record.state", recording=True)
     await asyncio.sleep(0.3)
     await client.send('{"type":"record.stop"}')
     saved = await _next(client, "record.saved")
@@ -159,6 +165,56 @@ async def test_new_client_gets_current_audio_state(server):
             await _next(b, "engine.ready")
             state = await _next(b, "audio.state")
             assert state["running"] is True and state["device"] == "Fake Speakers"
+
+
+async def test_new_client_gets_current_record_state(server):
+    """A UI that reconnects (e.g. after an engine restart) must not guess."""
+    async with await _open(server) as a:
+        await a.send('{"type":"record.start"}')
+        await _next(a, "record.state", recording=True)
+        async with await _open(server) as b:
+            assert [
+                json.loads(await asyncio.wait_for(b.recv(), 5))["type"]
+                for _ in range(3)
+            ] == [
+                "engine.ready",
+                "audio.state",
+                "record.state",
+            ]
+        async with await _open(server) as c:
+            rec = await _next(c, "record.state")
+            assert rec["recording"] is True and rec["seconds"] >= 0
+        await a.send('{"type":"record.stop"}')
+        await _next(a, "record.saved")
+
+
+async def test_record_start_without_listening_starts_capture(client, tmp_path):
+    await client.send('{"type":"record.start","label":"t"}')
+    while not (await _next(client, "audio.state"))["running"]:
+        pass
+    await _next(client, "audio.level")
+    await asyncio.sleep(0.3)
+    await client.send('{"type":"record.stop"}')
+    saved = await _next(client, "record.saved")
+    assert saved["seconds"] > 0
+
+
+async def test_audio_stop_saves_recording_before_stopping(client):
+    await client.send('{"type":"audio.start"}')
+    await client.send('{"type":"record.start"}')
+    await _next(client, "record.state", recording=True)
+    await asyncio.sleep(0.2)
+    await client.send('{"type":"audio.stop"}')
+    order = []
+    while not order or order[-1] != "audio.state":
+        msg = json.loads(await asyncio.wait_for(client.recv(), 5))
+        if msg["type"] in ("record.state", "record.saved", "audio.state"):
+            if msg["type"] == "record.state" and msg["recording"]:
+                continue  # per-second ticks before the stop
+            if msg["type"] == "audio.state" and msg["running"]:
+                continue
+            order.append(msg["type"])
+    assert order == ["record.state", "record.saved", "audio.state"]
 
 
 def test_audio_service_error_codes_are_valid_protocol_codes():

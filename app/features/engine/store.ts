@@ -23,15 +23,25 @@ export const initialView: EngineView = {
   error: null,
 };
 
+function clearIf(error: EngineView["error"], code: ErrorCode): EngineView["error"] {
+  return error?.code === code ? null : error;
+}
+
 export function reduce(s: EngineView, e: Event): EngineView {
   switch (e.type) {
     case "engine.ready":
-      return { ...s, engine: "ready" };
+      // a (possibly new) engine: its own audio.state / record.state snapshots follow
+      return {
+        ...s,
+        engine: "ready",
+        record: { recording: false, seconds: 0, lastSaved: s.record.lastSaved },
+        error: clearIf(s.error, "AUDIO_SILENCE"),
+      };
     case "audio.state":
       return {
         ...s,
         audio: { running: e.running, device: e.device, db: e.running ? s.audio.db : FLOOR_DB },
-        error: e.running && s.error?.code === "AUDIO_NO_DEVICE" ? null : s.error,
+        error: clearIf(s.error, e.running ? "AUDIO_NO_DEVICE" : "AUDIO_SILENCE"),
       };
     case "audio.level":
       return {

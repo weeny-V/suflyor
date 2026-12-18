@@ -43,6 +43,20 @@ describe("OverlayStatus", () => {
     expect(send).toHaveBeenLastCalledWith({ type: "audio.stop" });
   });
 
+  test("listening can be stopped during a recording (the engine saves it first)", () => {
+    useEngine.setState({
+      ...open,
+      audio: { running: true, device: "A", db: -30 },
+      record: { recording: true, seconds: 3, lastSaved: null },
+    });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    const stop = screen.getByRole("button", { name: "Стоп" }) as HTMLButtonElement;
+    expect(stop.disabled).toBe(false);
+    fireEvent.click(stop);
+    expect(send).toHaveBeenCalledWith({ type: "audio.stop" });
+  });
+
   test("shows restarting and connecting texts", () => {
     useEngine.setState({ conn: "closed", engine: "restarting" });
     const { unmount } = render(<OverlayStatus send={vi.fn(() => false)} />);
