@@ -5,7 +5,7 @@ import socket
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import numpy as np
 import pytest
@@ -110,8 +110,26 @@ async def server(tmp_path: Path, stt: Stt) -> AsyncIterator[EngineServer]:
     await asyncio.gather(task, return_exceptions=True)
 
 
-async def _open(server: EngineServer) -> ClientConnection:
-    return await connect(f"ws://127.0.0.1:{server.port}/?token={TOKEN}")
+class RecordingConnection(ClientConnection):
+    """A client that keeps every frame it receives (`frames`)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.frames: list[str] = []
+
+    async def recv(self, decode: bool | None = None) -> Any:  # pyright: ignore[reportIncompatibleMethodOverride]
+        data = await super().recv(decode)
+        self.frames.append(data if isinstance(data, str) else data.decode())
+        return data
+
+
+async def _open(server: EngineServer) -> RecordingConnection:
+    ws = await connect(
+        f"ws://127.0.0.1:{server.port}/?token={TOKEN}",
+        create_connection=RecordingConnection,
+    )
+    assert isinstance(ws, RecordingConnection)
+    return ws
 
 
 @pytest.fixture
@@ -437,7 +455,11 @@ async def test_keys_set_never_echoes_key(server, stt, caplog):
         )
         assert (await _next(a, "keys.state"))["soniox"] is False  # blank deletes
         assert stt.keys.get("soniox") is None
-        seen = await _drain(a) + await _drain(b)
+        await _drain(a)
+        await _drain(b)
+        seen = a.frames + b.frames  # every frame either client received
+    assert sum('"BAD_MESSAGE"' in m for m in seen) == 2  # sanity: errors are in
+    assert any('"keys.checked"' in m for m in seen)
     assert all(secret not in m for m in seen)
     assert caplog.records  # sanity: the engine did log
     assert all(secret not in r.getMessage() for r in caplog.records)
@@ -599,9 +621,19 @@ async def test_key_store_failure_reports_stt_failed(tmp_path, stt, caplog):
             err = await _next(a, "error", code="STT_FAILED")
             assert "SECRET" not in json.dumps(err)
             await a.send('{"type":"keys.check","provider":"soniox"}')
-            await _next(a, "error", code="STT_FAILED")
+            checked = await _next(a, "keys.checked")
+            assert checked == {
+                "type": "keys.checked",
+                "provider": "soniox",
+                "ok": False,
+                "code": "STT_FAILED",
+            }
             await a.send('{"type":"ping"}')
             await _next(a, "pong")
+            frames = [json.loads(m) for m in a.frames]
+            after_set = frames[frames.index(err) + 1 :]
+            # one answer to the check, no extra error
+            assert [m["type"] for m in after_set] == ["keys.checked", "pong"]
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

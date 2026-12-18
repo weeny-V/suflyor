@@ -197,3 +197,60 @@ async def test_shutdown_closes_stt_within_2s(tmp_path: Path):
         await asyncio.gather(engine, return_exceptions=True)
     assert stream.finished and stream.closed
     assert elapsed < 2.0
+
+
+async def test_shutdown_after_provider_switch_saves_recording_in_time(tmp_path: Path):
+    """Exit right after a provider switch, both providers hung on finish: the
+    recording is still saved and the engine is gone well inside the shell's 2 s."""
+    chunk = AudioChunk(np.full((1600, 2), 0.1, np.float32), 16000)
+    keys = MemoryKeyStore()
+    keys.set("soniox", "s-key")
+    keys.set("gladia", "g-key")
+    soniox = FakeSttConnector(answer_finish=False)
+    gladia = FakeSttConnector(answer_finish=False)
+    port = _free_port()
+    r, w = os.pipe()
+    stdin = os.fdopen(r, "r", encoding="utf-8")
+    engine = asyncio.create_task(
+        run(
+            port,
+            "t",
+            tmp_path,
+            source_factory=lambda: FakeAudioSource("Fake", [chunk] * 1000, 0.02),
+            stdin=stdin,
+            key_store=keys,
+            settings_store=SettingsStore(tmp_path / "settings.json"),
+            connectors={"soniox": soniox, "gladia": gladia},
+        )
+    )
+    try:
+        async with await _connect(port) as ws:
+            await ws.send('{"type":"audio.start"}')
+            await _next(ws, "stt.state", state="live")
+            await ws.send('{"type":"record.start","label":"switch"}')
+            await _next(ws, "record.state", recording=True)
+            await asyncio.sleep(0.3)
+            await ws.send('{"type":"settings.set","stt_provider":"gladia"}')
+            await _next(ws, "settings.state", stt_provider="gladia")
+            (old,) = soniox.streams
+            await asyncio.wait_for(_until(lambda: old.finished), 5)  # switch under way
+            os.write(w, b"SHUTDOWN\n")
+            started = time.monotonic()
+            saved = await _next(ws, "record.saved")
+            saved_after = time.monotonic() - started
+            await asyncio.wait_for(engine, 5)
+            elapsed = time.monotonic() - started
+    finally:
+        os.close(w)
+        engine.cancel()
+        await asyncio.gather(engine, return_exceptions=True)
+    assert Path(saved["path"]).exists() and saved["seconds"] > 0.2
+    assert saved_after < 0.5  # the recording does not wait for the streams
+    assert elapsed < 1.6
+    assert old.closed
+    assert gladia.connects == 0  # no stream is opened once the exit has begun
+
+
+async def _until(cond) -> None:
+    while not cond():
+        await asyncio.sleep(0.01)

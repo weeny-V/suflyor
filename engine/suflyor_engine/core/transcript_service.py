@@ -98,6 +98,9 @@ class TranscriptService:
         self._connect_timeout_s = connect_timeout_s
         self._send_timeout_s = send_timeout_s
         self._finish_timeout_s = finish_timeout_s
+        # a stop that must be quicker (exit) caps the finish, also one under way
+        self._finish_cap = math.inf
+        self._finishing: asyncio.Timeout | None = None
         self._close_timeout_s = close_timeout_s
         self._assembler = TranscriptAssembler(source)
         self._history: deque[Utterance] = deque(maxlen=HISTORY_SIZE)
@@ -162,11 +165,17 @@ class TranscriptService:
             self._audio.clear()
             self._stop.clear()
             self._partial = None
+            self._finish_cap = math.inf
             self._set_state("connecting", provider)
             self._task = asyncio.create_task(self._run(connect, key, provider))
 
-    async def stop(self) -> None:
-        """Close the stream within 2 s; the unfinished utterance is emitted as final."""
+    async def stop(self, finish_timeout_s: float | None = None) -> None:
+        """Close the stream within 2 s; the unfinished utterance is emitted as final.
+
+        `finish_timeout_s` shortens the wait for the provider's last words, also for
+        a stop already under way (on exit, the shell's deadline comes first)."""
+        if finish_timeout_s is not None:
+            self._hurry(finish_timeout_s)
         async with self._lock:
             task, self._task = self._task, None
             if task is None:
@@ -186,6 +195,15 @@ class TranscriptService:
                 self._buf.clear()
                 self._partial = None
                 self._set_state("off", None)
+
+    def _hurry(self, finish_timeout_s: float) -> None:
+        self._finish_cap = min(self._finish_cap, finish_timeout_s)
+        finishing = self._finishing
+        if finishing is not None and not finishing.expired():
+            when = asyncio.get_running_loop().time() + finish_timeout_s
+            current = finishing.when()
+            if current is None or when < current:
+                finishing.reschedule(when)
 
     def feed(self, pcm16k: np.ndarray, now: float) -> None:
         """16 kHz mono int16 audio that arrived at `now`. Never blocks."""
@@ -338,8 +356,10 @@ class TranscriptService:
         receiver: asyncio.Task[None],
     ) -> None:
         """Send what is buffered, end the stream and collect the last words, bounded."""
+        limit = min(self._finish_timeout_s, self._finish_cap)
         try:
-            async with asyncio.timeout(self._finish_timeout_s):
+            async with asyncio.timeout(limit) as finishing:
+                self._finishing = finishing
                 sender.cancel()  # and wait for it: two sends must never overlap
                 await asyncio.gather(sender, return_exceptions=True)
                 if self._buf:
@@ -349,11 +369,13 @@ class TranscriptService:
                 await stream.finish()
                 await receiver
         except TimeoutError:
-            log.info("stt finish timed out after %.1f s", self._finish_timeout_s)
+            log.info("stt finish timed out (limit %.1f s)", limit)
         except SttError as e:  # best effort: the stream is closed next anyway
             log.info("stt finish failed: %s", self._describe(e))
         except Exception:
             log.exception("stt finish failed unexpectedly")
+        finally:
+            self._finishing = None
 
     async def _send_loop(self, stream: SttStream) -> None:
         while True:

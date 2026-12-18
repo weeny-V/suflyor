@@ -522,6 +522,27 @@ async def test_close_is_bounded():
     assert rig.sink.states[-1] == ("them", "off", None, None)
 
 
+async def test_shorter_stop_cuts_a_finish_in_progress():
+    """Exit right after «Стоп»: the exit's shorter limit also bounds the stop that
+    is already waiting for a provider that never answers."""
+    rig = make(FakeSttConnector(answer_finish=False))
+    await rig.svc.start()
+    stream = await live(rig)
+    first = asyncio.create_task(rig.svc.stop())  # default finish timeout
+    await until(lambda: stream.finished)
+    t = time.perf_counter()
+    await rig.svc.stop(finish_timeout_s=0.2)
+    assert time.perf_counter() - t < FINISH_TIMEOUT_S / 2
+    assert first.done() and stream.closed
+    assert rig.sink.states[-1] == ("them", "off", None, None)
+    # the next session gets the full finish timeout again
+    await rig.svc.start()
+    stream = await live(rig, 2)
+    t = time.perf_counter()
+    await rig.svc.stop()
+    assert time.perf_counter() - t >= FINISH_TIMEOUT_S
+
+
 async def test_stop_gets_last_words_after_finish():
     stream = FakeSttStream(on_finish=[SttUpdate("до конца", "", "ru", 900)])
     rig = make(FakeSttConnector([stream]))

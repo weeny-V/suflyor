@@ -79,6 +79,9 @@ HOST = "127.0.0.1"
 # deliveries to clients share this budget, leaving time to close the sockets
 SHUTDOWN_FLUSH_S = 0.5
 SHUTDOWN_BUDGET_S = 1.9
+# on exit the provider gets less time for its last words: with a hung provider the
+# streams close in ~1.0 s + close timeout, leaving margin below the 2 s kill
+SHUTDOWN_FINISH_S = 1.0
 MIN_FLUSH_S = 0.1
 CHECK_TIMEOUT_S = 10.0
 PROVIDERS = ("soniox", "gladia")
@@ -245,6 +248,7 @@ class EngineServer(AudioSink):
         # «Слушать» is on; changes to it and to the streams are serialized
         self._listening = False
         self._listen_lock = asyncio.Lock()
+        self._closing = False  # shutdown() has begun: nothing opens a stream again
         self.port = 0
 
     # --- AudioSink: every event goes to all clients -------------------
@@ -285,6 +289,8 @@ class EngineServer(AudioSink):
 
     async def _start_listening(self) -> None:
         async with self._listen_lock:
+            if self._closing:
+                return
             self._listening = True
             await self._service.start()
             for transcript in self._transcripts.values():
@@ -302,9 +308,10 @@ class EngineServer(AudioSink):
             if isinstance(result, BaseException):
                 raise result
 
-    async def _stop_transcripts(self) -> None:
+    async def _stop_transcripts(self, finish_timeout_s: float | None = None) -> None:
         results = await asyncio.gather(
-            *(t.stop() for t in self._transcripts.values()), return_exceptions=True
+            *(t.stop(finish_timeout_s) for t in self._transcripts.values()),
+            return_exceptions=True,
         )
         for result in results:
             if isinstance(result, asyncio.CancelledError):
@@ -314,12 +321,22 @@ class EngineServer(AudioSink):
 
     async def _restart_transcripts(self) -> None:
         """The provider changed: close each stream and open it with the new one."""
+
+        async def restart(transcript: TranscriptService) -> None:
+            await transcript.stop()
+            if self._listening:  # shutdown() may have begun meanwhile
+                await transcript.start()
+
         async with self._listen_lock:
             if not self._listening:
                 return
-            for transcript in self._transcripts.values():
-                await transcript.stop()
-                await transcript.start()
+            results = await asyncio.gather(
+                *(restart(t) for t in self._transcripts.values()),
+                return_exceptions=True,
+            )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
     async def _retry_after_key(self, provider: str) -> None:
         """A new key for the current provider revives streams that a key problem ended."""
@@ -388,16 +405,9 @@ class EngineServer(AudioSink):
 
         try:
             key = await asyncio.to_thread(self._keys.get, provider)
-        except Exception as e:
+        except Exception:
             log.exception("cannot read the %s key", provider)
-            reply(
-                _error(
-                    "STT_FAILED",
-                    f"cannot read the key: {type(e).__name__}",
-                    {"provider": provider},
-                )
-            )
-            checked("STT_FAILED")
+            checked("STT_FAILED")  # the answer to the check is the only reply
             return
         if not key:
             checked("STT_NO_KEY")
@@ -468,12 +478,23 @@ class EngineServer(AudioSink):
         """Before closing: close the speech streams, finish an active recording and
         stop capture, then wait (up to flush_s, within the shutdown budget) until
         clients got the resulting transcript/record/state events."""
-        started = self._clock()
-        try:
-            await self._stop_listening()
-        except RecordError:
-            log.exception("could not finish the recording on shutdown")
-        left = SHUTDOWN_BUDGET_S - (self._clock() - started)
+        started = time.monotonic()  # the shell's deadline runs on real time
+        # Not behind _listen_lock: a provider switch may hold it for a while, and the
+        # recording must not wait for that. The streams' own locks keep them single,
+        # and with _listening off no restart reopens one.
+        self._closing = True
+        self._listening = False
+        results = await asyncio.gather(
+            self._stop_transcripts(SHUTDOWN_FINISH_S),
+            self._service.stop(),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, RecordError):
+                log.error("could not finish the recording on shutdown", exc_info=result)
+            elif isinstance(result, BaseException):
+                raise result
+        left = SHUTDOWN_BUDGET_S - (time.monotonic() - started)
         flush_s = min(flush_s, max(MIN_FLUSH_S, left))
         queues = list(self._queues)
         if queues:
