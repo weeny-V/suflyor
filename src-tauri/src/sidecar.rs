@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
-use crate::engine_conn::EngineConn;
+use crate::engine_conn::{EngineConn, SharedConn};
 
 /// Tauri event with payload `"starting" | "ready" | "restarting"`.
 pub const STATUS_EVENT: &str = "engine://status";
@@ -46,9 +46,10 @@ impl EngineProcess {
 }
 
 /// Start the engine and keep it running until [`stop_engine`].
-pub fn spawn_engine(app: AppHandle, conn: EngineConn) {
+/// Needs [`SharedConn`] in the app state.
+pub fn spawn_engine(app: AppHandle) {
     app.manage(EngineProcess::default());
-    tauri::async_runtime::spawn(supervise(app, conn));
+    tauri::async_runtime::spawn(supervise(app));
 }
 
 /// Ask the engine to stop gracefully, kill it after 2 s. On `SHUTDOWN` the engine
@@ -88,18 +89,22 @@ pub fn stop_engine(app: &AppHandle) {
     }
 }
 
-async fn supervise(app: AppHandle, conn: EngineConn) {
+async fn supervise(app: AppHandle) {
     let engine = app.state::<EngineProcess>();
+    let shared = app.state::<SharedConn>();
     let mut attempt = 0;
     emit_status(&app, "starting");
     loop {
         let started = Instant::now();
+        let conn = shared.current();
         if let Err(e) = run_once(&app, &engine, &conn).await {
             log::error!("engine could not start: {e}");
         }
         if engine.is_stopping() {
             break;
         }
+        // renewed right away: UI reconnects during the backoff already get the new one
+        shared.renew();
         if started.elapsed() >= STABLE_RUN {
             attempt = 0;
         }

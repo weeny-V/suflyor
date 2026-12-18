@@ -11,10 +11,9 @@ use tauri::RunEvent;
 use tauri_plugin_log::{Target, TargetKind, TimezoneStrategy};
 use tauri_plugin_window_state::StateFlags;
 
-use crate::engine_conn::EngineConn;
+use crate::engine_conn::{EngineConn, SharedConn};
 
 pub fn run() {
-    let conn = EngineConn::generate();
     tauri::Builder::default()
         .plugin(log_plugin())
         .plugin(
@@ -23,12 +22,12 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_shell::init())
-        .manage(conn.clone())
+        .manage(SharedConn::new(EngineConn::generate()))
         .invoke_handler(tauri::generate_handler![engine_conn::engine_connection])
         .setup(move |app| {
             windows::setup_tray(app)?;
             hotkeys::register(app)?;
-            sidecar::spawn_engine(app.handle().clone(), conn);
+            sidecar::spawn_engine(app.handle().clone());
             Ok(())
         })
         .on_window_event(windows::on_window_event)

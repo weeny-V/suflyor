@@ -64,6 +64,7 @@ class AudioService:
         self._resampler_fmt: tuple[int, int] | None = None
         self._last_frame = 0.0
         self._last_level = float("-inf")
+        self._last_db: float | None = None  # last level sent to the UI
         self._rec_cursor = 0.0  # recording is filled with audio or silence up to here
         self._last_rec_state = 0.0
 
@@ -185,6 +186,9 @@ class AudioService:
         self, debug: str = "no WASAPI loopback device available"
     ) -> None:
         self._sink.error("AUDIO_NO_DEVICE", {}, debug)
+        if self._last_db != FLOOR_DB:  # once, so the meter does not freeze mid-scale
+            self._last_db = FLOOR_DB
+            self._sink.level(FLOOR_DB)
         await asyncio.sleep(self._no_device_retry_s)
 
     def _begin(self, source: AudioSource) -> None:
@@ -226,6 +230,7 @@ class AudioService:
     def _emit_level(self, db: float, now: float) -> None:
         if now - self._last_level >= LEVEL_INTERVAL_S:
             self._last_level = now
+            self._last_db = db
             self._sink.level(db)
 
     def _pad_recording(self, until: float) -> None:

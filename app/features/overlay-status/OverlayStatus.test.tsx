@@ -31,6 +31,41 @@ describe("OverlayStatus", () => {
     expect(send).toHaveBeenLastCalledWith({ type: "record.stop" });
   });
 
+  test("record label is sent with record.start, trimmed", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    const label = screen.getByPlaceholderText("метка, напр. ru-en") as HTMLInputElement;
+    fireEvent.change(label, { target: { value: "  ru-en  " } });
+    fireEvent.click(screen.getByRole("button", { name: "● Запись" }));
+    expect(send).toHaveBeenCalledWith({ type: "record.start", label: "ru-en" });
+    act(() => useEngine.getState().apply({ type: "record.state", recording: true, seconds: 0 }));
+    expect(label.disabled).toBe(true); // fixed for the running recording
+  });
+
+  test("blank record label is omitted", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    fireEvent.change(screen.getByPlaceholderText("метка, напр. ru-en"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "● Запись" }));
+    expect(send).toHaveBeenCalledWith({ type: "record.start" });
+  });
+
+  test("interruption notice shows and clears on the next click", () => {
+    useEngine.setState({ ...open, notice: "recordingInterrupted" });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByText("Движок перезапустился — запись прервана, начни заново.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Слушать" }));
+    expect(screen.queryByText(/Движок перезапустился/)).toBeNull();
+  });
+
+  test("listening interruption notice", () => {
+    useEngine.setState({ ...open, notice: "listeningInterrupted" });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByText("Движок перезапустился — прослушивание остановлено.")).toBeTruthy();
+  });
+
   test("listen button toggles audio.start / audio.stop", () => {
     useEngine.setState({ ...open });
     const send = vi.fn(() => true);

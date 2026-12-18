@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Command } from "../../lib/ws/protocol";
 import { LevelMeter } from "../../ui/LevelMeter";
 import { errorText, strings } from "../../ui/strings";
@@ -9,7 +10,8 @@ function baseName(path: string): string {
 }
 
 export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
-  const { conn, engine, audio, record, error } = useEngine();
+  const { conn, engine, audio, record, error, notice, clearNotice } = useEngine();
+  const [label, setLabel] = useState("");
   const connected = conn === "open";
 
   let status = "";
@@ -19,7 +21,20 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   else if (error) {
     status = errorText[error.code](error.details);
     isError = true;
-  } else if (record.lastSaved) status = strings.saved(baseName(record.lastSaved));
+  } else if (notice) status = strings[notice];
+  else if (record.lastSaved) status = strings.saved(baseName(record.lastSaved));
+
+  // any user action dismisses the after-restart notice
+  const act = (cmd: Command) => {
+    clearNotice();
+    send(cmd);
+  };
+
+  const toggleRecord = () => {
+    if (record.recording) return act({ type: "record.stop" });
+    const trimmed = label.trim();
+    act(trimmed ? { type: "record.start", label: trimmed } : { type: "record.start" });
+  };
 
   return (
     <div className="overlay">
@@ -32,17 +47,23 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
         <button
           type="button"
           disabled={!connected}
-          onClick={() => send({ type: audio.running ? "audio.stop" : "audio.start" })}
+          onClick={() => act({ type: audio.running ? "audio.stop" : "audio.start" })}
         >
           {audio.running ? strings.stop : strings.listen}
         </button>
-        <button
-          type="button"
-          disabled={!connected}
-          onClick={() => send({ type: record.recording ? "record.stop" : "record.start" })}
-        >
+        <button type="button" disabled={!connected} onClick={toggleRecord}>
           {record.recording ? strings.recordStop(record.seconds) : strings.record}
         </button>
+        <input
+          className="label"
+          type="text"
+          value={label}
+          maxLength={40}
+          placeholder={strings.recordLabelPlaceholder}
+          aria-label={strings.recordLabel}
+          disabled={!connected || record.recording}
+          onChange={(e) => setLabel(e.target.value)}
+        />
       </div>
       <div className={isError ? "status error" : "status"} role="status">
         {status}

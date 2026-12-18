@@ -79,6 +79,58 @@ describe("reduce", () => {
     expect(reduce(s, { type: "audio.state", running: false, device: null }).error).toBeNull();
   });
 
+  test("a new recording clears the previous «Сохранено»", () => {
+    const s: EngineView = { ...initialView, record: { recording: false, seconds: 0, lastSaved: "C:\\r\\a.wav" } };
+    expect(reduce(s, { type: "record.state", recording: true, seconds: 0 }).record.lastSaved).toBeNull();
+    expect(reduce(s, { type: "record.state", recording: false, seconds: 0 }).record.lastSaved).toBe("C:\\r\\a.wav");
+  });
+
+  describe("notice after an engine restart", () => {
+    const ready = { type: "engine.ready", version: "0" } as const;
+
+    test("recording interrupted", () => {
+      const s: EngineView = {
+        ...initialView,
+        engine: "ready",
+        audio: { running: true, device: "A", db: -30 },
+        record: { recording: true, seconds: 9, lastSaved: null },
+      };
+      let r = reduce(s, ready);
+      expect(r.notice).toBe("recordingInterrupted");
+      r = reduce(r, { type: "audio.state", running: false, device: null });
+      r = reduce(r, { type: "record.state", recording: false, seconds: 0 });
+      expect(r.notice).toBe("recordingInterrupted"); // the new engine's snapshots keep it
+    });
+
+    test("listening interrupted", () => {
+      const s: EngineView = { ...initialView, engine: "ready", audio: { running: true, device: "A", db: -30 } };
+      expect(reduce(s, ready).notice).toBe("listeningInterrupted");
+    });
+
+    test("nothing was running: no notice", () => {
+      expect(reduce(initialView, ready).notice).toBeNull();
+    });
+
+    test("same engine still running (plain reconnect) clears it at once", () => {
+      const s: EngineView = {
+        ...initialView,
+        engine: "ready",
+        audio: { running: true, device: "A", db: -30 },
+        record: { recording: true, seconds: 9, lastSaved: null },
+      };
+      let r = reduce(s, ready);
+      r = reduce(r, { type: "audio.state", running: true, device: "A" });
+      r = reduce(r, { type: "record.state", recording: true, seconds: 10 });
+      expect(r.notice).toBeNull();
+      expect(r.record).toMatchObject({ recording: true, seconds: 10 });
+    });
+
+    test("record.state recording=true clears a listening notice", () => {
+      const s: EngineView = { ...initialView, notice: "listeningInterrupted" };
+      expect(reduce(s, { type: "record.state", recording: true, seconds: 0 }).notice).toBeNull();
+    });
+  });
+
   test("pong leaves state untouched", () => {
     expect(reduce(initialView, { type: "pong" })).toBe(initialView);
   });
