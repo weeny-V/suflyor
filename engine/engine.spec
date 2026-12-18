@@ -8,7 +8,8 @@ engine_dir = Path(SPECPATH)  # noqa: F821  (SPECPATH is injected by PyInstaller)
 a = Analysis(  # noqa: F821
     [str(engine_dir / "suflyor_engine" / "__main__.py")],
     pathex=[str(engine_dir)],
-    hiddenimports=["pyaudiowpatch", "soxr"],
+    # imported lazily inside functions
+    hiddenimports=["pyaudiowpatch", "soxr", "comtypes", "pycaw.pycaw", "pycaw.constants"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)  # noqa: F821

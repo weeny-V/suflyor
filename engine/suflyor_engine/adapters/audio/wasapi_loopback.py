@@ -3,22 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import numpy as np
 
 from suflyor_engine.adapters.audio.base import AudioChunk, DeviceLost, NoDevice
+from suflyor_engine.adapters.audio.core_audio import default_render_name
+
+log = logging.getLogger(__name__)
 
 BLOCK_S = 0.1
 DEVICE_POLL_S = 2.0
+LOOPBACK_SUFFIX = " [Loopback]"
 
 
-def _default_loopback() -> dict[str, Any]:
+def render_name_of(loopback_name: str) -> str:
+    """PyAudioWPatch names a loopback device "<output device name> [Loopback]"."""
+    return loopback_name.removesuffix(LOOPBACK_SUFFIX)
+
+
+def _default_loopback(pyaudio: Any) -> dict[str, Any]:
     """Info of the loopback twin of the default output device, or NoDevice."""
-    import pyaudiowpatch as pyaudio  # pyright: ignore[reportMissingImports]
-
     try:
         pa = pyaudio.PyAudio()
     except OSError as e:
@@ -31,18 +39,44 @@ def _default_loopback() -> dict[str, Any]:
         pa.terminate()
 
 
+def _import_pyaudio() -> Any:
+    import pyaudiowpatch  # pyright: ignore[reportMissingImports]
+
+    return pyaudiowpatch
+
+
 class WasapiLoopbackSource:
-    def __init__(self, block_s: float = BLOCK_S, poll_s: float = DEVICE_POLL_S) -> None:
-        self._info = _default_loopback()  # raises NoDevice: the factory reports it
+    """Captures the default output device; DeviceLost when it changes or dies.
+
+    Device changes are watched through Windows Core Audio, not PortAudio: while our
+    stream is open PortAudio stays initialized and never re-scans devices.
+    """
+
+    def __init__(
+        self,
+        block_s: float = BLOCK_S,
+        poll_s: float = DEVICE_POLL_S,
+        *,
+        pyaudio_module: Any = None,
+        default_render_name: Callable[[], Awaitable[str | None]] = default_render_name,
+    ) -> None:
+        self._pyaudio = (
+            pyaudio_module if pyaudio_module is not None else _import_pyaudio()
+        )
+        self._default_render_name = default_render_name
+        # a fresh PyAudio here sees the current devices: no other instance is alive
+        self._info = _default_loopback(
+            self._pyaudio
+        )  # raises NoDevice: the factory reports it
         self.device_name: str | None = str(self._info["name"])
         self._block_s = block_s
         self._poll_s = poll_s
         self._pa: Any = None
         self._stream: Any = None
+        self._render_error_logged = False
 
     async def chunks(self) -> AsyncIterator[AudioChunk]:
-        import pyaudiowpatch as pyaudio  # pyright: ignore[reportMissingImports]
-
+        pyaudio = self._pyaudio
         info = self._info
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[AudioChunk] = asyncio.Queue()
@@ -69,8 +103,9 @@ class WasapiLoopbackSource:
             await self.close()
             raise NoDevice(str(e)) from e
 
-        next_check = loop.time() + self._poll_s
         try:
+            watched = await self._watched_render_name()
+            next_check = loop.time() + self._poll_s
             while True:
                 try:
                     yield await asyncio.wait_for(
@@ -80,14 +115,51 @@ class WasapiLoopbackSource:
                     pass
                 if loop.time() >= next_check:
                     next_check = loop.time() + self._poll_s
-                    try:
-                        current = await asyncio.to_thread(_default_loopback)
-                    except NoDevice as e:
-                        raise DeviceLost("default output device disappeared") from e
-                    if current["name"] != info["name"]:
-                        raise DeviceLost(f"default device changed to {current['name']}")
+                    await self._check_device(watched)
         finally:
             await self.close()
+
+    async def _current_render_name(self) -> tuple[bool, str | None]:
+        """(known, name): known is False when Core Audio could not be asked."""
+        try:
+            return True, await self._default_render_name()
+        except Exception:
+            if not self._render_error_logged:
+                self._render_error_logged = True
+                log.warning("cannot read the default output device", exc_info=True)
+            return False, None
+
+    async def _watched_render_name(self) -> str:
+        """The output device name that, once no longer the default, means DeviceLost."""
+        captured = render_name_of(str(self._info["name"]))
+        known, current = await self._current_render_name()
+        if known and current is not None and current != captured:
+            # a naming quirk or a switch in the last few ms: watch what Core Audio
+            # reports now, so a mismatch can never turn into a restart loop
+            log.warning(
+                "default output is %r while capturing %r; watching %r",
+                current,
+                captured,
+                current,
+            )
+            return current
+        return captured
+
+    async def _check_device(self, watched: str) -> None:
+        stream = self._stream
+        try:
+            active = stream is not None and bool(stream.is_active())
+        except OSError:
+            active = False
+        if not active:
+            raise DeviceLost(f"capture stream of {watched} stopped")
+        known, current = await self._current_render_name()
+        if not known:
+            return
+        if current is None:
+            raise DeviceLost("default output device disappeared")
+        if current != watched:
+            raise DeviceLost(f"default device changed to {current}")
 
     async def close(self) -> None:
         stream, pa = self._stream, self._pa
