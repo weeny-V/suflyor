@@ -1,0 +1,32 @@
+[project]
+name = "suflyor-engine"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "websockets>=14",
+  "pydantic>=2.9",
+  "numpy",
+  "soxr",
+  "PyAudioWPatch; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-asyncio",
+  "ruff",
+  "pyright",
+  "datamodel-code-generator",
+  "pyinstaller",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["suflyor_engine"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
