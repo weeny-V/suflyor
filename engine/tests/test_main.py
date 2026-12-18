@@ -250,7 +250,7 @@ async def test_shutdown_after_provider_switch_saves_recording_in_time(tmp_path: 
         os.close(w)
         engine.cancel()
         await asyncio.gather(engine, return_exceptions=True)
-    assert Path(saved["path"]).exists() and saved["seconds"] > 0.2
+    assert Path(saved["path"]).exists() and saved["seconds"] > 0.2  # noqa: ASYNC240 - tiny local check in a test
     assert saved_after < 0.5  # the recording does not wait for the streams
     assert elapsed < 1.6
     assert old.closed
@@ -258,5 +258,5 @@ async def test_shutdown_after_provider_switch_saves_recording_in_time(tmp_path: 
 
 
 async def _until(cond) -> None:
-    while not cond():
+    while not cond():  # noqa: ASYNC110 - polls a plain callable, there is no event to await
         await asyncio.sleep(0.01)
