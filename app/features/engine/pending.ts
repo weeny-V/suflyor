@@ -18,6 +18,11 @@ export function withoutContent(cmd: Command): Command {
   return cmd;
 }
 
+/** Quitting now could lose what the command saves. Files are not meant: they have their own list. */
+export function isSaving({ cmd }: Pending): boolean {
+  return cmd.type !== "keys.check" && cmd.type !== "models.refresh" && cmd.type !== "profiles.add_file";
+}
+
 const CLAIMED_BY_COMMANDS = /^(PROFILE|FILE|SETTINGS|KEY|LLM)_/;
 
 /** An `error` event about a command of the main window; the others are about the call. */

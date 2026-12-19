@@ -12,15 +12,16 @@ export type Editing = {
   edits: Partial<Draft>;
   /** On its way to the engine. It counts as saved until the engine refuses it. */
   sent: Draft | null;
-  /** A creation without a good answer: the profile may be there all the same. */
-  unsure: { draft: Draft; before: string[] } | null;
+  /** Creations without a good answer: the profile may appear all the same. `before`: the
+   * profiles known when it was sent. */
+  unsure: { draft: Draft; before: string[] }[];
 };
 
 /** Outside the components: a save goes on when the user leaves the editor, and if it fails
  * the text must still be there. The keys are made by `editingKey`. */
 export const useEditing = create<{ items: Record<string, Editing> }>()(() => ({ items: {} }));
 
-const nothing = (id: string | null): Editing => ({ id, edits: {}, sent: null, unsure: null });
+const nothing = (id: string | null): Editing => ({ id, edits: {}, sent: null, unsure: [] });
 const all = () => useEditing.getState().items;
 const put = (key: string, editing: Editing) => useEditing.setState({ items: { ...all(), [key]: editing } });
 const remove = (key: string) =>
@@ -74,12 +75,31 @@ export function forgetEditing(profileId: string): void {
   for (const [key, e] of Object.entries(all())) if (e.id === profileId) remove(key);
 }
 
-/** The profile that a creation without an answer has made after all. */
-function madeAfterAll({ unsure }: Editing, profiles: Profile[]): string | null {
-  if (!unsure) return null;
-  const made = profiles.find((p) => !unsure.before.includes(p.id) && sameFields(toDraft(p), unsure.draft));
-  return made?.id ?? null;
+/** The edits that are not in the draft which the engine has saved. */
+function editsSince(saved: Draft, edits: Partial<Draft>): Partial<Draft> {
+  return Object.fromEntries(Object.entries(edits).filter(([k, v]) => v !== saved[k as keyof Draft]));
 }
+
+/** A creation without an answer has made its profile after all: from now on the text belongs
+ * to that one, and «Новый профиль» is free for another. */
+function settle(key: string): void {
+  const now = all()[key];
+  if (!now || now.sent) return;
+  const taken = Object.values(all()).map((e) => e.id);
+  const unknown = useEngine.getState().profiles.items.filter((p) => !taken.includes(p.id));
+  for (const { draft, before } of [...now.unsure].reverse()) {
+    const made = unknown.find((p) => !before.includes(p.id) && sameFields(toDraft(p), draft));
+    if (made) {
+      put(key, { ...nothing(made.id), edits: editsSince(draft, now.edits) });
+      return;
+    }
+  }
+}
+
+// At once, not at the next save: the user may start another profile before that.
+useEngine.subscribe((now, before) => {
+  if (now.profiles !== before.profiles) Object.keys(all()).forEach(settle);
+});
 
 /** Saves the draft, also if the editor is closed meanwhile. `profileId` is null for a new
  * profile. Gives the id of the profile, or null if it was not saved. */
@@ -91,22 +111,18 @@ export async function saveDraft(
 ): Promise<string | null> {
   const profiles = useEngine.getState().profiles.items;
   const was = all()[key] ?? nothing(profileId);
-  const target = profileId ?? madeAfterAll(was, profiles);
   // a new profile has no other copy of its fields than the edits
   put(key, { ...was, id: profileId, sent: draft, edits: profileId === null ? draft : was.edits });
-  const outcome = await request(send, { type: "profiles.save", id: target, ...toFields(draft) });
+  const outcome = await request(send, { type: "profiles.save", id: profileId, ...toFields(draft) });
 
   const now = all()[key];
   if (!outcome.ok) {
-    const unsure = target === null ? { draft, before: profiles.map((p) => p.id) } : was.unsure;
-    if (now) put(key, { ...now, sent: null, unsure });
+    const attempt = { draft, before: profiles.map((p) => p.id) };
+    if (now) put(key, { ...now, sent: null, unsure: profileId === null ? [...now.unsure, attempt] : [] });
+    settle(key);
     return null;
   }
-  const id = target ?? outcome.profileId ?? null;
-  if (now) {
-    // what has been typed since stays
-    const later = Object.entries(now.edits).filter(([k, v]) => v !== draft[k as keyof Draft]);
-    put(key, { id, edits: Object.fromEntries(later), sent: null, unsure: null });
-  }
+  const id = profileId ?? outcome.profileId ?? null;
+  if (now) put(key, { ...nothing(id), edits: editsSince(draft, now.edits) }); // what was typed since stays
   return id;
 }

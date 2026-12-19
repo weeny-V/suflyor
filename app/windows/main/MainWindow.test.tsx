@@ -155,17 +155,127 @@ describe("around them", () => {
     expect(quitApp).toHaveBeenCalledTimes(1);
   });
 
-  test("a profile that is being saved is not unsaved, one whose save has failed is", async () => {
+  describe("quitting while something is being saved", () => {
+    const error = (code: "PROFILE_SAVE_FAILED") =>
+      act(async () => useEngine.getState().apply({ type: "error", code, debug: "" }));
+    const saved = { id: "p", name: "Экзамен", note: "", mode: "all" as const, names: [], answer_model: null };
+    const arrives = () =>
+      act(async () =>
+        useEngine.getState().apply({
+          type: "profiles.state",
+          items: [{ ...saved, files: [], tokens: 0 }],
+          active_id: null,
+        }),
+      );
+    const saveAndQuit = () => {
+      open();
+      fireEvent.click(button("Новый профиль"));
+      fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Экзамен" } });
+      fireEvent.click(button("Сохранить"));
+      fireEvent.click(button("Выйти из Суфлёра"));
+    };
+
+    test("waits for it, and says so", async () => {
+      saveAndQuit();
+      expect(quitApp).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      fireEvent.click(button("Сохраняю и выхожу…")); // once is enough
+      await arrives();
+      expect(quitApp).toHaveBeenCalledTimes(1);
+    });
+
+    test("a setting counts too, a check of a key does not", async () => {
+      open();
+      fireEvent.click(tab("Настройки"));
+      fireEvent.click(screen.getByRole("radio", { name: "Маленькое" }));
+      fireEvent.click(button("Выйти из Суфлёра"));
+      expect(quitApp).not.toHaveBeenCalled();
+      await act(async () => settings("gladia"));
+      expect(quitApp).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getAllByRole("button", { name: "Проверить ключ" })[0]);
+      fireEvent.click(button("Выйти из Суфлёра"));
+      expect(quitApp).toHaveBeenCalledTimes(2);
+    });
+
+    test("asks if it fails", async () => {
+      saveAndQuit();
+      await error("PROFILE_SAVE_FAILED");
+      expect(quitApp).not.toHaveBeenCalled();
+      expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");
+      fireEvent.click(button("Остаться"));
+      fireEvent.click(button("← К списку профилей"));
+      fireEvent.click(button("Остаться"));
+      expect(button("Выйти из Суфлёра")).toBeTruthy();
+    });
+
+    test("a save that has failed after the editor was left is asked about from the list", async () => {
+      open();
+      fireEvent.click(button("Новый профиль"));
+      fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Экзамен" } });
+      fireEvent.click(button("Сохранить"));
+      fireEvent.click(button("← К списку профилей"));
+      await error("PROFILE_SAVE_FAILED");
+      fireEvent.click(button("Выйти из Суфлёра"));
+      expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");
+      expect(quitApp).not.toHaveBeenCalled();
+    });
+
+    test("asks if it takes long", async () => {
+      vi.useFakeTimers();
+      try {
+        saveAndQuit();
+        await act(async () => vi.advanceTimersByTime(2999));
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        await act(async () => vi.advanceTimersByTime(1));
+        expect(screen.getByRole("alertdialog").textContent).toContain("Изменения ещё сохраняются");
+        expect(quitApp).not.toHaveBeenCalled();
+        await arrives(); // too late to quit by itself: the user has been asked
+        expect(quitApp).not.toHaveBeenCalled();
+        fireEvent.click(button("Выйти"));
+        expect(quitApp).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("giving up one text does not give up the other, which is being saved", async () => {
+      saveAndQuit();
+      cleanup();
+      setup();
+      fireEvent.click(button("Новый профиль"));
+      fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Черновик" } });
+      fireEvent.click(button("Выйти из Суфлёра"));
+      fireEvent.click(button("Выйти без сохранения"));
+      expect(quitApp).not.toHaveBeenCalled();
+      await arrives();
+      expect(quitApp).toHaveBeenCalled();
+    });
+
+    test("what is typed while it waits is asked about", async () => {
+      saveAndQuit();
+      fireEvent.change(screen.getByLabelText("Заметка для ответов"), { target: { value: "ещё" } });
+      await arrives();
+      expect(quitApp).not.toHaveBeenCalled();
+      expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");
+    });
+  });
+
+  test("quitting with unsaved text and files on their way names both", async () => {
     open();
+    const row = { id: 1, profileId: "p", name: "a.pdf", state: "waiting" as const };
+    act(() => useUploads.setState({ items: [row] }));
     fireEvent.click(button("Новый профиль"));
     fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Экзамен" } });
+    const both = "Есть несохранённые изменения, и файлы ещё добавляются. Если выйти, они пропадут.";
+    fireEvent.click(button("Выйти из Суфлёра"));
+    expect(screen.getByRole("alertdialog", { name: both })).toBeTruthy();
+    fireEvent.click(button("Остаться"));
+    // a save waits in the engine behind the files: it would be lost with them
     fireEvent.click(button("Сохранить"));
     fireEvent.click(button("Выйти из Суфлёра"));
-    expect(quitApp).toHaveBeenCalledTimes(1);
-    fireEvent.click(button("← К списку профилей"));
-    await act(async () => useEngine.getState().apply({ type: "error", code: "PROFILE_SAVE_FAILED", debug: "" }));
-    fireEvent.click(button("Выйти из Суфлёра")); // from the list, and still
-    expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");
+    expect(screen.getByRole("alertdialog", { name: both })).toBeTruthy();
+    expect(quitApp).not.toHaveBeenCalled();
+    fireEvent.click(button("Выйти"));
     expect(quitApp).toHaveBeenCalledTimes(1);
   });
 

@@ -408,6 +408,57 @@ describe("a save on its way", () => {
     expect(field("Название").value).toBe("");
   });
 
+  test("a profile created during a lost connection is not overwritten by the next new one", async () => {
+    const send = setup();
+    create("X");
+    back();
+    await reconnect([profile("x", { name: "X" })]);
+    fireEvent.click(button("Новый профиль"));
+    expect(field("Название").value).toBe("");
+    type("Название", "Y");
+    fireEvent.click(button("Сохранить"));
+    expect(last(send)).toMatchObject({ id: null, name: "Y" });
+  });
+
+  test("a profile created during a lost connection is found at once, in the editor still open", async () => {
+    const send = setup();
+    create("X");
+    await reconnect([profile("x", { name: "X" })]);
+    expect(screen.getByRole("heading", { name: "Профиль" })).toBeTruthy();
+    expect(screen.getByText(/ещё не выбран/)).toBeTruthy();
+    expect(button("Добавить файлы").disabled).toBe(false);
+    back(); // nothing is unsaved
+    expect(button("Изменить: X")).toBeTruthy();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  test("what was typed offline after it was sent stays, and «Сохранить» pressed offline changes nothing", async () => {
+    const send = setup();
+    create("X");
+    await act(async () => useEngine.getState().setConn("closed"));
+    type("Заметка для ответов", "дописал");
+    send.mockReturnValueOnce(false);
+    fireEvent.click(button("Сохранить"));
+    await act(async () => useEngine.getState().setConn("open"));
+    await profilesState([profile("x", { name: "X" })]);
+    expect(field("Заметка для ответов").value).toBe("дописал");
+    back();
+    expect(screen.getByRole("alertdialog")).toBeTruthy(); // the note is not saved
+    fireEvent.click(button("Остаться"));
+    fireEvent.click(button("Сохранить"));
+    expect(last(send)).toMatchObject({ id: "x", name: "X", note: "дописал" });
+  });
+
+  test("a profile that another editor has made is not taken", async () => {
+    resetStores([A]);
+    const send = setup();
+    create("X");
+    await reconnect([A, profile("z", { name: "Другой" })]);
+    expect(screen.getByRole("heading", { name: "Новый профиль" })).toBeTruthy();
+    fireEvent.click(button("Сохранить"));
+    expect(last(send)).toMatchObject({ id: null, name: "X" });
+  });
+
   test("created, but the connection was lost: the second «Сохранить» makes no duplicate", async () => {
     resetStores([A]);
     const send = setup();

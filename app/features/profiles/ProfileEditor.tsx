@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Profile, ProfileMode } from "../../lib/ws/protocol";
 import { Confirm } from "../../ui/Confirm";
@@ -45,10 +45,12 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave 
   if (profile && profile !== known) setKnown(profile);
   const [tried, setTried] = useState(false);
   const [savedOnce, setSavedOnce] = useState(false);
-  const [created, setCreated] = useState(false);
+  const [openedAs] = useState(id);
   const [asking, setAsking] = useState<"unsaved" | "uploading" | null>(null);
   const uploading = useUploads((s) => isUploading(s.items.filter((u) => u.profileId === id)));
 
+  // also by a save whose answer was lost with the connection
+  const created = id !== null && id !== openedAs;
   const gone = id !== null && !profile;
   const saving = editing.sent !== null;
   const draft = { ...originalOf(editing, known), ...editing.edits };
@@ -68,6 +70,16 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave 
     if (outcome.ok && !wizard) createdNote.current?.focus(); // its button is gone
   };
 
+  const selected = useRef<string | null>(null);
+  const selectFirst = (chosen: string) => {
+    if (selected.current === chosen) return;
+    selected.current = chosen;
+    void select(chosen);
+  };
+  useEffect(() => {
+    if (wizard && created) selectFirst(id);
+  });
+
   const save = async () => {
     setTried(true);
     const found = findProblems(draft);
@@ -80,10 +92,7 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave 
     const saved = await saveDraft(send, key, isNew ? null : id, draft);
     if (saved === null) return;
     setSavedOnce(true);
-    if (isNew) {
-      setCreated(true);
-      if (wizard) void select(saved);
-    }
+    if (isNew && wizard) selectFirst(saved); // the wizard may be closed by now
   };
 
   const leave = () => {

@@ -416,6 +416,18 @@ describe("Claude and the first profile", () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
+  test("the first profile is selected also if its answer was lost with the connection", async () => {
+    const { send } = step3();
+    fireEvent.click(button("Пропустить"));
+    fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Экзамен" } });
+    fireEvent.click(button("Сохранить"));
+    await act(async () => useEngine.getState().setConn("closed"));
+    await act(async () => useEngine.getState().setConn("open"));
+    await act(async () => useEngine.getState().apply({ type: "profiles.state", items: [profile], active_id: null }));
+    expect(send).toHaveBeenLastCalledWith({ type: "profiles.select", id: "p1" });
+    expect(send.mock.calls.filter(([c]) => c.type === "profiles.select")).toHaveLength(1);
+  });
+
   test("each step takes the focus, so the keyboard goes on from its beginning", () => {
     step3();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Добавь ключ Claude" }));

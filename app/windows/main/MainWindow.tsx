@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { isSaving } from "../../features/engine/pending";
 import type { Send } from "../../features/engine/request";
 import { useEngine } from "../../features/engine/store";
 import { useUnsaved } from "../../features/profiles/editing";
@@ -12,6 +13,7 @@ import { quitApp } from "../../lib/tauri/engine";
 import { Confirm } from "../../ui/Confirm";
 import { actionErrorText, strings } from "../../ui/strings";
 import { Tabs } from "../../ui/Tabs";
+import { WaitButton } from "../../ui/WaitButton";
 import "./main.css";
 
 function Hotkeys() {
@@ -35,30 +37,75 @@ function Hotkeys() {
   );
 }
 
-/** «Выйти из Суфлёра»; asks first if something typed or some file would be lost. */
+const quitQuestions = {
+  unsaved: { question: strings.unsavedAsk, yes: strings.unsavedLeave },
+  uploading: { question: strings.uploadingQuitAsk, yes: strings.uploadingQuit },
+  both: { question: strings.unsavedAndUploadingAsk, yes: strings.uploadingQuit },
+  saving: { question: strings.savingQuitAsk, yes: strings.uploadingQuit },
+};
+
+/** How long quitting waits for what is being saved before it asks. */
+const QUIT_WAIT_MS = 3000;
+
+/** «Выйти из Суфлёра»; asks first if something typed or some file would be lost. The engine
+ * has only a moment to finish when it is stopped, so a save on its way is waited for. */
 function Quit() {
   const unsaved = useUnsaved();
   const uploading = useUploads((s) => isUploading(s.items));
-  const [asking, setAsking] = useState<"unsaved" | "uploading" | null>(null);
-  const askOrQuit = () => {
-    if (unsaved) setAsking("unsaved");
-    else if (uploading) setAsking("uploading");
-    else void quitApp();
+  const { saving, failed } = useEngine(
+    useShallow((s) => ({ saving: s.pending.some(isSaving), failed: s.actionError !== null })),
+  );
+  const [step, setStep] = useState<"waiting" | keyof typeof quitQuestions | null>(null);
+  const [gaveUp, setGaveUp] = useState(false); // the user does not need the unsaved text
+  const button = useRef<HTMLButtonElement>(null);
+
+  const next = (textIsLost: boolean): typeof step => {
+    // the engine takes a save only after the files that were sent before it
+    if (uploading) return textIsLost || saving ? "both" : "uploading";
+    if (textIsLost) return "unsaved";
+    return saving ? "waiting" : null;
   };
+  const start = () => {
+    const first = next(unsaved);
+    setGaveUp(false);
+    setStep(first);
+    if (first === null) void quitApp();
+  };
+  const confirm = () => {
+    if (step === "unsaved" && saving) {
+      setGaveUp(true);
+      setStep("waiting");
+      button.current?.focus();
+    } else void quitApp();
+  };
+
+  const waiting = step === "waiting" && saving;
+  const saved = step === "waiting" && !saving;
+  const question = saved ? next(failed || (unsaved && !gaveUp)) : null;
+  if (question) setStep(question);
+  useEffect(() => {
+    if (saved) void quitApp(); // with a question the step is another one by now
+  }, [saved]);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setStep("saving"), QUIT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+
   return (
     <footer>
-      {asking && (
+      {step !== null && step !== "waiting" && (
         <Confirm
-          question={asking === "unsaved" ? strings.unsavedAsk : strings.uploadingQuitAsk}
-          yes={asking === "unsaved" ? strings.unsavedLeave : strings.uploadingQuit}
+          key={step}
+          {...quitQuestions[step]}
           no={strings.unsavedStay}
-          onConfirm={() => void quitApp()}
-          onCancel={() => setAsking(null)}
+          onConfirm={confirm}
+          onCancel={() => setStep(null)}
         />
       )}
-      <button type="button" onClick={askOrQuit}>
-        {strings.quit}
-      </button>
+      <WaitButton ref={button} waiting={waiting} onClick={start}>
+        {waiting ? strings.savingAndQuitting : strings.quit}
+      </WaitButton>
     </footer>
   );
 }
