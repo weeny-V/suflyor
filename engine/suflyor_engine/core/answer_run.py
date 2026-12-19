@@ -22,7 +22,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
+from suflyor_engine.core.answer_errors import ERROR_CODES, drop_frames, log_crash
 from suflyor_engine.core.answer_format import AnswerOrigin, AnswerParser, AnswerPart
 from suflyor_engine.core.answer_prompt import build_prompt
 from suflyor_engine.core.llm_types import (
@@ -159,6 +159,7 @@ class CardRun(ABC):
         self._log("failed" if before == "failed" else "cancelled")
         if before == "writing" and self.task is not None:
             self.task.cancel()
+            self.task = None  # it holds this run and, in a traceback, what was sent
 
     async def _ask(
         self,
@@ -178,6 +179,8 @@ class CardRun(ABC):
             except Exception as e:  # a bug must not leave a card that never ends
                 log_crash(what, e)
                 error = LlmError("failed", type(e).__name__)
+                drop_frames(e)
+            drop_frames(error)
             log.warning("%s id=%d error: %s", what, self.id, error)
             if repeated or not error.retryable or not may_repeat():
                 return error

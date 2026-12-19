@@ -1,10 +1,13 @@
 """Tasks on the screen among the answers to what is said."""
 
 import asyncio
+import gc
 import logging
 import random
 import re
-from collections.abc import Callable
+import weakref
+from collections.abc import Callable, Iterator
+from contextlib import aclosing
 from dataclasses import replace
 from typing import Any
 
@@ -29,14 +32,15 @@ from answer_rig import (
     verdict,
 )
 
-from suflyor_engine.adapters.llm.fake import AnswerStep
+from suflyor_engine.adapters.llm.fake import AnswerStep, FakeLlm
 from suflyor_engine.core.answer_service import (
     CLOSE_TIMEOUT_S,
     ERROR_CODES,
     HISTORY_SIZE,
     AnswerService,
 )
-from suflyor_engine.core.llm_types import LlmError
+from suflyor_engine.core.llm_types import ImagePart, LlmError
+from suflyor_engine.core.screen_run import START_LIMIT_S
 from suflyor_engine.core.screen_types import ScreenError, ScreenRect
 
 RECT = ScreenRect(0, 0, 800, 600)
@@ -419,6 +423,89 @@ async def test_failing_sink_does_not_stop_the_task(make: MakeRig) -> None:
     rig.sink.broken = True
     await solve(rig)
     await until(lambda: rig.svc.history[0].state == "done")
+
+
+# --- the picture is not kept ------------------------------------------------
+
+
+@pytest.fixture
+def no_gc() -> Iterator[None]:
+    gc.collect()
+    gc.disable()
+    yield
+    gc.enable()
+
+
+class SdkLikeLlm(FakeLlm):
+    """Fails as the real client does: on the way from an error of the SDK, which is
+    still held by a frame that it has passed."""
+
+    async def answer(self, key, model, prompt, thorough=False):
+        async with aclosing(super().answer(key, model, prompt, thorough)) as reply:
+            try:
+                async for item in reply:
+                    yield item
+            except LlmError as e:
+                kind, of_the_sdk = e.kind, RuntimeError("from the SDK")
+                try:
+                    raise of_the_sdk
+                except RuntimeError:
+                    raise LlmError(kind) from None
+
+
+@pytest.mark.parametrize("llm", [FakeLlm, SdkLikeLlm])
+@pytest.mark.parametrize(
+    ("how", "state"),
+    [
+        ("done", "done"),
+        ("start cut by its limit", "done"),
+        ("start failed", "done"),
+        ("start crashed", "done"),
+        ("solution repeated", "done"),
+        ("solution failed", "failed"),
+        ("solution crashed", "failed"),
+        ("start cancelled", None),
+        ("solution cancelled", None),
+        ("pause cancelled", None),
+    ],
+)
+async def test_picture_is_gone_once_the_task_is_over(
+    make: MakeRig, no_gc: None, how: str, state: str | None, llm: type[FakeLlm]
+) -> None:
+    """At once, not when the garbage collector finds it: it is the user's screen."""
+    hang = asyncio.Event()
+    scripts: dict[str, list[list[AnswerStep]]] = {
+        "done": [[START], [SOLUTION]],
+        "start cut by its limit": [["Так", hang], [SOLUTION]],
+        "start failed": [[LlmError("refused")], [SOLUTION]],
+        "start crashed": [[RuntimeError("boom")], [SOLUTION]],
+        "solution repeated": [[START], [LlmError("network")], [SOLUTION]],
+        "solution failed": [[START], [LlmError("refused")]],
+        "solution crashed": [[START], [RuntimeError("boom")]],
+        "start cancelled": [["Так", hang]],
+        "solution cancelled": [[START], ["= 1\n", hang]],
+        "pause cancelled": [[START], [LlmError("network")]],
+    }
+    rig = make(scripts.pop(how), llm=llm)
+    scripts.clear()  # an exception would keep the frames it has passed
+    image = ImagePart("image/png", b"PICTURE")
+    picture = weakref.ref(image)
+    rig.grabber.result = image
+    del image
+    await solve(rig)
+    await settle()
+    if state is None:
+        assert rig.svc.history[0].state == "writing"
+        await rig.start()
+        await settle()
+    else:
+        await rig.clock.advance(START_LIMIT_S)
+        assert rig.svc.history[0].state == state
+    # the fakes keep what they are given and what they give
+    rig.grabber.result = IMAGE
+    for call in rig.llm.calls:
+        call.prompt = None
+    assert picture() is None
 
 
 # --- any order of events ----------------------------------------------------

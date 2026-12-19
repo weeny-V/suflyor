@@ -166,15 +166,16 @@ class ScreenRun(CardRun):
         try:
             async with asyncio.timeout(None) as limit:
 
-                async def expire() -> None:
+                async def expire(limit: asyncio.Timeout) -> None:
                     await self._sleep(START_LIMIT_S)
                     limit.reschedule(asyncio.get_running_loop().time())
 
-                timer = asyncio.create_task(expire())
+                timer = asyncio.create_task(expire(limit))
                 try:
                     await start
                 finally:
                     timer.cancel()
+                    del limit, timer  # both lead to this task: it would hold itself
         except TimeoutError:
             log.warning("screen id=%d: the start was cut by its limit", self.id)
 
