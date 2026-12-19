@@ -40,6 +40,23 @@ _NUMBER_START = re.compile(r"\d{1,2}[.)]?")  # may still become "1. "
 _NUMBER_MARK = re.compile(r"\d{1,2}[.)] ")
 
 
+def read_sources(line: str) -> list[AnswerOrigin]:
+    """What the text after "@@" names, each once; anything else in it is skipped."""
+    origins: list[AnswerOrigin] = []
+    for token in re.split(r"[,\s]+", line.strip().lower()):
+        if token == "general":
+            origin: AnswerOrigin = ("general", None)
+        elif token == "template":
+            origin = ("template", None)
+        elif token.isascii() and token.isdigit() and int(token) >= 1:
+            origin = ("file", int(token))
+        else:
+            continue
+        if origin not in origins:
+            origins.append(origin)
+    return origins
+
+
 class AnswerParser:
     def __init__(self) -> None:
         # intro: no bullet yet; bullets: some seen; body: the spoken text; done: after "@@"
@@ -58,6 +75,11 @@ class AnswerParser:
         self._gap = False  # bullets or the separator came after body text
         self._sources: list[AnswerOrigin] = []
         self._out: list[Piece] = []
+
+    @property
+    def separated(self) -> bool:
+        """The line "---" has come."""
+        return self._separated
 
     def feed(self, chunk: str) -> list[Piece]:
         self._out = []
@@ -160,7 +182,7 @@ class AnswerParser:
         """A line ended while it was still not understood: blank, a lone mark, "---" or "@@"."""
         s = self._line.strip()
         if self._kind == "marker":
-            self._read_sources(s[2:])
+            self._sources = read_sources(s[2:])
             self._phase = "done"
         elif s == "---" and not self._separated:
             self._separate()
@@ -238,16 +260,3 @@ class AnswerParser:
             self._out[-1] = (part, self._out[-1][1] + text)
         else:
             self._out.append((part, text))
-
-    def _read_sources(self, rest: str) -> None:
-        for token in re.split(r"[,\s]+", rest.strip().lower()):
-            if token == "general":
-                origin: AnswerOrigin = ("general", None)
-            elif token == "template":
-                origin = ("template", None)
-            elif token.isascii() and token.isdigit() and int(token) >= 1:
-                origin = ("file", int(token))
-            else:
-                continue
-            if origin not in self._sources:
-                self._sources.append(origin)

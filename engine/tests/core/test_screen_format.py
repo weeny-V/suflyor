@@ -1,0 +1,269 @@
+import pytest
+
+from suflyor_engine.core.screen_format import ScreenParser, ScreenPiece
+
+CODE = (
+    "def two_sum(nums, target):\n"
+    "    seen = {}\n"
+    "\n"
+    "    for i, n in enumerate(nums):\n"
+    "        if target - n in seen:\n"
+    "            return [seen[target - n], i]\n"
+    "        seen[n] = i"
+)
+FULL = (
+    "= Словарь за один проход, O(n)\n"
+    "- Идём по списку **один раз**\n"
+    "- Запоминаем, где видели число\n"
+    f"```python\n{CODE}\n```\n"
+    "---\n"
+    "Хотя нет, тут проще так. Идём один раз и помним, что видели.\n\nПолучается O(n).\n"
+    "@@ 1,3\n"
+)
+TRICKY_CODE = "---\n- x\n* y\n1. z\n@@ 1\n= 1\n@@ -1,3 +1,4 @@\n`a`\n``\n```js\n    ```"
+TRICKY = f"= ok\n- step\n```diff\n{TRICKY_CODE}\n```\n---\nSpoken\n@@ general"
+PHYSICS = (
+    "= v ≈ 9,9 м/с\n- v² = 2gh\n- v = √(2 · 9,8 · 5)\n---\nСкорость около десяти.\n"
+    "@@ general\n"
+)
+PREFACE = "\nSure, here it is:\n\n= B) 42\n- a\n---\nIt is B.\n@@ 2"
+CODE_FIRST = "```\nx = 1\n```\n= done\n- one\n- two\n---\nSpoken\n@@ 1\n"
+TWO_BLOCKS = (
+    "= r\n- a\n```sql\nselect 1;\n\n```\nAnd the test:\n~\n```python\n\n  x = 1\n```\n"
+    "---\nSpoken\n```\ny\n```\nmore\n"
+)
+DASHES_AROUND_CODE = "= r\n- a\n---\n```\nx\n```\n---\nSpoken\n---\nmore\n@@ 1"
+AFTER_SOURCES = "= r\n---\nSpoken\n@@ 1\nOne more thing.\n```\nx\n```\n@@ 2, 1\n"
+INDENTED = "= r\n- a\n  ```python\n  if x:\n      y()\n z\n  ```\n---\nSpoken"
+LONG_FENCE = "= r\n````md\n```\ninside\n```\n````\n---\nSpoken"
+UNCLOSED = "= r\n- a\n```python\nx = 1\n---\n- y\n  "
+INLINE = "= r\n---\n`x` and ``y``\n```z``` is text\n` \n= 5 too\n@x\n"
+ANSWERS = [
+    FULL,
+    TRICKY,
+    PHYSICS,
+    PREFACE,
+    CODE_FIRST,
+    TWO_BLOCKS,
+    DASHES_AROUND_CODE,
+    AFTER_SOURCES,
+    INDENTED,
+    LONG_FENCE,
+    UNCLOSED,
+    INLINE,
+]
+
+
+def parse(chunks: list[str]) -> tuple[dict[str, str], tuple]:
+    """The parts that have text, and the sources."""
+    p = ScreenParser()
+    pieces: list[ScreenPiece] = []
+    for c in chunks:
+        pieces += p.feed(c)
+    tail, sources = p.finish()
+    out: dict[str, str] = {}
+    for part, text in pieces + tail:
+        assert text != ""
+        out[part] = out.get(part, "") + text
+    return out, sources
+
+
+def test_full_answer_with_code():
+    out, sources = parse([FULL])
+    assert out == {
+        "result": "Словарь за один проход, O(n)",
+        "bullets": "Идём по списку **один раз**\nЗапоминаем, где видели число",
+        "code": CODE,
+        "body": "Хотя нет, тут проще так. Идём один раз и помним, что видели.\n\n"
+        "Получается O(n).",
+    }
+    assert sources == (("file", 1), ("file", 3))
+
+
+def test_no_code():
+    assert parse([PHYSICS]) == (
+        {
+            "result": "v ≈ 9,9 м/с",
+            "bullets": "v² = 2gh\nv = √(2 · 9,8 · 5)",
+            "body": "Скорость около десяти.",
+        },
+        (("general", None),),
+    )
+
+
+def test_markers_inside_code_are_code():
+    out, sources = parse([TRICKY])
+    assert out == {
+        "result": "ok",
+        "bullets": "step",
+        "code": TRICKY_CODE,
+        "body": "Spoken",
+    }
+    assert sources == (("general", None),)
+
+
+@pytest.mark.parametrize("text", ANSWERS)
+def test_any_chunking_gives_the_same(text):
+    whole = parse([text])
+    assert parse(list(text)) == whole
+    for i in range(len(text) + 1):
+        assert parse([text[:i], text[i:]]) == whole, (text[:i], text[i:])
+
+
+@pytest.mark.parametrize("text", ANSWERS)
+def test_windows_line_breaks_give_the_same(text):
+    crlf = text.replace("\n", "\r\n")
+    assert parse([crlf]) == parse([text])
+    assert parse(list(crlf)) == parse([text])
+
+
+@pytest.mark.parametrize("text", ANSWERS)
+def test_shown_text_only_grows(text):
+    """Cut anywhere, the answer is the beginning of the whole one: nothing shown has
+    to be taken back, and nothing that came is missing but a marker or a language."""
+    whole, _ = parse([text])
+    for i in range(len(text)):
+        for part, shown in parse([text[:i]])[0].items():
+            assert whole.get(part, "").startswith(shown), text[:i]
+
+
+def test_fence_split_across_chunks_never_leaks():
+    p = ScreenParser()
+    assert p.feed("= r\n`") == [("result", "r")]
+    assert p.feed("`") == []
+    assert p.feed("`") == []
+    assert p.feed("pyth") == []
+    assert p.feed("on\n") == []
+    assert p.feed("x = 1\n") == [("code", "x = 1")]
+    assert p.feed("``") == []
+    assert p.feed("`") == []
+    assert p.feed("\n--") == []
+    assert p.feed("-\nSpoken") == [("body", "Spoken")]
+
+
+def test_result_and_source_marks_split_across_chunks_never_leak():
+    p = ScreenParser()
+    assert p.feed("=") == []
+    assert p.feed(" ") == []
+    assert p.feed("42\n-") == [("result", "42")]
+    assert p.feed(" a\n---\nSpoken\n@") == [("bullets", "a"), ("body", "Spoken")]
+    assert p.feed("@") == []
+    assert p.feed(" 1") == []
+    assert p.finish() == ([], (("file", 1),))
+
+
+def test_text_is_shown_as_early_as_possible():
+    p = ScreenParser()
+    assert p.feed("= v") == [("result", "v")]
+    assert p.feed(" ≈ 9") == [("result", " ≈ 9")]
+    assert p.feed("\n- fi") == [("bullets", "fi")]
+    assert p.feed("rst\n```\n    re") == [("bullets", "rst"), ("code", "    re")]
+    assert p.feed("turn\n`a") == [("code", "turn\n`a")]
+    assert p.feed("\n```\n---\n`b") == [("body", "`b")]
+    assert p.feed("\n```c```") == [("body", "\n```c```")]
+
+
+@pytest.mark.parametrize("tail", ["", "\n", "\n`", "\n``", "\n  "])
+def test_unclosed_code_is_kept(tail):
+    out, sources = parse(["= r\n```python\nx = 1\n---\n- y" + tail])
+    assert out == {"result": "r", "code": "x = 1\n---\n- y"}
+    assert sources == ()
+
+
+def test_closing_fence_without_a_line_break_at_the_end():
+    assert parse(["```\nx\n```"])[0] == {"code": "x"}
+
+
+@pytest.mark.parametrize("tail", ["=", "`", "``", "```", "```pyth", "@", "-", "--"])
+def test_unfinished_marker_at_the_end_is_dropped(tail):
+    assert parse(["= r\n- a\n" + tail])[0] == {"result": "r", "bullets": "a"}
+
+
+@pytest.mark.parametrize("name", ["", "python", " c++", "C#", "objective-c ", "a/b.py"])
+def test_language_name_after_the_fence_is_dropped(name):
+    assert parse([f"```{name}\nx\n```\n"])[0] == {"code": "x"}
+
+
+def test_code_on_the_line_of_the_fence_is_kept():
+    assert parse(["```print(1)\nx\n```\n"])[0] == {"code": "print(1)\nx"}
+
+
+def test_text_without_markers_is_body():
+    out, sources = parse(["Just a plain answer.", " Two sentences."])
+    assert out == {"body": "Just a plain answer. Two sentences."}
+    assert sources == ()
+
+
+def test_preface_and_blank_lines_before_the_result():
+    assert parse([PREFACE]) == (
+        {"body": "Sure, here it is:\nIt is B.", "result": "B) 42", "bullets": "a"},
+        (("file", 2),),
+    )
+
+
+def test_fence_before_the_steps():
+    assert parse([CODE_FIRST])[0] == {
+        "code": "x = 1",
+        "result": "done",
+        "bullets": "one\ntwo",
+        "body": "Spoken",
+    }
+
+
+def test_two_code_blocks_are_kept_apart():
+    assert parse([TWO_BLOCKS])[0] == {
+        "result": "r",
+        "bullets": "a",
+        "code": "select 1;\n\n  x = 1\n\ny",
+        "body": "And the test:\n~\nSpoken\nmore",
+    }
+
+
+def test_separators_around_the_code_are_not_shown():
+    assert parse([DASHES_AROUND_CODE])[0] == {
+        "result": "r",
+        "bullets": "a",
+        "code": "x",
+        "body": "Spoken\n---\nmore",
+    }
+
+
+def test_text_after_the_source_line_is_kept():
+    assert parse([AFTER_SOURCES]) == (
+        {"result": "r", "body": "Spoken\nOne more thing.", "code": "x"},
+        (("file", 1), ("file", 2)),
+    )
+
+
+def test_indented_block_loses_only_the_indent_of_its_fence():
+    assert parse([INDENTED])[0]["code"] == "if x:\n    y()\nz"
+
+
+def test_longer_fence_holds_shorter_ones():
+    assert parse([LONG_FENCE])[0]["code"] == "```\ninside\n```"
+
+
+def test_backticks_and_equals_in_the_spoken_text_are_text():
+    assert parse([INLINE])[0] == {
+        "result": "r",
+        "body": "`x` and ``y``\n```z``` is text\n` \n= 5 too\n@x",
+    }
+
+
+def test_result_lines():
+    assert parse(["=42\n"])[0] == {"result": "42"}
+    assert parse(["  =   a  b  \n= c\n- d\n"])[0] == {
+        "result": "a  b\nc",
+        "bullets": "d",
+    }
+    assert parse(["=\n- a\n"])[0] == {"bullets": "a"}
+    assert parse(["== x\n=> y\n"])[0] == {"body": "== x\n=> y"}
+    # the separator is missing: a formula in the spoken text is not a second result
+    assert parse(["= a\n- b\nSo v is\n= 5\n"])[0]["body"] == "So v is\n= 5"
+    # the result came late
+    assert parse(["So\n- b\nthen\n= 5\n"])[0]["result"] == "5"
+
+
+def test_nothing_at_all():
+    assert parse([]) == ({}, ())
+    assert parse(["\n \n"]) == ({}, ())
