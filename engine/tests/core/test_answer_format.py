@@ -25,7 +25,15 @@ EN = (
     "I have five years of Python experience --- mostly backend. I led a team of six.\n"
     "@@ general"
 )
-ANSWERS = [RU, UK, EN]
+INTRO = "Конечно, вот ответ:\n- Опыт: **5 лет**\n- Команда: **6 человек**\n---\nЯ пять лет в Python.\n@@ 1\n"
+TITLE = "**Опыт** кратко\n- Пять лет\n---\nПять лет опыта.\n@@ general"
+NO_DASHES = "Sure, here it is:\n---\nI have five years.\n---\n@@ 2\n"
+NUMBERED = (
+    "1. Один\n2) Два\n10. **Десять**\n---\nТекст.\n- не пункт\n---\nЕщё.\n@@ 1,2\n"
+)
+LATE_TEXT = "- a\nSpoken line\n- not a bullet\n---\nmore\n@@ template\n"
+TRAILING_DASHES = "- a\n---\nBody\n---\n@@ 1\n"
+ANSWERS = [RU, UK, EN, INTRO, TITLE, NO_DASHES, NUMBERED, LATE_TEXT, TRAILING_DASHES]
 
 
 def parse(chunks: list[str]) -> tuple[dict[str, str], tuple]:
@@ -133,9 +141,63 @@ def test_empty_bullets_and_blank_lines_are_skipped():
     assert out == {"bullets": "one\ntwo", "body": "Body"}
 
 
-def test_held_lone_dash_is_flushed_by_finish():
-    out, _ = parse(["- a\n---\nBody\n-"])
-    assert out["body"] == "Body\n-"
+@pytest.mark.parametrize("tail", ["@", "-", "--", "---"])
+def test_unfinished_marker_at_the_end_is_dropped(tail):
+    out, _ = parse(["- a\n---\nBody\n" + tail])
+    assert out == {"bullets": "a", "body": "Body"}
+
+
+def test_intro_is_body_then_bullets_then_spoken_text():
+    out, sources = parse([INTRO])
+    assert out["bullets"] == "Опыт: **5 лет**\nКоманда: **6 человек**"
+    assert out["body"] == "Конечно, вот ответ:\nЯ пять лет в Python."
+    assert sources == (("file", 1),)
+
+
+def test_intro_is_shown_at_once():
+    p = AnswerParser()
+    assert p.feed("Sure") == [("body", "Sure")]
+    assert p.feed(", here") == [("body", ", here")]
+
+
+def test_bold_title_line_before_bullets():
+    out, _ = parse([TITLE])
+    assert out == {"bullets": "Пять лет", "body": "**Опыт** кратко\nПять лет опыта."}
+
+
+def test_separator_is_never_shown_even_without_bullets():
+    out, sources = parse([NO_DASHES])
+    assert out == {"bullets": "", "body": "Sure, here it is:\nI have five years."}
+    assert sources == (("file", 2),)
+
+
+def test_first_dashes_line_is_the_separator_after_late_text():
+    out, _ = parse([LATE_TEXT])
+    assert out == {"bullets": "a", "body": "Spoken line\n- not a bullet\nmore"}
+
+
+def test_bullet_marks_after_the_separator_stay_text():
+    out, _ = parse(["- a\n---\nSpoken\n- not a bullet\n1. nor this\n@@ 1\n"])
+    assert out == {"bullets": "a", "body": "Spoken\n- not a bullet\n1. nor this"}
+
+
+def test_numbered_bullets():
+    out, sources = parse([NUMBERED])
+    assert out["bullets"] == "Один\nДва\n**Десять**"
+    assert out["body"] == "Текст.\n- не пункт\n---\nЕщё."
+    assert sources == (("file", 1), ("file", 2))
+
+
+def test_number_at_text_start_is_not_a_bullet():
+    out, _ = parse(["2024 was good. 3) not a mark\n- a\n"])
+    assert out == {"bullets": "a", "body": "2024 was good. 3) not a mark"}
+
+
+def test_second_dashes_line_in_body_is_shown_only_if_text_follows():
+    assert parse(["- a\n---\nBody\n---\nMore\n@@ 1\n"])[0]["body"] == "Body\n---\nMore"
+    assert parse(["- a\n---\nBody\n---\n@@ 1\n"])[0]["body"] == "Body"
+    assert parse(["- a\n---\nBody\n---\n"])[0]["body"] == "Body"
+    assert parse(["- a\n---\nBody\n---\n\n---"])[0]["body"] == "Body"
 
 
 def test_text_is_shown_as_early_as_possible():

@@ -111,3 +111,24 @@ def test_speech_in_documents_cannot_close_the_document_tag():
     text = stable_text(build_prompt(a, [], [utt("q")]))
     assert text.count("</document>") == 1
     assert text.count("<note>") == 0
+
+
+def test_empty_text_parts_are_skipped():
+    a = active(
+        [
+            (
+                "a.txt",
+                (
+                    TextPart(""),
+                    TextPart("  \n"),
+                    TextPart("real"),
+                    ImagePart("image/png", b"1"),
+                ),
+                None,
+            )
+        ]
+    )
+    prompt = build_prompt(a, [], [utt("q")])
+    assert all(not isinstance(p, TextPart) or p.text.strip() for p in prompt.stable)
+    assert "real" in stable_text(prompt)
+    assert any(isinstance(p, ImagePart) for p in prompt.stable)

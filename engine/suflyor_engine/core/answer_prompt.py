@@ -42,7 +42,10 @@ def _stable(active: ActiveProfile | None) -> tuple[ContentPart, ...]:
         name = _esc(doc.name).replace('"', "&quot;")
         parts.append(TextPart(f'<document index="{n}" name="{name}">\n'))
         for p in doc.parts:
-            parts.append(p if isinstance(p, ImagePart) else TextPart(_esc(p.text)))
+            if isinstance(p, ImagePart):
+                parts.append(p)
+            elif p.text.strip():  # the API rejects empty text blocks
+                parts.append(TextPart(_esc(p.text)))
         parts.append(TextPart("\n</document>\n"))
     if active.profile.note.strip():
         parts.append(TextPart(f"<note>{_esc(active.profile.note.strip())}</note>"))
