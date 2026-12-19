@@ -41,12 +41,14 @@ test.each([
 );
 
 test("text that arrives later never changes the sentences before the last one", () => {
-  const full = "Процесс — это программа. У неё своя память. **Потоки** легче, т. е. дешевле. Вот так.";
+  const full =
+    "Процесс — это программа. У неё своя память. **Потоки** легче, т. е. дешевле. Вот так. " +
+    "Занимает ок. 100 мс. Это мало. Wait 5 sec. Then retry.";
   let before: string[] = [];
   for (let n = 1; n <= full.length; n++) {
     const now = splitSentences(full.slice(0, n));
     expect(now.slice(0, before.length - 1)).toEqual(before.slice(0, -1));
     before = now;
   }
-  expect(before).toHaveLength(4);
+  expect(before).toHaveLength(8);
 });

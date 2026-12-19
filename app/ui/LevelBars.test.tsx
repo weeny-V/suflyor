@@ -1,6 +1,9 @@
-import { render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
 import { LevelBars } from "./LevelBars";
+import { LevelMeter } from "./LevelMeter";
+
+afterEach(cleanup);
 
 test("lights as many of the five bars as the sound is loud", () => {
   const lit = (db: number) => {
@@ -14,5 +17,10 @@ test("lights as many of the five bars as the sound is loud", () => {
 
 test("says the level like the wide meter does", () => {
   render(<LevelBars db={-30.4} />);
-  expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("-30");
+  expect(screen.getByRole("meter", { name: "Громкость звука" }).getAttribute("aria-valuenow")).toBe("-30");
+});
+
+test("the wide meter says what it measures", () => {
+  render(<LevelMeter db={-30.4} />);
+  expect(screen.getByRole("meter", { name: "Громкость звука" }).getAttribute("aria-valuenow")).toBe("-30");
 });

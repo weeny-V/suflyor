@@ -50,15 +50,17 @@ export function MainWindow({ send }: { send: Send }) {
   const quit = useQuit();
   const idPrefix = useId();
 
-  // the sections share one scrolling page: each of them, and each step, begins at its top
+  // the sections share one scrolling page: each of them, and each step, begins at its top, and
+  // so does the section after the wizard (it may be the one that was chosen all along)
   const page = useRef<HTMLDivElement>(null);
+  const closed = wizard === "closed";
   useLayoutEffect(() => {
     if (page.current) page.current.scrollTop = 0;
-  }, [section, step]);
+  }, [section, step, closed]);
 
   let rail, keys, content;
   if (!loaded) content = <p>{strings.connecting}</p>;
-  else if (wizard !== "closed") {
+  else if (!closed) {
     rail = <WizardSteps step={step} />;
     content = (
       <FirstRun send={send} step={step} onStep={setStep} onPin={() => setWizard("pinned")} onDone={closeWizard} />

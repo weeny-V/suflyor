@@ -131,8 +131,11 @@ describe("wizard or tabs", () => {
     keys(false, true, true);
     apply({ type: "keys.checked", provider: "gladia", ok: true });
     fireEvent.click(button("Дальше"));
+    const page = document.querySelector(".page")!;
+    page.scrollTop = 300;
     fireEvent.click(button("Пропустить")); // the first profile
     expect(tab("Профили").getAttribute("aria-selected")).toBe("true");
+    expect(page.scrollTop).toBe(0);
   });
 });
 
@@ -193,6 +196,8 @@ describe("around them", () => {
     const stops = screen.getAllByRole("button");
     const names = ["Распознавание (Gladia): ключ ещё не проверен", "Ответы (Claude): ключ ещё не проверен"];
     expect(stops.slice(0, 4)).toEqual([...names, "Выйти из Суфлёра", "Новый профиль"].map(button));
+    // the order in the page is the order of Tab only while nobody changes it
+    expect([tab("Профили"), ...stops].filter((stop) => stop.tabIndex !== 0)).toEqual([]);
     const order = tab("Профили").compareDocumentPosition(stops[0]);
     expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

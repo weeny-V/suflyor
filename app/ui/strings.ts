@@ -255,6 +255,7 @@ export const strings = {
   stateListening: "Слушаю",
   stateIdle: "Не слушаю",
   noDevice: "Устройство не определено",
+  levelLabel: "Громкость звука",
   listen: "Слушать",
   stop: "Стоп",
   record: "Запись",
