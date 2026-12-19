@@ -15,11 +15,17 @@ It ends as a card (`_confirm`), as `skipped` (`_skip`) or is dropped without a w
 Cards. `_cards` are the shown runs, the newest last. A card is written to its end
 whatever is said next; only a card that replaces it, `start` and `aclose` cancel it.
 
+Tasks on the screen. `solve_screen` puts a `ScreenRun` among the cards; at most one of
+them is being written: a new one replaces it, finished ones stay. They have nothing to
+do with phrases: no question continues such a card, and `answer_last` does not see it.
+
 Modes. off <-> listening, then closed. Phrases are judged only while listening;
-`answer_last` works while off as well.
+`answer_last` and `solve_screen` work while off as well.
 
 The block (`ModelAccess.blocked`: no key, no money...). While it is set there is no
-candidate and no request, except one answer per `answer_last`.
+candidate and no request, except one answer per `answer_last` and one task per
+`solve_screen`. An unavailable model is a block only for what uses it: the model of the
+screen does not block the answers, nor theirs the screen.
 
 Late results. A dropped candidate or run is cancelled at once, but a request that does
 not stop may still deliver something: the check compares itself with `_candidate`, and
@@ -43,6 +49,7 @@ from suflyor_engine.core.answer_run import (
     AnswerRecord,
     AnswerRun,
     AnswerSink,
+    CardRun,
     WaitingSince,
     tell,
 )
@@ -59,6 +66,8 @@ from suflyor_engine.core.question_detector import (
     unchecked_question,
     worth_speculating,
 )
+from suflyor_engine.core.screen_run import ScreenRun
+from suflyor_engine.core.screen_types import ScreenGrabber, ScreenRect
 from suflyor_engine.core.stt_types import KeyStore, Source
 from suflyor_engine.core.transcript import Utterance
 
@@ -108,8 +117,11 @@ class AnswerService:
         sink: AnswerSink,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        *,
+        grabber: ScreenGrabber,
     ) -> None:
         self._llm = llm
+        self._grabber = grabber
         self._config = config
         self._sink = sink
         self._clock = clock
@@ -124,7 +136,7 @@ class AnswerService:
         self._closed: tuple[Utterance, ...] = ()
         self._them_spoke_at = 0.0  # last partial or final of the other side
         self._candidate: _Candidate | None = None
-        self._cards: list[AnswerRun] = []
+        self._cards: list[CardRun] = []
         self._next_id = 1  # never starts over: the UI knows old cards by their ids
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -219,7 +231,7 @@ class AnswerService:
             verdict = cand.incomplete or unchecked_question(cand.question)
             self._confirm(cand, verdict, forced=True)
             return True
-        card = self._cards[-1] if self._cards else None
+        card = self._last_answer()
         if card is not None and question[-1] not in card.question:
             card = None
         if card is not None and card.phase == "writing":
@@ -237,11 +249,45 @@ class AnswerService:
         )
         return True
 
+    def solve_screen(self, rect: ScreenRect) -> None:
+        """Take a picture of the screen and solve the task in it, in a card of its own."""
+        if self._mode == "closed":
+            return
+        config = self._config()
+        run = ScreenRun(
+            self._next_id,
+            rect,
+            config.screen_model,
+            config.active,
+            self._sink,
+            self._clock,
+            self._sleep,
+        )
+        self._next_id += 1
+        unfinished = next(
+            (
+                card
+                for card in self._cards
+                if isinstance(card, ScreenRun) and card.phase == "writing"
+            ),
+            None,
+        )
+        self._put(run, unfinished)
+        run.show(unfinished.id if unfinished else None)
+        run.task = self._spawn(
+            self._solve(
+                run,
+                list(self._conversation),
+                self._access.epoch,
+                self._access.blocked,
+            )
+        )
+
     # --- the candidate ------------------------------------------------
 
     def _judge_open(self, latency_ms: int) -> None:
         now = self._clock()
-        last = self._cards[-1] if self._cards else None
+        last = self._last_answer()
         if last is not None and now - last.shown_at > CONTINUES_WITHIN_S:
             last = None
         cand = _Candidate(
@@ -372,6 +418,12 @@ class AnswerService:
 
     # --- answers ------------------------------------------------------
 
+    def _last_answer(self) -> AnswerRun | None:
+        """The last card that answers what was said."""
+        return next(
+            (c for c in reversed(self._cards) if isinstance(c, AnswerRun)), None
+        )
+
     def _launch(
         self, question: tuple[Utterance, ...], waiting: WaitingSince
     ) -> AnswerRun:
@@ -414,9 +466,7 @@ class AnswerService:
         epoch: int,
         block: str | None,
     ) -> None:
-        """`block` is the one in force at the launch. If it was about money and the
-        answer works, the balance has been topped up. Other blocks stay: an answer
-        does not show that the detector's model is fine."""
+        """`block` is the one in force at the launch."""
 
         def new_block() -> str | None:
             now = self._access.blocked
@@ -427,13 +477,51 @@ class AnswerService:
         )
         if error is not None:
             self._access.block_on(error, epoch)
-        elif (
+        elif self._shows_new_balance(run, epoch, block):
+            await self._renew_access(just_answered=True)
+
+    async def _solve(
+        self, run: ScreenRun, context: list[Utterance], epoch: int, block: str | None
+    ) -> None:
+        """The same as `_write` for a task on the screen, which has its own model."""
+        of_a_model = ERROR_CODES["bad_model"]
+
+        def new_block() -> str | None:
+            now = self._access.blocked
+            return now if now not in (block, of_a_model) else None
+
+        error = await run.solve(
+            self._llm, self._grabber, self._access.get_key, context, new_block
+        )
+        if error is not None:
+            if error.kind != "bad_model":
+                self._access.block_on(error, epoch)
+        elif self._shows_new_balance(run, epoch, block):
+            await self._renew_access()
+
+    def _shows_new_balance(self, run: CardRun, epoch: int, block: str | None) -> bool:
+        """If the block at the launch was about money and the request has worked, the
+        balance has been topped up. Other blocks stay: an answer does not show that the
+        detector's model is fine."""
+        shows = (
             run.phase == "done"
             and epoch == self._access.epoch
             and block == self._access.blocked == ERROR_CODES["no_balance"]
-        ):
+        )
+        if shows:
             log.info("answers unblocked: the balance was topped up")
-            await self._renew_access(just_answered=True)
+        return shows
+
+    def _put(self, run: CardRun, replaced: CardRun | None) -> None:
+        """Into the list of cards, instead of `replaced`."""
+        if replaced is not None:
+            replaced.cancel()
+            if replaced in self._cards:  # tasks on the screen may have pushed it out
+                self._cards.remove(replaced)
+        self._cards.append(run)
+        for old in self._cards[:-HISTORY_SIZE]:
+            old.cancel()
+        del self._cards[:-HISTORY_SIZE]
 
     def _show(
         self,
@@ -445,13 +533,7 @@ class AnswerService:
         replaces: AnswerRun | None,
         detect_ms: int | None = None,
     ) -> None:
-        if replaces is not None:
-            replaces.cancel()
-            self._cards.remove(replaces)
-        self._cards.append(run)
-        for old in self._cards[:-HISTORY_SIZE]:
-            old.cancel()
-        del self._cards[:-HISTORY_SIZE]
+        self._put(run, replaces)
         run.show(
             title,
             lang,

@@ -39,6 +39,7 @@ from suflyor_engine.core.answer_errors import log_crash
 from suflyor_engine.core.audio_service import AudioService, AudioSink
 from suflyor_engine.core.llm_types import LlmClient
 from suflyor_engine.core.recorder import RecordError
+from suflyor_engine.core.screen_types import ScreenGrabber
 from suflyor_engine.core.stt_types import (
     KeyStore,
     Source,
@@ -193,6 +194,7 @@ class EngineServer(AudioSink):
         checkers: Mapping[str, KeyCheck],
         llm: LlmClient,
         profiles: ProfileStore,
+        grabber: ScreenGrabber,
         clock: Callable[[], float] = time.monotonic,
         check_timeout_s: float = CHECK_TIMEOUT_S,
         send_timeout_s: float = SEND_TIMEOUT_S,
@@ -231,6 +233,7 @@ class EngineServer(AudioSink):
             lambda: self._settings,
             lambda: self._profiles.active,
             self.broadcast,
+            grabber,
             clock,
         )
         self._relays: dict[Source, _TranscriptRelay] = {}

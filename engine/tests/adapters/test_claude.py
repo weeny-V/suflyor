@@ -1234,13 +1234,33 @@ async def test_key_and_texts_not_in_logs(
         "PHRASE-TEXT",
         "VERDICT-TEXT",
         "SERVER-MESSAGE",
+        "THINKING-TEXT",
+        "PICTURE-OF-THE-SCREEN",
+        base64.b64encode(b"PICTURE-OF-THE-SCREEN").decode(),
     )
     await collect(streaming([START, *text_block("ANSWER-TEXT"), *ending()]).client)
     verdict = classified('{"kind": "VERDICT-TEXT"}').client
     await verdict.classify(KEY, HAIKU, "DETECT-TEXT", "PHRASE-TEXT", SCHEMA)
     await replying(message()).client.warm_up(KEY, SONNET, PROMPT)
+    picture = ImagePart("image/png", b"PICTURE-OF-THE-SCREEN")
+    task = replace(PROMPT, images=(picture,))
+    thoughts = block(
+        0,
+        {"type": "thinking", "thinking": "", "signature": ""},
+        {"type": "thinking_delta", "thinking": "THINKING-TEXT"},
+    )
+    words = text_block("ANSWER-TEXT", index=1)
+    solved = streaming([START, *thoughts, *words, *ending()])
+    await collect(solved.client, prompt=task, thorough=True)
+    cut = streaming([START, *thoughts, ("error", error_body("overloaded_error"))])
+    with pytest.raises(LlmError) as unsolved:
+        await collect(cut.client, prompt=task, thorough=True)
+    encoded = base64.b64encode(picture.data).decode()
+    for api in (solved, cut):  # they were really there
+        assert encoded in api.requests[0].content.decode()
 
     errors = [
+        unsolved.value,
         await failure(replying(error_body("invalid_request_error"), 400).client),
         await failure(
             streaming([START, ("error", error_body("overloaded_error"))]).client

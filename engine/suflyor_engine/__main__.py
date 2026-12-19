@@ -17,6 +17,7 @@ from suflyor_engine import paths
 from suflyor_engine.adapters.audio.base import AudioSource
 from suflyor_engine.adapters.audio.wasapi_loopback import WasapiLoopbackSource
 from suflyor_engine.adapters.llm.claude import ClaudeClient
+from suflyor_engine.adapters.screen.grab import PillowGrabber
 from suflyor_engine.adapters.storage.keys import KeyringKeyStore
 from suflyor_engine.adapters.storage.profiles import ProfileStore
 from suflyor_engine.adapters.storage.settings import SettingsStore
@@ -25,6 +26,7 @@ from suflyor_engine.adapters.stt.soniox import check_soniox_key, connect_soniox
 from suflyor_engine.core.audio_service import AudioService, AudioSink
 from suflyor_engine.core.llm_types import LlmClient
 from suflyor_engine.core.recorder import WavRecorder
+from suflyor_engine.core.screen_types import ScreenGrabber
 from suflyor_engine.core.stt_types import KeyStore
 from suflyor_engine.server.app import EngineServer, KeyCheck, SttConnector
 
@@ -79,9 +81,10 @@ async def run(
     checkers: Mapping[str, KeyCheck] | None = None,
     llm: LlmClient | None = None,
     profiles: ProfileStore | None = None,
+    grabber: ScreenGrabber | None = None,
 ) -> None:
     """Serve until SHUTDOWN/EOF on stdin. The keyword arguments replace the real
-    Credential Manager, data folder and providers (tests)."""
+    Credential Manager, data folder, providers and screen (tests)."""
 
     def factory(sink: AudioSink) -> AudioService:
         return AudioService(source_factory, sink, WavRecorder(recordings))
@@ -104,6 +107,7 @@ async def run(
         else {"soniox": check_soniox_key, "gladia": check_gladia_key},
         llm=llm if llm is not None else ClaudeClient(),
         profiles=profiles,
+        grabber=grabber if grabber is not None else PillowGrabber(),
     )
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()

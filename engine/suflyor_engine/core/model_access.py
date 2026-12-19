@@ -22,7 +22,12 @@ from typing import Any
 
 from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
 from suflyor_engine.core.answer_prompt import build_prompt
-from suflyor_engine.core.llm_types import LlmClient, LlmError, LlmModel
+from suflyor_engine.core.llm_types import (
+    DEFAULT_MODELS,
+    LlmClient,
+    LlmError,
+    LlmModel,
+)
 from suflyor_engine.core.profile import ActiveProfile, Mode
 from suflyor_engine.core.question_detector import DetectorInput, detect
 from suflyor_engine.core.stt_types import KeyStore
@@ -41,6 +46,7 @@ class AnswerConfig:
     answer_model: LlmModel
     detector_model: LlmModel
     active: ActiveProfile | None
+    screen_model: LlmModel = DEFAULT_MODELS[0]  # for tasks on the screen
 
     @property
     def mode(self) -> Mode:

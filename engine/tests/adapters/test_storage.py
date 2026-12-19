@@ -191,11 +191,19 @@ def test_settings_old_file_loads_with_defaults(tmp_path: Path):
     )
 
 
+def test_settings_without_screen_model_use_sonnet(tmp_path: Path):
+    """A file saved before stage 4; the model of the answers does not matter."""
+    path = tmp_path / "settings.json"
+    path.write_text('{"answer_model": "claude-haiku-5-5"}', encoding="utf-8")
+    assert SettingsStore(path).load().screen_model == "claude-sonnet-5-5"
+
+
 def test_settings_stage3_roundtrip(tmp_path: Path):
     store = SettingsStore(tmp_path / "settings.json")
     settings = Settings(
         answer_model="claude-opus-5-5",
         detector_model="claude-sonnet-5-5",
+        screen_model="claude-opus-5-5",
         overlay_size="large",
         active_profile="0" * 32,
     )
@@ -214,6 +222,8 @@ def test_settings_stage3_roundtrip(tmp_path: Path):
         {"active_profile": 1},
         {"answer_model": "\ud800"},  # cannot be sent to the clients
         {"detector_model": "x\udc00"},
+        {"screen_model": 5},
+        {"screen_model": "\ud800"},
         {"active_profile": "\ud800"},
     ],
 )

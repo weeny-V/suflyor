@@ -16,8 +16,7 @@ from typing import Any, Literal
 
 from suflyor_engine.adapters.storage.settings import Settings
 from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
-from suflyor_engine.core.answer_format import AnswerPart
-from suflyor_engine.core.answer_run import AnswerSource
+from suflyor_engine.core.answer_run import AnswerSource, CardPart
 from suflyor_engine.core.answer_service import AnswerConfig, AnswerService, AnswerSink
 from suflyor_engine.core.llm_types import (
     DEFAULT_MODELS,
@@ -28,6 +27,7 @@ from suflyor_engine.core.llm_types import (
 from suflyor_engine.core.model_access import read_key
 from suflyor_engine.core.profile import ActiveProfile
 from suflyor_engine.core.question_detector import AnswerLangCode, SkipReasonCode
+from suflyor_engine.core.screen_types import ScreenGrabber
 from suflyor_engine.core.stt_types import KeyStore
 from suflyor_engine.server.events import Send
 from suflyor_engine.server.protocol_models import (
@@ -88,7 +88,22 @@ class AnswerRelay(AnswerSink):
             )
         )
 
-    def delta(self, id: int, part: AnswerPart, text: str) -> None:
+    def screen_started(self, id: int, replaces: int | None) -> None:
+        self._broadcast(
+            AnswerStartedEvent.model_validate(
+                {
+                    "type": "answer.started",
+                    "id": id,
+                    "utterance_ids": [],
+                    "question": "",
+                    "lang": "other",
+                    "forced": False,
+                    "replaces": replaces,
+                }
+            )
+        )
+
+    def delta(self, id: int, part: CardPart, text: str) -> None:
         self._broadcast(
             AnswerDeltaEvent.model_validate(
                 {"type": "answer.delta", "id": id, "part": part, "text": text}
@@ -146,6 +161,7 @@ class AnswersController:
         settings: Callable[[], Settings],
         active: Callable[[], ActiveProfile | None],
         broadcast: Send,
+        grabber: ScreenGrabber,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._llm = llm
@@ -159,7 +175,7 @@ class AnswersController:
         self._background: set[asyncio.Task[None]] = set()
         self._closed = False
         self.service = AnswerService(
-            llm, keys, self._config, AnswerRelay(broadcast), clock
+            llm, keys, self._config, AnswerRelay(broadcast), clock, grabber=grabber
         )
 
     def snapshot(self) -> tuple[AnswersStateEvent, AnswerHistoryEvent]:
@@ -288,6 +304,8 @@ class AnswersController:
             or _DEFAULT[Settings.answer_model],
             detector_model=detector,
             active=active,
+            screen_model=self._model(settings.screen_model)
+            or _DEFAULT[Settings.screen_model],
         )
 
     # --- start and exit -----------------------------------------------

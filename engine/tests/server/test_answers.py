@@ -520,7 +520,12 @@ async def test_broken_llm_client_does_not_hold_the_exit(stt):
             await asyncio.Event().wait()
 
     answers = AnswersController(
-        Stuck(), stt.keys, lambda: Settings(), lambda: None, lambda e: None
+        Stuck(),
+        stt.keys,
+        lambda: Settings(),
+        lambda: None,
+        lambda e: None,
+        stt.grabber,
     )
     await asyncio.wait_for(answers.aclose(), 1)
     answers.service.final(Utterance("them", 1, QUESTION, "en", 0, 1), 0)  # ignored

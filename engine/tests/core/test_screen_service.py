@@ -1,0 +1,549 @@
+"""Tasks on the screen among the answers to what is said."""
+
+import asyncio
+import logging
+import random
+import re
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+
+import pytest
+from answer_rig import (
+    ANSWER,
+    IMAGE,
+    KEY,
+    OPUS,
+    QUESTION,
+    QUESTION_2,
+    SKIP,
+    SONNET,
+    CheckedSink,
+    Clock,
+    MakeRig,
+    Rig,
+    StubbornLlm,
+    profile,
+    settle,
+    until,
+    verdict,
+)
+
+from suflyor_engine.adapters.llm.fake import AnswerStep
+from suflyor_engine.core.answer_service import (
+    CLOSE_TIMEOUT_S,
+    ERROR_CODES,
+    HISTORY_SIZE,
+    AnswerService,
+)
+from suflyor_engine.core.llm_types import LlmError
+from suflyor_engine.core.screen_types import ScreenError, ScreenRect
+
+RECT = ScreenRect(0, 0, 800, 600)
+START = "Начну с энергии."
+SOLUTION = "= 10\n---\nЗначит, десять.\n@@ general"
+
+
+def warm_ups(rig: Rig) -> int:
+    return len(rig.llm.calls_to("warm_up"))
+
+
+async def solve(rig: Rig) -> int:
+    """Take a picture and let it get as far as it can without time passing; returns
+    the id of its card."""
+    sent = len(rig.llm.calls)
+    rig.svc.solve_screen(RECT)
+    id = rig.sink.of("screen_started")[-1][0]
+    # the first request of a rig reads the key in a thread
+    await until(
+        lambda: len(rig.llm.calls) > sent or id in [f[0] for f in rig.sink.of("failed")]
+    )
+    return id
+
+
+# --- one task ---------------------------------------------------------------
+
+
+async def test_works_while_off(make: MakeRig) -> None:
+    rig = make([[START], [SOLUTION]])
+    rig.config = replace(rig.config, active=profile("cv.pdf"))
+    rig.svc.solve_screen(RECT)
+    assert rig.sink.of("screen_started") == [(1, None)]  # at once
+    await until(lambda: bool(rig.sink.of("done")))
+    assert rig.grabber.rects == [RECT]
+    assert [c.model for c in rig.answers] == [OPUS, OPUS]  # its own, not SONNET
+    assert {c.key for c in rig.answers} == {KEY}
+    [card] = rig.svc.history
+    assert (card.kind, card.start, card.result, card.state) == (
+        "screen",
+        START,
+        "10",
+        "done",
+    )
+    assert rig.sink.of("state") == []
+
+
+async def test_conversation_is_the_context(make: MakeRig) -> None:
+    rig = make([[ANSWER], [START], [SOLUTION]])
+    await rig.start()
+    await rig.say(QUESTION)
+    await rig.say("секунду", "me")
+    await solve(rig)
+    for n in (-1, -2):
+        assert f"them: {QUESTION}\nme: секунду" in rig.volatile(n)
+
+
+async def test_profile_changed_in_the_middle_applies_to_the_next_task(
+    make: MakeRig,
+) -> None:
+    go = asyncio.Event()
+    rig = make([[START, go], ["= да\n---\nДа.\n@@ 1"], [START], [SOLUTION]])
+    rig.config = replace(rig.config, active=profile("old.pdf"))
+    rig.svc.solve_screen(RECT)
+    await until(lambda: bool(rig.answers))
+    rig.config = replace(rig.config, active=None, screen_model=SONNET)
+    await rig.svc.config_changed()
+    go.set()
+    await settle()
+    assert rig.sink.of("done") == [(1, (("file", "old.pdf"),))]
+    assert rig.answers[-1].model == OPUS
+    await solve(rig)
+    await settle()
+    assert rig.answers[-1].model == SONNET
+
+
+# --- several pictures -------------------------------------------------------
+
+
+@pytest.mark.parametrize("stage", ["picture", "start", "solution"])
+async def test_new_picture_replaces_the_one_being_solved(
+    make: MakeRig, stage: str
+) -> None:
+    hang = asyncio.Event()
+    first: list[list[AnswerStep]] = {
+        "picture": [],
+        "start": [["Так", hang]],
+        "solution": [[START], ["= 1\n", hang]],
+    }[stage]
+    rig = make([*first, [START], [SOLUTION]])
+    if stage == "picture":
+        rig.grabber.gate = asyncio.Event()
+    rig.svc.solve_screen(RECT)
+    if stage != "picture":
+        await until(lambda: len(rig.answers) == len(first))
+    await settle()
+    rig.grabber.gate = None
+    rig.svc.solve_screen(RECT)
+    assert rig.sink.of("screen_started") == [(1, None), (2, 1)]
+    assert [r.id for r in rig.svc.history] == [2]
+    seen = len(rig.sink.events)
+    await until(lambda: bool(rig.sink.of("done")))
+    assert all(e[1] == 2 for e in rig.sink.events[seen:])
+    states = [c.state for c in rig.answers[:-2]]
+    assert states == ["done", "cancelled"][2 - len(first) :]
+    assert rig.svc.history[0].state == "done"
+
+
+@pytest.mark.parametrize("end", [SOLUTION, LlmError("refused")])
+async def test_finished_task_stays(make: MakeRig, end: AnswerStep) -> None:
+    rig = make([[START], [end], [START], [SOLUTION]])
+    rig.svc.solve_screen(RECT)
+    await until(lambda: rig.svc.history[0].state != "writing")
+    await solve(rig)
+    assert rig.sink.of("screen_started") == [(1, None), (2, None)]
+    assert [r.id for r in rig.svc.history] == [1, 2]
+
+
+async def test_only_the_last_cards_are_kept(make: MakeRig) -> None:
+    rig = make()
+    rig.grabber.result = ScreenError("SCREEN_BLACK")
+    for _ in range(HISTORY_SIZE + 3):
+        rig.svc.solve_screen(RECT)
+        await settle()
+    assert [r.id for r in rig.svc.history] == list(range(4, HISTORY_SIZE + 4))
+
+
+# --- next to the voice ------------------------------------------------------
+
+
+async def test_question_during_the_solution_gets_its_own_card(make: MakeRig) -> None:
+    rig = make(
+        [[START], [2.0, SOLUTION], [1.0, ANSWER]],
+        [verdict(continues=True)],
+    )
+    await rig.start()
+    task = await solve(rig)
+    await settle()
+    u = await rig.say()
+    [(card, ids, *_, replaces)] = rig.sink.of("started")
+    assert ids == (u.id,)
+    assert replaces is None  # a task is nothing that a question can continue
+    prompt = rig.checks[0].user
+    assert "Вопрос?" not in prompt
+    await rig.clock.advance(3)
+    assert [(r.id, r.state) for r in rig.svc.history] == [
+        (task, "done"),
+        (card, "done"),
+    ]
+    assert rig.sink.text(task, "body") == "Значит, десять."
+    assert rig.sink.text(card, "body") == "тело ответа"
+
+
+async def test_follow_up_continues_the_question_before_the_picture(
+    make: MakeRig,
+) -> None:
+    rig = make(
+        [[ANSWER], [START], [SOLUTION], [ANSWER], [ANSWER]],
+        [verdict(question="Первый?"), verdict(continues=True)],
+    )
+    await rig.start()
+    await rig.say()
+    question = rig.svc.history[0].id
+    task = await solve(rig)
+    await settle()
+    await rig.say(QUESTION_2)
+    assert rig.sink.of("started")[-1][-1] == question
+    assert [r.id for r in rig.svc.history][0] == task
+
+
+async def test_answer_last_after_a_picture_answers_the_phrase(make: MakeRig) -> None:
+    rig = make([[ANSWER], [START], [SOLUTION], [ANSWER]])
+    await rig.start()
+    u = await rig.say()
+    old = rig.svc.history[0].id
+    task = await solve(rig)
+    await settle()
+    assert rig.svc.answer_last() is True
+    await settle()
+    (id, ids, _, _, forced, replaces) = rig.sink.of("started")[-1]
+    assert (ids, forced, replaces) == ((u.id,), True, old)
+    assert [r.id for r in rig.svc.history] == [task, id]
+
+
+async def test_answer_last_while_both_are_written_changes_nothing(
+    make: MakeRig,
+) -> None:
+    rig = make([["- раз\n", 5.0], [START], [5.0, SOLUTION]])
+    await rig.start()
+    await rig.say()
+    await solve(rig)
+    assert rig.svc.answer_last() is True
+    await settle()
+    assert len(rig.sink.of("started")) == 1
+
+
+async def test_answer_last_with_only_a_picture(make: MakeRig) -> None:
+    rig = make([[START], [SOLUTION]])
+    await solve(rig)
+    assert rig.svc.answer_last() is False
+
+
+async def test_picture_does_not_disturb_the_question_being_checked(
+    make: MakeRig,
+) -> None:
+    rig = make([[ANSWER], [START], [SOLUTION]], [[1.0, verdict()]])
+    await rig.start()
+    u = await rig.say()
+    await solve(rig)
+    await rig.clock.advance(1)
+    assert rig.sink.of("started")[0][1] == (u.id,)
+    assert len(rig.sink.of("done")) == 2
+
+
+async def test_previous_question_pushed_out_by_pictures(make: MakeRig) -> None:
+    """The card to continue may leave the list while the follow-up is being checked."""
+    rig = make(verdicts=[verdict(), [1.0, verdict(continues=True)]])
+    await rig.start()
+    await rig.say()
+    await rig.say(QUESTION_2)
+    rig.grabber.result = ScreenError("SCREEN_BLACK")
+    for _ in range(HISTORY_SIZE):
+        rig.svc.solve_screen(RECT)
+        await settle()
+    await rig.clock.advance(1)
+    assert rig.svc.history[-1].kind == "speech"
+    assert rig.svc.history[-1].state == "done"
+
+
+# --- sessions ---------------------------------------------------------------
+
+
+async def test_start_takes_the_tasks_away(make: MakeRig) -> None:
+    rig = make([[START], [SOLUTION], [START], ["= 1\n", 5.0, "- хвост"]])
+    await solve(rig)
+    await settle()
+    await solve(rig)
+    await settle()
+    assert [r.state for r in rig.svc.history] == ["done", "writing"]
+    await rig.start()
+    assert rig.svc.history == []
+    assert rig.answers[-1].state == "cancelled"
+    seen = len(rig.sink.events)
+    await rig.clock.advance(10)
+    assert rig.sink.events[seen:] == []
+
+
+async def test_stop_lets_the_solution_finish(make: MakeRig) -> None:
+    rig = make([[START], [5.0, SOLUTION]])
+    await rig.start()
+    await solve(rig)
+    await rig.svc.stop()
+    await rig.clock.advance(5)
+    assert [r.state for r in rig.svc.history] == ["done"]
+
+
+async def test_aclose_ends_the_task(make: MakeRig) -> None:
+    rig = make([[START], ["= 1\n", asyncio.Event()]])
+    await solve(rig)
+    await settle()
+    seen = len(rig.sink.events)
+    await rig.svc.aclose()
+    assert rig.answers[-1].state == "cancelled"
+    rig.svc.solve_screen(RECT)
+    await settle()
+    assert rig.sink.events[seen:] == []
+    assert len(rig.grabber.rects) == 1
+
+
+async def test_aclose_is_bounded_with_a_task(make: MakeRig) -> None:
+    rig = make(llm=StubbornLlm)
+    llm = rig.llm
+    assert isinstance(llm, StubbornLlm)
+    llm.stubborn = True
+    rig.svc.solve_screen(RECT)
+    await until(lambda: bool(rig.grabber.rects))
+    await settle()
+    closing = asyncio.create_task(rig.svc.aclose())
+    await rig.clock.advance(CLOSE_TIMEOUT_S)
+    assert closing.done()
+    seen = len(rig.sink.events)
+    llm.release.set()
+    await settle()
+    assert rig.sink.events[seen:] == []
+
+
+# --- blocks -----------------------------------------------------------------
+
+
+async def test_without_a_key_says_why(make: MakeRig) -> None:
+    rig = make(key=None)
+    await solve(rig)
+    await until(lambda: bool(rig.sink.of("failed")))
+    assert rig.sink.of("failed") == [(1, "LLM_NO_KEY")]
+    assert rig.llm.calls == []
+
+
+async def test_blocked_tries_once_and_stays_blocked(make: MakeRig) -> None:
+    rig = make([[LlmError("no_balance")]] * 3)
+    await rig.start()
+    await rig.say()
+    assert rig.svc.state == ("blocked", "LLM_NO_BALANCE")
+    sent = len(rig.llm.calls)
+    await solve(rig)
+    assert len(rig.llm.calls) == sent + 1
+    assert rig.sink.of("failed")[-1][1] == "LLM_NO_BALANCE"
+    assert rig.svc.state == ("blocked", "LLM_NO_BALANCE")
+
+
+async def test_money_runs_out_during_a_task_blocks_the_answers(make: MakeRig) -> None:
+    rig = make([[START], [LlmError("no_balance")]])
+    await rig.start()
+    await solve(rig)
+    assert rig.svc.state == ("blocked", "LLM_NO_BALANCE")
+    sent = len(rig.llm.calls)
+    await rig.say()
+    assert len(rig.llm.calls) == sent
+
+
+async def test_solution_that_works_lifts_the_money_block(make: MakeRig) -> None:
+    rig = make([[LlmError("no_balance")], [START], [SOLUTION]])
+    await rig.start()
+    await rig.say()
+    assert rig.svc.state == ("blocked", "LLM_NO_BALANCE")
+    before = warm_ups(rig)
+    rig.expect_warm_up()
+    await solve(rig)
+    await settle()
+    assert rig.svc.state == ("ready", None)
+    # the task has warmed up neither the prompt nor, perhaps, the model of the answers
+    assert warm_ups(rig) == before + 1
+
+
+async def test_unavailable_screen_model_does_not_stop_the_voice(make: MakeRig) -> None:
+    rig = make([[LlmError("bad_model")], [ANSWER]])
+    await rig.start()
+    await solve(rig)
+    assert rig.sink.of("failed") == [(1, "LLM_BAD_MODEL")]
+    assert rig.svc.state == ("ready", None)
+    await rig.say()
+    assert len(rig.sink.of("done")) == 1
+
+
+async def test_unavailable_voice_model_does_not_stop_the_task(make: MakeRig) -> None:
+    rig = make([[START, 1.0], [SOLUTION], [LlmError("bad_model")]])
+    await rig.start()
+    await solve(rig)
+    rig.llm.answers.insert(0, [LlmError("bad_model")])
+    await rig.say()
+    assert rig.svc.state == ("blocked", "LLM_BAD_MODEL")
+    await rig.clock.advance(1)
+    assert len(rig.sink.of("done")) == 1
+
+
+async def test_money_ran_out_between_the_start_and_the_solution(make: MakeRig) -> None:
+    rig = make([[START, 1.0], [LlmError("no_balance")], [SOLUTION]])
+    await rig.start()
+    task = await solve(rig)
+    await rig.say()
+    sent = len(rig.answers)
+    await rig.clock.advance(1)
+    assert len(rig.answers) == sent
+    assert (task, "LLM_NO_BALANCE") in rig.sink.of("failed")
+
+
+async def test_key_removed_during_the_start(make: MakeRig) -> None:
+    rig = make([[START, 1.0], [SOLUTION]])
+    await solve(rig)
+    await until(lambda: bool(rig.answers))
+    rig.keys.delete("anthropic")
+    await rig.svc.key_changed()
+    await rig.clock.advance(1)
+    await until(lambda: bool(rig.sink.of("failed")))
+    assert rig.sink.of("failed") == [(1, "LLM_NO_KEY")]
+    assert rig.svc.history[0].start == START
+    assert len(rig.answers) == 1
+
+
+async def test_failing_sink_does_not_stop_the_task(make: MakeRig) -> None:
+    rig = make([[START], [SOLUTION]])
+    rig.sink.broken = True
+    await solve(rig)
+    await until(lambda: rig.svc.history[0].state == "done")
+
+
+# --- any order of events ----------------------------------------------------
+
+
+class ScreenSink(CheckedSink):
+    """Checks the cards of tasks as well."""
+
+    def __init__(self, clock: Clock) -> None:
+        super().__init__(clock)
+        self.tasks: set[int] = set()
+        self.shown: set[int] = set()
+
+    def _add(self, name: str, *args: Any) -> None:
+        if name in ("started", "screen_started"):
+            # an answer gets its id before it is shown: a task may come in between
+            self._expect(args[0] not in self.shown, (name, *args))
+            self.shown.add(args[0])
+            self.last_id = 0
+        if name == "screen_started":
+            id, replaces = args
+            unfinished = self.tasks & self.writing.keys()
+            self._expect(unfinished == {replaces} - {None}, (name, *args))
+            self.tasks.add(id)
+            self.writing.pop(replaces, None)
+            self.cards.discard(replaces)
+            self.cards.add(id)
+            self.writing[id] = self.clock.t
+            self.events.append((name, *args))
+            return
+        if name == "started":
+            self._expect(args[-1] not in self.tasks, (name, *args))
+        super()._add(name, *args)
+
+
+@pytest.mark.parametrize("seed", range(40))
+async def test_any_order_with_pictures_makes_sense(
+    make: MakeRig,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    seed: int,
+) -> None:
+    async def at_once(work: Callable[..., Any], *args: Any) -> Any:
+        return work(*args)  # a real thread would make the order random
+
+    monkeypatch.setattr(asyncio, "to_thread", at_once)
+    caplog.set_level(logging.INFO)
+    rng = random.Random(seed)
+    errors = (0, 0.05, 0.2, 0.5)[seed % 4]
+
+    def script() -> list[AnswerStep]:
+        steps: list[AnswerStep] = []
+        for chunk in ("= СЕКРЕТ\n", "- два\n```py\nx\n", "```\n---\nтело\n@@ general"):
+            steps.append(rng.choice([0, 0, 0.25, 1, 4, 10, 20]))
+            if rng.random() < errors:
+                kinds: list[Any] = [k for k in ERROR_CODES if k != "no_key"]
+                return [*steps, LlmError(rng.choice(kinds))]
+            steps.append(chunk)
+        return steps
+
+    def check() -> Any:
+        if rng.random() < errors:
+            return LlmError("network")
+        return [
+            rng.choice([0, 0.5, 2]),
+            rng.choice([SKIP, verdict(), verdict(continues=True)]),
+        ]
+
+    rig = make([script() for _ in range(300)], [check() for _ in range(300)])
+    sink = ScreenSink(rig.clock)
+    svc = AnswerService(
+        rig.llm,
+        rig.keys,
+        lambda: rig.config,
+        sink,
+        rig.clock,
+        rig.clock.sleep,
+        grabber=rig.grabber,
+    )
+    rig.svc, rig.sink = svc, sink
+    actions = ["screen"] * 6 + ["them"] * 4 + ["last", "last", "start", "stop"]
+    actions += ["key", "config", "black"]
+    for _ in range(60):
+        if rng.random() < 0.5:
+            await settle(rng.randint(1, 3))
+        else:
+            await rig.clock.advance(rng.choice([0.25, 1, 3, 10, 60]))
+        match rng.choice(actions):
+            case "screen":
+                svc.solve_screen(RECT)
+            case "black":
+                rig.grabber.result = ScreenError("SCREEN_BLACK")
+                svc.solve_screen(RECT)
+                await settle(rng.randint(0, 3))
+                rig.grabber.result = IMAGE
+            case "them":
+                sink.said.add(rig._ids["them"] + 1)
+                rig.say_now(QUESTION_2)
+            case "last":
+                assert svc.answer_last() is bool(sink.said)
+            case "start":
+                sink.new_session()
+                await svc.start()
+            case "stop":
+                await svc.stop()
+            case "key":
+                await svc.key_changed()
+            case "config":
+                await svc.config_changed()
+        running = [c for c in rig.llm.calls if c.state == "running" and c.thorough]
+        await settle(5)
+        assert len([c for c in running if c.state == "running"]) <= 1
+    await rig.clock.advance(300)
+    assert sink.writing == {}  # every card has come to its end
+    assert {r.id for r in svc.history} == sink.cards
+    seen = len(sink.events)
+    await svc.aclose()
+    await rig.clock.advance(60)
+    assert len(sink.events) == seen
+    assert sink.problems == []
+    logged = [
+        m[1]
+        for x in caplog.messages
+        if (m := re.match(r"\w+ id=(\d+) (?:utt|rect)=", x))
+    ]
+    assert len(logged) == len(set(logged))  # one line for each card
+    assert sink.tasks <= {int(x) for x in logged}
+    assert "СЕКРЕТ" not in caplog.text
