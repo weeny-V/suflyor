@@ -71,6 +71,8 @@ export type EngineView = {
   profiles: { items: Profile[]; activeId: string | null };
   models: ModelInfo[];
   keys: Record<KeyProvider, boolean>;
+  /** What the providers last said about the saved keys; none: not checked yet. */
+  keyVerdicts: Partial<Record<KeyProvider, { ok: boolean; at: number }>>;
   settings: { sttProvider: SttProvider; sttLanguages: SttLanguage[] };
   /** Model ids from the settings; null until the engine has told them. They may be missing
    * from `models`, which is not saved by the engine. */
@@ -104,6 +106,7 @@ export const initialView: EngineView = {
   profiles: { items: [], activeId: null },
   models: [],
   keys: { soniox: false, gladia: false, anthropic: false },
+  keyVerdicts: {},
   settings: { sttProvider: "gladia", sttLanguages: ["ru", "uk", "en"] },
   chosenModels: null,
   overlaySize: null,
@@ -265,11 +268,21 @@ function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
     }
     case "keys.state": {
       const keys = { soniox: e.soniox, gladia: e.gladia, anthropic: e.anthropic };
+      const keyVerdicts: EngineView["keyVerdicts"] = {};
+      for (const { provider, ok, at } of e.verdicts) keyVerdicts[provider] = { ok, at };
+      // a result is out of date with another key, a failure also with a newer verdict
+      const { provider, ok } = s.keyCheck ?? {};
+      const outdated =
+        provider !== undefined &&
+        (provider === e.changed ||
+          keys[provider] !== s.keys[provider] ||
+          (!ok && keyVerdicts[provider]?.at !== s.keyVerdicts[provider]?.at));
       return {
         ...s,
         keys,
+        keyVerdicts,
         received: { ...s.received, keys: true },
-        keyCheck: s.keyCheck && keys[s.keyCheck.provider] !== s.keys[s.keyCheck.provider] ? null : s.keyCheck,
+        keyCheck: outdated ? null : s.keyCheck,
         sttError: keys[s.settings.sttProvider]
           ? { them: clearIf(s.sttError.them, "STT_NO_KEY"), me: clearIf(s.sttError.me, "STT_NO_KEY") }
           : s.sttError,

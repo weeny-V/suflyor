@@ -292,7 +292,12 @@ async def test_check_anthropic_key(server, stt):
             await a.send(check)
             checked = await next_event(a, "keys.checked")
             assert (checked["ok"], checked["code"]) == (False, code)
-        assert await drain(b) == []
+        # only what the key is worth is for everyone: accepted, then refused
+        told = [json.loads(m) for m in await drain(b)]
+        assert [(m["type"], m["verdicts"][0]["ok"]) for m in told] == [
+            ("keys.state", True),
+            ("keys.state", False),
+        ]
 
 
 async def test_key_never_in_events(server, ready, caplog):
@@ -353,7 +358,8 @@ async def test_models_fall_back_to_defaults(server, ready):
         await a.send('{"type":"models.refresh"}')
         await next_event(a, "error", code="LLM_FAILED")
         types = [json.loads(m)["type"] for m in await drain(b)]
-        assert types == ["keys.state"]
+        # the new key, then that Claude has accepted it: no models.state
+        assert types == ["keys.state", "keys.state"]
         async with await open_client(server) as late:
             items = (await next_event(late, "models.state"))["items"]
             assert [m["id"] for m in items] == [m.id for m in DEFAULT_MODELS]

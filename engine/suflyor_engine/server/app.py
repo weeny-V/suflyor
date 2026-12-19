@@ -4,7 +4,8 @@ Listening («Слушать») runs audio capture and one TranscriptService per 
 captured audio feeds every service. What it recognizes also goes to the answer service
 (`server/answers.py`); profiles are in `server/profiles.py`. Keys and settings commands touch
 the Credential Manager and the settings file only through `asyncio.to_thread`. API keys never
-leave the key store: events carry only whether a key exists and how a check went.
+leave the key store: events carry only whether a key exists and what the provider last
+said about it (`server/keys.py`).
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import asyncio
 import hmac
 import logging
 import time
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import replace
 from http import HTTPStatus
 from pathlib import Path
@@ -42,16 +43,11 @@ from suflyor_engine.core.stt_types import (
     KeyStore,
     Source,
     SttConnect,
-    SttError,
     SttState,
     SttStream,
 )
 from suflyor_engine.core.transcript import Utterance
-from suflyor_engine.core.transcript_service import (
-    ERROR_CODES,
-    HISTORY_SIZE,
-    TranscriptService,
-)
+from suflyor_engine.core.transcript_service import HISTORY_SIZE, TranscriptService
 from suflyor_engine.server.answers import AnswersController
 from suflyor_engine.server.client import SEND_TIMEOUT_S, Client, flush
 from suflyor_engine.server.events import (
@@ -60,6 +56,13 @@ from suflyor_engine.server.events import (
     final_event,
     make_error,
     validation_debug,
+)
+from suflyor_engine.server.key_watch import SttConnector, WatchedLlm, watched_connect
+from suflyor_engine.server.keys import (
+    CHECK_TIMEOUT_S,
+    CLAUDE,
+    KeyCheck,
+    KeysController,
 )
 from suflyor_engine.server.profiles import ProfilesController
 from suflyor_engine.server.protocol_models import (
@@ -73,7 +76,6 @@ from suflyor_engine.server.protocol_models import (
     KeysCheckCommand,
     KeysCheckedEvent,
     KeysSetCommand,
-    KeysStateEvent,
     ModelsRefreshCommand,
     PingCommand,
     PongEvent,
@@ -102,17 +104,12 @@ SHUTDOWN_BUDGET_S = 1.9
 SHUTDOWN_FINISH_S = 1.0
 MIN_FLUSH_S = 0.1
 CLIENT_CLOSE_TIMEOUT_S = 0.1  # for a client to answer the closing of its connection
-CHECK_TIMEOUT_S = 10.0
 # a file of a profile comes as one message: 20 MB in base64
 MAX_MESSAGE_BYTES = 30 * 1024 * 1024
-CLAUDE = "anthropic"
-PROVIDERS = ("soniox", "gladia", CLAUDE)
 # every source that gets its own transcript; the microphone ("me") comes in stage 3b
 TRANSCRIPT_SOURCES: tuple[Source, ...] = ("them",)
 # a stream that ended for one of these comes back when a new key is saved
 KEY_PROBLEMS = frozenset({"STT_NO_KEY", "STT_BAD_KEY", "STT_NO_BALANCE"})
-
-KeyCheck = Callable[[str], Awaitable[None]]
 
 
 class _UnusableModel(Exception):
@@ -181,10 +178,6 @@ class _TranscriptRelay:
         self._server.error(code, details, debug)
 
 
-# An `SttConnect` that also takes the call languages: `connector(key, languages=...)`.
-SttConnector = Callable[..., Awaitable[SttStream]]
-
-
 class EngineServer(AudioSink):
     def __init__(
         self,
@@ -205,15 +198,19 @@ class EngineServer(AudioSink):
         self._token = token
         self._version = version
         self._service = service_factory(self)
-        self._keys = key_store
+        self._key_store = key_store
+        self._keys = KeysController(
+            key_store,
+            checkers,
+            self.broadcast,
+            self._save_key_verdicts,
+            check_timeout_s=check_timeout_s,
+        )
         self._settings_store = settings_store
         self._settings = Settings()  # loaded in serve()
         self._settings_lock = asyncio.Lock()
-        self._keys_lock = asyncio.Lock()
         self._connectors = dict(connectors)
-        self._checkers = dict(checkers)
         self._clock = clock
-        self._check_timeout_s = check_timeout_s
         self._send_timeout_s = send_timeout_s
         self._clients: set[Client] = set()
         self._audio_state = AudioStateEvent(
@@ -226,7 +223,7 @@ class EngineServer(AudioSink):
             active_changed=lambda: self.answers.config_changed(),
         )
         self.answers = AnswersController(
-            llm,
+            WatchedLlm(llm, self._keys.used, self._keys.checked),
             key_store,
             lambda: self._settings,
             lambda: self._profiles.active,
@@ -289,7 +286,7 @@ class EngineServer(AudioSink):
             # the languages are read at connect time: a restart picks up a new choice
             return await connector(key, languages=tuple(self._settings.stt_languages))
 
-        return connect
+        return watched_connect(provider, connect, self._keys.used)
 
     def _on_pcm(self, pcm: np.ndarray, now: float) -> None:
         for transcript in self._transcripts.values():
@@ -393,7 +390,7 @@ class EngineServer(AudioSink):
                 if transcript.state not in ("off", "stopped")
             ]  # the others are already down, and their own errors were reported
             # another client may have saved a new key while this waited for the lock
-            if not running or await asyncio.to_thread(self._keys.get, provider):
+            if not running or await asyncio.to_thread(self._key_store.get, provider):
                 return
             for source in running:
                 self._relays[source].key_problem = True
@@ -401,13 +398,6 @@ class EngineServer(AudioSink):
             await self._stop_transcripts()
 
     # --- keys and settings ----------------------------------------------
-
-    async def _keys_state(self) -> KeysStateEvent:
-        def read() -> dict[str, bool]:
-            return {p: bool(self._keys.get(p)) for p in PROVIDERS}
-
-        present = await asyncio.to_thread(read)
-        return KeysStateEvent(type="keys.state", **present)
 
     def _settings_state(self) -> SettingsStateEvent:
         return SettingsStateEvent.model_validate(
@@ -424,12 +414,7 @@ class EngineServer(AudioSink):
     async def _set_key(self, provider: str, key: str, reply: Send) -> None:
         key = key.strip()
         try:
-            async with self._keys_lock:  # the last event tells the final state
-                if key:
-                    await asyncio.to_thread(self._keys.set, provider, key)
-                else:
-                    await asyncio.to_thread(self._keys.delete, provider)
-                self.broadcast(await self._keys_state())
+            await self._keys.save(provider, key)
         except Exception as e:  # e.g. no keyring backend: keep serving
             log.exception("cannot save the %s key", provider)
             reply(
@@ -452,7 +437,7 @@ class EngineServer(AudioSink):
         if provider == CLAUDE:
             code = await self.answers.check_key()
         else:
-            code = await self._check_stt_key(provider)
+            code = await self._keys.check_stt(provider)
         log.info("%s key check: %s", provider, code or "ok")
         reply(
             KeysCheckedEvent.model_validate(
@@ -465,27 +450,6 @@ class EngineServer(AudioSink):
             )
         )
 
-    async def _check_stt_key(self, provider: str) -> str | None:
-        """The error code, or None if the provider accepts the key."""
-        try:
-            key = await asyncio.to_thread(self._keys.get, provider)
-        except Exception:
-            log.exception("cannot read the %s key", provider)
-            return "STT_FAILED"
-        if not key:
-            return "STT_NO_KEY"
-        try:
-            async with asyncio.timeout(self._check_timeout_s):
-                await self._checkers[provider](key)
-        except TimeoutError:
-            return "STT_NETWORK"
-        except SttError as e:
-            return ERROR_CODES[e.kind]
-        except Exception:
-            log.exception("%s key check failed unexpectedly", provider)
-            return "STT_FAILED"
-        return None
-
     async def _refresh_models(self, reply: Send) -> None:
         if (code := await self.answers.refresh_models()) is not None:
             reply(make_error(code, "cannot list the models", {"provider": CLAUDE}))
@@ -494,7 +458,10 @@ class EngineServer(AudioSink):
         """Save and apply. Returns what is different now. Raises SettingsNotSaved, and
         _UnusableModel."""
         async with self._settings_lock:  # compare with what a change before this leaves
-            new = replace(self._settings, **wanted)
+            # the verdicts as they are now: a save of them may be waiting for the lock
+            new = replace(
+                self._settings, **wanted, key_verdicts=dict(self._keys.verdicts)
+            )
             changes = {
                 k: v for k, v in wanted.items() if v != getattr(self._settings, k)
             }
@@ -510,6 +477,11 @@ class EngineServer(AudioSink):
                 raise SettingsNotSaved(type(e).__name__) from None
             self._settings = new
             return changes
+
+    async def _save_key_verdicts(self) -> None:
+        async with self._settings_lock:
+            verdicts = dict(self._keys.verdicts)
+            await asyncio.to_thread(self._settings_store.save_key_verdicts, verdicts)
 
     async def _set_settings(self, cmd: SettingsSetCommand, reply: Send) -> None:
         wanted = cmd.model_dump(exclude={"type"}, exclude_none=True)
@@ -547,6 +519,7 @@ class EngineServer(AudioSink):
                 self._settings = await asyncio.to_thread(self._settings_store.load)
             except Exception:
                 log.exception("cannot load settings, using defaults")
+            self._keys.verdicts = dict(self._settings.key_verdicts)
             await self._profiles.load(self._settings.active_profile)
             async with serve(
                 self._handle,
@@ -574,6 +547,7 @@ class EngineServer(AudioSink):
             except Exception:
                 log.exception("could not stop listening")
             await asyncio.gather(self.answers.aclose(), self._profiles.aclose())
+            await self._keys.aclose()
 
     async def shutdown(self, flush_s: float = SHUTDOWN_FLUSH_S) -> None:
         """Before closing: drop the answers, close the speech streams, finish changes of
@@ -590,6 +564,7 @@ class EngineServer(AudioSink):
             self._stop_transcripts(SHUTDOWN_FINISH_S),
             self._service.stop(),
             self._profiles.aclose(),
+            self._keys.aclose(),
             return_exceptions=True,
         )
         for result in results:
@@ -645,17 +620,7 @@ class EngineServer(AudioSink):
 
     async def _handle(self, ws: ServerConnection) -> None:
         client = Client(ws, self._send_timeout_s)
-        keys_events: list[BaseModel]
-        try:
-            async with self._keys_lock:  # a change is in here or comes after
-                keys_events = [await self._keys_state()]
-        except Exception as e:  # e.g. no keyring backend: the rest still arrives
-            log.exception("cannot read the saved keys")
-            # the main window waits for a keys.state: it gets one with no key known
-            keys_events = [
-                make_error("STT_FAILED", f"cannot read the keys: {type(e).__name__}"),
-                KeysStateEvent(type="keys.state", **{p: False for p in PROVIDERS}),
-            ]
+        keys_events = await self._keys.snapshot()
         # the snapshot is queued in one go, with no await before the client joins
         # the broadcast: a client never misses an event or sees it out of order
         snapshot: list[BaseModel] = [

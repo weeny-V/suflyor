@@ -26,6 +26,7 @@
 }
 .section .row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .section .result {
@@ -46,4 +47,51 @@
   background: #16a34a;
   height: 100%;
   transition: width 80ms linear;
+}
+.key-state {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.key-dot {
+  flex: none;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.key-dot.works {
+  background: #16a34a;
+}
+.key-dot.refused {
+  background: #b91c1c;
+}
+.key-dot.unchecked {
+  background: #d97706;
+}
+/* a ring: there is nothing to judge */
+.key-dot.none {
+  border: 2px solid #6b7280;
+}
+.keys-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+}
+.keys-line button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 4px 8px 4px 0;
+}
+.keys-line button:hover {
+  text-decoration: underline;
 }

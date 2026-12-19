@@ -1,19 +1,16 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import "./ui.css";
 
 type Tab = { id: string; title: string; content: ReactNode };
-type Props = { label: string; tabs: Tab[]; initial: string; onChange?: () => void };
+type Props = { label: string; tabs: Tab[]; chosen: string; onChoose: (id: string) => void };
 
 /** Panels that are not shown stay in the page, so nothing typed in them is lost. */
-export function Tabs({ label, tabs, initial, onChange }: Props) {
-  const [chosen, setChosen] = useState(initial);
+export function Tabs({ label, tabs, chosen, onChoose }: Props) {
   const prefix = useId();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
 
   const choose = (id: string) => {
-    if (id === chosen) return;
-    setChosen(id);
-    onChange?.();
+    if (id !== chosen) onChoose(id);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {

@@ -112,7 +112,8 @@ export function answeredBy(pending: Pending[], e: Event, before: Profile[]): End
     case "settings.state":
       return first("settings.set", DONE);
     case "keys.state":
-      return first("keys.set", DONE);
+      // without `changed` it only tells what is known about the keys
+      return e.changed === undefined ? [] : first("keys.set", DONE);
     case "keys.checked":
       return pending
         .filter((p) => p.cmd.type === "keys.check" && p.cmd.provider === e.provider)

@@ -97,6 +97,40 @@ export function keyCheckText(code: ErrorCode | undefined, provider: KeyProvider)
   }
 }
 
+/** What is known about the key of a provider; `at`: when it was checked, Unix time in seconds. */
+export type KeyState = { state: "none" | "unchecked" } | { state: "works" | "refused"; at: number };
+
+function checkedWhen(at: number, today: Date): string {
+  const when = new Date(at * 1000);
+  if (when.toDateString() === today.toDateString()) {
+    return `сегодня в ${when.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" })}`;
+  }
+  const day = when.toLocaleDateString("ru", { day: "numeric", month: "long" });
+  return when.getFullYear() === today.getFullYear() ? day : `${day} ${when.getFullYear()}`;
+}
+
+/** In the key form. */
+export function keyStateText(key: KeyState, today: Date): string {
+  switch (key.state) {
+    case "none":
+      return "Ключа нет";
+    case "unchecked":
+      return "Ключ сохранён, но ещё не проверен";
+    case "works":
+      return `Ключ работает, проверен ${checkedWhen(key.at, today)}`;
+    case "refused":
+      return `Ключ не подошёл, проверен ${checkedWhen(key.at, today)}`;
+  }
+}
+
+/** The same in the line above the tabs, after the name of the provider. */
+export const keyStateShort: Record<KeyState["state"], string> = {
+  none: "ключа нет",
+  unchecked: "ключ ещё не проверен",
+  works: "ключ работает",
+  refused: "ключ не подошёл",
+};
+
 const NO_CONNECTION = "Нет связи с движком, попробуй ещё раз";
 const NO_ANSWER = "Движок не ответил. Попробуй ещё раз; подробности — в логе.";
 
@@ -159,11 +193,13 @@ export const strings = {
   sttKeyLabel: "Ключ API",
   sttKeyConsole: (provider: KeyProvider) => `Ключ берётся в консоли ${providerConsole(provider)}`,
   sttKeySave: "Сохранить ключ",
-  sttKeySaved: "Ключ сохранён",
-  sttKeyMissing: "Ключа нет",
   sttKeyCheck: "Проверить ключ",
-  sttKeyWorks: "Ключ работает",
   sttKeyDelete: "Удалить ключ",
+  keyHidden: "••••••••••••••••", // the same for every key: not even its length is shown
+  keyHiddenHint: "Ключ сохранён и скрыт. Чтобы заменить его, вставь новый прямо в это поле.",
+  keysLine: "Ключи",
+  keysLineStt: (provider: SttProvider) => `Распознавание (${providerNames[provider]})`,
+  keysLineAnswers: "Ответы (Claude)",
   keyPasteHint: "Вставь ключ клавишами Ctrl+V: правая кнопка мыши здесь не работает.",
   keySaving: "Сохраняю…",
   keyChecking: "Проверяю ключ…",

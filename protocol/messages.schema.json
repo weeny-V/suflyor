@@ -300,15 +300,35 @@
       "required": ["type", "source", "state", "provider"],
       "additionalProperties": false
     },
+    "KeyVerdict": {
+      "description": "What the provider last said about the saved key, and when (Unix time in seconds)",
+      "type": "object",
+      "properties": {
+        "provider": { "$ref": "#/$defs/KeyProvider" },
+        "ok": { "type": "boolean" },
+        "at": { "type": "integer" }
+      },
+      "required": ["provider", "ok", "at"],
+      "additionalProperties": false
+    },
     "KeysStateEvent": {
       "type": "object",
       "properties": {
         "type": { "const": "keys.state" },
         "soniox": { "type": "boolean" },
         "gladia": { "type": "boolean" },
-        "anthropic": { "type": "boolean" }
+        "anthropic": { "type": "boolean" },
+        "verdicts": {
+          "description": "At most one per provider, only for saved keys that a provider has accepted or refused",
+          "type": "array",
+          "items": { "$ref": "#/$defs/KeyVerdict" }
+        },
+        "changed": {
+          "description": "The key of this provider has just been saved or deleted. Absent in a snapshot and when only a verdict is new",
+          "$ref": "#/$defs/KeyProvider"
+        }
       },
-      "required": ["type", "soniox", "gladia", "anthropic"],
+      "required": ["type", "soniox", "gladia", "anthropic", "verdicts"],
       "additionalProperties": false
     },
     "KeysCheckedEvent": {

@@ -134,7 +134,11 @@ describe("FirstRun", () => {
     render(<FirstRun send={send} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "good" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
-    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false }));
+    act(() =>
+      useEngine
+        .getState()
+        .apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false, verdicts: [], changed: "gladia" }),
+    );
     act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_NETWORK" }));
     send.mockClear();
     const check = screen.getByRole("button", { name: "Проверить" }) as HTMLButtonElement;
@@ -178,11 +182,19 @@ describe("FirstRun", () => {
     render(<FirstRun send={send} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "bad" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
-    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false }));
+    act(() =>
+      useEngine
+        .getState()
+        .apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false, verdicts: [], changed: "gladia" }),
+    );
     act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_BAD_KEY" }));
     fireEvent.click(screen.getByRole("button", { name: "Удалить ключ" }));
     expect(send).toHaveBeenLastCalledWith({ type: "keys.set", provider: "gladia", key: "" });
-    act(() => useEngine.getState().apply({ type: "keys.state", soniox: false, gladia: false, anthropic: false }));
+    act(() =>
+      useEngine
+        .getState()
+        .apply({ type: "keys.state", soniox: false, gladia: false, anthropic: false, verdicts: [], changed: "gladia" }),
+    );
     expect(screen.getByLabelText("Ключ API")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Удалить ключ" })).toBeNull();
     expect((screen.getByRole("button", { name: "Проверить" }) as HTMLButtonElement).disabled).toBe(true);
@@ -215,7 +227,7 @@ describe("FirstRun", () => {
     render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
     fireEvent.click(button("Проверить"));
-    apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false });
+    apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false, verdicts: [], changed: "gladia" });
     expect(screen.queryByRole("button", { name: "Продолжить с сохранённым ключом" })).toBeNull();
     apply({ type: "keys.checked", provider: "gladia", ok: false, code });
   };
@@ -236,7 +248,7 @@ describe("FirstRun", () => {
     render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
     fireEvent.click(button("Проверить"));
-    apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false });
+    apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false, verdicts: [], changed: "gladia" });
     act(() => useEngine.getState().setConn("closed"));
     fireEvent.click(button("Продолжить с сохранённым ключом"));
     expect(screen.getByText("Включи любое видео")).toBeTruthy();
@@ -399,7 +411,7 @@ describe("Claude and the first profile", () => {
       [{ type: "keys.set", provider: "anthropic", key: "sk" }],
       [{ type: "keys.check", provider: "anthropic" }],
     ]);
-    apply({ type: "keys.state", soniox: false, gladia: true, anthropic: true });
+    apply({ type: "keys.state", soniox: false, gladia: true, anthropic: true, verdicts: [], changed: "anthropic" });
     expect(screen.getByRole("status").textContent).toBe("Проверяю ключ…");
     apply({ type: "keys.checked", provider: "anthropic", ok: false, code: "LLM_BAD_KEY" });
     expect(screen.getByRole("status").textContent).toContain("platform.claude.com");

@@ -256,12 +256,12 @@ describe("reduce: transcript and stt", () => {
 
   test("STT_NO_KEY clears on keys.state with a key for the current provider only", () => {
     const base = { ...sttErr("STT_NO_KEY"), settings: { sttProvider: "gladia" as const, sttLanguages: ["ru", "uk", "en"] as ("ru" | "uk" | "en")[] } };
-    expect(reduce(base, { type: "keys.state", soniox: true, gladia: false, anthropic: false }).sttError.them).toEqual({
+    expect(reduce(base, { type: "keys.state", soniox: true, gladia: false, anthropic: false, verdicts: [] }).sttError.them).toEqual({
       code: "STT_NO_KEY",
     });
-    expect(reduce(base, { type: "keys.state", soniox: false, gladia: true, anthropic: false }).sttError.them).toBeNull();
+    expect(reduce(base, { type: "keys.state", soniox: false, gladia: true, anthropic: false, verdicts: [] }).sttError.them).toBeNull();
     expect(
-      reduce(sttErr("STT_BAD_KEY"), { type: "keys.state", soniox: true, gladia: true, anthropic: false }).sttError.them,
+      reduce(sttErr("STT_BAD_KEY"), { type: "keys.state", soniox: true, gladia: true, anthropic: false, verdicts: [] }).sttError.them,
     ).toEqual({ code: "STT_BAD_KEY" });
   });
 
@@ -301,7 +301,7 @@ describe("reduce: transcript and stt", () => {
   });
 
   test("keys.state and settings.state are stored", () => {
-    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false, anthropic: false });
+    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false, anthropic: false, verdicts: [] });
     s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", overlay_size: "medium" });
     expect(s.keys).toEqual({ soniox: true, gladia: false, anthropic: false });
     expect(s.settings.sttProvider).toBe("gladia");
@@ -312,7 +312,7 @@ describe("reduce: transcript and stt", () => {
 
   test("received flags turn on with the first keys.state / settings.state", () => {
     expect(initialView.received).toEqual({ keys: false, settings: false });
-    let s = reduce(initialView, { type: "keys.state", soniox: false, gladia: false, anthropic: false });
+    let s = reduce(initialView, { type: "keys.state", soniox: false, gladia: false, anthropic: false, verdicts: [] });
     expect(s.received).toEqual({ keys: true, settings: false });
     s = reduce(s, { type: "settings.state", stt_provider: "soniox", stt_languages: ["ru", "uk", "en"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", overlay_size: "medium" });
     expect(s.received).toEqual({ keys: true, settings: true });
@@ -327,13 +327,41 @@ describe("reduce: transcript and stt", () => {
   });
 
   test("keys.state clears keyCheck only when the key of that provider changed", () => {
-    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false, anthropic: false });
+    let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false, anthropic: false, verdicts: [] });
     s = reduce(s, { type: "keys.checked", provider: "soniox", ok: true });
-    expect(reduce(s, { type: "keys.state", soniox: true, gladia: true, anthropic: false }).keyCheck).toEqual({
+    expect(reduce(s, { type: "keys.state", soniox: true, gladia: true, anthropic: false, verdicts: [] }).keyCheck).toEqual({
       provider: "soniox",
       ok: true,
     });
-    expect(reduce(s, { type: "keys.state", soniox: false, gladia: false, anthropic: false }).keyCheck).toBeNull();
+    expect(reduce(s, { type: "keys.state", soniox: false, gladia: false, anthropic: false, verdicts: [] }).keyCheck).toBeNull();
+  });
+
+  test("keys.state for a replaced key drops the result of the old one", () => {
+    const state = { type: "keys.state", soniox: true, gladia: false, anthropic: false, verdicts: [] } as const;
+    let s = reduce(initialView, { ...state, verdicts: [] });
+    s = reduce(s, { type: "keys.checked", provider: "soniox", ok: true });
+    expect(reduce(s, { ...state, verdicts: [], changed: "gladia" }).keyCheck).not.toBeNull();
+    expect(reduce(s, { ...state, verdicts: [], changed: "soniox" }).keyCheck).toBeNull();
+  });
+
+  test("keys.state tells what is known about each key, and what is not any more", () => {
+    const state = { type: "keys.state", soniox: true, gladia: true, anthropic: false } as const;
+    const verdicts = [
+      { provider: "gladia" as const, ok: true, at: 5 },
+      { provider: "soniox" as const, ok: false, at: 6 },
+    ];
+    const s = reduce(initialView, { ...state, verdicts });
+    expect(s.keyVerdicts).toEqual({ gladia: { ok: true, at: 5 }, soniox: { ok: false, at: 6 } });
+    expect(reduce(s, { ...state, verdicts: [] }).keyVerdicts).toEqual({});
+  });
+
+  test("a failed check is outdated once the provider has said something new", () => {
+    const state = { type: "keys.state", soniox: true, gladia: false, anthropic: false } as const;
+    const said = (ok: boolean, at: number) => ({ ...state, verdicts: [{ provider: "soniox" as const, ok, at }] });
+    let s = reduce(initialView, said(false, 5));
+    s = reduce(s, { type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" });
+    expect(reduce(s, said(false, 5)).keyCheck).not.toBeNull();
+    expect(reduce(s, said(true, 9)).keyCheck).toBeNull();
   });
 
   test("clearKeyCheck action drops the result", async () => {

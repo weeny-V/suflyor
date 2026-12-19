@@ -8,6 +8,7 @@ import { ProfilesSection } from "../../features/profiles/ProfilesSection";
 import { isUploading, useUploads } from "../../features/profiles/uploads";
 import { ClaudeSettings } from "../../features/settings/ClaudeSettings";
 import { FirstRun } from "../../features/settings/FirstRun";
+import { KeysLine } from "../../features/settings/KeysLine";
 import { SttSettings } from "../../features/settings/SttSettings";
 import { quitApp } from "../../lib/tauri/engine";
 import { Confirm } from "../../ui/Confirm";
@@ -112,35 +113,23 @@ function Quit() {
   );
 }
 
-/** The first-run wizard while the chosen provider has no key, the tabs otherwise. That is
- * decided once, when the engine has told what it has: a key deleted later, or a provider
- * without one, is a matter for the settings. */
-export function MainWindow({ send }: { send: Send }) {
-  const { loaded, hasKey, hasClaude, actionError, setActionError } = useEngine(
-    useShallow((s) => ({
-      loaded: s.received.keys && s.received.settings,
-      hasKey: s.keys[s.settings.sttProvider],
-      hasClaude: s.keys.anthropic,
-      actionError: s.actionError,
-      setActionError: s.setActionError,
-    })),
+function MainTabs({ send }: { send: Send }) {
+  const { hasClaude, setActionError } = useEngine(
+    useShallow((s) => ({ hasClaude: s.keys.anthropic, setActionError: s.setActionError })),
   );
-  // "pinned": the user has submitted a key, and `keys.state` with it must not pull the
-  // wizard away before the result of the check and the other steps
-  const [wizard, setWizard] = useState<"undecided" | "open" | "pinned" | "closed">("undecided");
-  if (loaded && wizard === "undecided") setWizard(hasKey ? "closed" : "open");
-  if (wizard === "open" && hasKey) setWizard("closed");
-
-  let content;
-  if (!loaded) content = <p>{strings.connecting}</p>;
-  else if (wizard !== "closed") {
-    content = <FirstRun send={send} onPin={() => setWizard("pinned")} onDone={() => setWizard("closed")} />;
-  } else {
-    content = (
+  // «Настроить» in the overlay is about the key
+  const [chosen, setChosen] = useState(hasClaude ? "profiles" : "settings");
+  const choose = (id: string) => {
+    setChosen(id);
+    setActionError(null); // it was about the other tab
+  };
+  return (
+    <>
+      <KeysLine onOpen={() => chosen !== "settings" && choose("settings")} />
       <Tabs
         label={strings.tabsLabel}
-        initial={hasClaude ? "profiles" : "settings"} // «Настроить» in the overlay is about the key
-        onChange={() => setActionError(null)}
+        chosen={chosen}
+        onChoose={choose}
         tabs={[
           {
             id: "profiles",
@@ -160,7 +149,33 @@ export function MainWindow({ send }: { send: Send }) {
           { id: "hotkeys", title: strings.tabHotkeys, content: <Hotkeys /> },
         ]}
       />
-    );
+    </>
+  );
+}
+
+/** The first-run wizard while the chosen provider has no key, the tabs otherwise. That is
+ * decided once, when the engine has told what it has: a key deleted later, or a provider
+ * without one, is a matter for the settings. */
+export function MainWindow({ send }: { send: Send }) {
+  const { loaded, hasKey, actionError } = useEngine(
+    useShallow((s) => ({
+      loaded: s.received.keys && s.received.settings,
+      hasKey: s.keys[s.settings.sttProvider],
+      actionError: s.actionError,
+    })),
+  );
+  // "pinned": the user has submitted a key, and `keys.state` with it must not pull the
+  // wizard away before the result of the check and the other steps
+  const [wizard, setWizard] = useState<"undecided" | "open" | "pinned" | "closed">("undecided");
+  if (loaded && wizard === "undecided") setWizard(hasKey ? "closed" : "open");
+  if (wizard === "open" && hasKey) setWizard("closed");
+
+  let content;
+  if (!loaded) content = <p>{strings.connecting}</p>;
+  else if (wizard !== "closed") {
+    content = <FirstRun send={send} onPin={() => setWizard("pinned")} onDone={() => setWizard("closed")} />;
+  } else {
+    content = <MainTabs send={send} />;
   }
 
   return (

@@ -334,6 +334,15 @@ class SttStateEvent(BaseModel):
     retry_in_s: float | None = None
 
 
+class KeyVerdict(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    provider: KeyProvider
+    ok: bool
+    at: int
+
+
 class KeysStateEvent(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -342,6 +351,18 @@ class KeysStateEvent(BaseModel):
     soniox: bool
     gladia: bool
     anthropic: bool
+    verdicts: Annotated[
+        list[KeyVerdict],
+        Field(
+            description='At most one per provider, only for saved keys that a provider has accepted or refused'
+        ),
+    ]
+    changed: Annotated[
+        KeyProvider | None,
+        Field(
+            description='The key of this provider has just been saved or deleted. Absent in a snapshot and when only a verdict is new'
+        ),
+    ] = None
 
 
 class KeysCheckedEvent(BaseModel):

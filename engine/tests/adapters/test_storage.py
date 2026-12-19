@@ -13,7 +13,12 @@ from keyring.backend import KeyringBackend
 from keyring.errors import PasswordDeleteError
 
 from suflyor_engine.adapters.storage.keys import KeyringKeyStore, MemoryKeyStore
-from suflyor_engine.adapters.storage.settings import Settings, SettingsStore
+from suflyor_engine.adapters.storage.settings import (
+    KeyVerdict,
+    Settings,
+    SettingsFileDamaged,
+    SettingsStore,
+)
 from suflyor_engine.paths import settings_file
 
 
@@ -273,3 +278,82 @@ def test_unreadable_settings_are_logged_without_the_path(
     assert 0 < sum(pauses) < 1
     assert "PermissionError: Permission denied" in caplog.text
     assert tmp_path.name not in caplog.text
+
+
+# --- what the providers said about the keys --------------------------------
+
+GOOD = KeyVerdict(ok=True, at=1766140000)
+REFUSED = KeyVerdict(ok=False, at=1766150000)
+
+
+def test_key_verdicts_roundtrip(tmp_path: Path):
+    store = SettingsStore(tmp_path / "settings.json")
+    settings = Settings(key_verdicts={"gladia": GOOD, "anthropic": REFUSED})
+    store.save(settings)
+    assert store.load() == settings
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"ok": "yes", "at": 1766140000},
+        {"ok": 1, "at": 1766140000},
+        {"ok": True},
+        {"ok": True, "at": "today"},
+        {"ok": True, "at": True},
+        {"ok": True, "at": -1},
+        {"ok": True, "at": 10**15},
+        {"ok": True, "at": 1.5},
+        None,
+        [],
+    ],
+)
+def test_a_damaged_key_verdict_is_ignored_alone(tmp_path: Path, bad: object):
+    path = tmp_path / "settings.json"
+    verdicts = {"soniox": bad, "gladia": {"ok": True, "at": 1766140000}, "x": {}}
+    path.write_text(
+        json.dumps({"stt_provider": "soniox", "key_verdicts": verdicts}), "utf-8"
+    )
+    assert SettingsStore(path).load() == Settings(
+        stt_provider="soniox", key_verdicts={"gladia": GOOD}
+    )
+
+
+@pytest.mark.parametrize("bad", [5, "x", [], None])
+def test_damaged_key_verdicts_do_not_cost_the_settings(tmp_path: Path, bad: object):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"overlay_size": "large", "key_verdicts": bad}), "utf-8")
+    assert SettingsStore(path).load() == Settings(overlay_size="large")
+
+
+def test_saving_key_verdicts_leaves_the_rest_of_the_file_alone(tmp_path: Path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"overlay_size": "large", "future": 1}', encoding="utf-8")
+    store = SettingsStore(path)
+    store.save_key_verdicts({"gladia": GOOD})
+    assert json.loads(path.read_text("utf-8")) == {
+        "overlay_size": "large",
+        "future": 1,
+        "key_verdicts": {"gladia": {"ok": True, "at": 1766140000}},
+    }
+    store.save_key_verdicts({})
+    assert store.load() == Settings(overlay_size="large")
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_key_verdicts_are_saved_without_a_settings_file(tmp_path: Path):
+    store = SettingsStore(tmp_path / "Suflyor" / "settings.json")
+    store.save_key_verdicts({"gladia": GOOD})
+    assert store.load() == Settings(key_verdicts={"gladia": GOOD})
+
+
+@pytest.mark.parametrize("damaged", [b"{not json", b"[1]", b"\xff\xfe{"])
+def test_saving_key_verdicts_never_replaces_a_damaged_file(
+    tmp_path: Path, damaged: bytes
+):
+    """The engine does it by itself: what the user might still rescue must stay."""
+    path = tmp_path / "settings.json"
+    path.write_bytes(damaged)
+    with pytest.raises(SettingsFileDamaged):
+        SettingsStore(path).save_key_verdicts({"gladia": GOOD})
+    assert path.read_bytes() == damaged

@@ -9,6 +9,7 @@ from suflyor_engine.server.protocol_models import (
     ErrorEvent,
     Event,
     KeysSetCommand,
+    KeysStateEvent,
     ProfilesSaveCommand,
     ProfilesStateEvent,
     QuestionSkippedEvent,
@@ -254,3 +255,15 @@ def test_answer_commands_and_simple_events():
         Event.model_validate_json(
             '{"type":"answer.delta","id":1,"part":"title","text":"x"}'
         )
+
+
+def test_keys_state_carries_verdicts_and_nothing_else_about_a_key():
+    present = {"soniox": False, "gladia": True, "anthropic": True}
+    verdict = {"provider": "gladia", "ok": True, "at": 1766140000}
+    raw = {"type": "keys.state", **present, "verdicts": [verdict]}
+    ev = Event.model_validate(raw).root
+    assert isinstance(ev, KeysStateEvent) and ev.changed is None
+    Event.model_validate(raw | {"changed": "gladia"})
+    for bad in ({"length": 40}, {"key": "k"}, {"hash": "x"}):
+        with pytest.raises(pydantic.ValidationError):
+            Event.model_validate(raw | {"verdicts": [verdict | bad]})

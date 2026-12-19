@@ -62,7 +62,7 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
     <section className="section">
       {title}
       {children}
-      <KeyInput provider={provider} value={input.value} onChange={input.setValue} />
+      <KeyInput provider={provider} saved={saved} value={input.value} onChange={input.setValue} />
       <div className="row">
         <WaitButton
           waiting={saving || checking}

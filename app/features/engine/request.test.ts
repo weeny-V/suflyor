@@ -108,7 +108,10 @@ describe("a command and the event that answers it", () => {
   test("keys: saved, refused, checked", async () => {
     const saved = request(sends(), { type: "keys.set", provider: "anthropic", key: "k" });
     const checked = request(sends(), { type: "keys.check", provider: "anthropic" });
-    apply({ type: "keys.state", soniox: false, gladia: false, anthropic: true });
+    const state = { type: "keys.state", soniox: false, gladia: false, anthropic: true } as const;
+    apply({ ...state, verdicts: [{ provider: "gladia", ok: true, at: 1 }] }); // news about another key
+    expect(view().pending).toHaveLength(2);
+    apply({ ...state, verdicts: [], changed: "anthropic" });
     expect(await saved).toEqual({ ok: true });
     apply({ type: "keys.checked", provider: "gladia", ok: true }); // the answer to somebody else
     expect(view().pending).toHaveLength(1);

@@ -189,7 +189,9 @@ async def next_event(
     async def go() -> dict:
         while True:
             msg = json.loads(await c.recv())
-            if msg["type"] == type_ and all(msg[k] == v for k, v in fields.items()):
+            if msg["type"] == type_ and all(
+                k in msg and msg[k] == v for k, v in fields.items()
+            ):
                 return msg
 
     return await asyncio.wait_for(go(), timeout)

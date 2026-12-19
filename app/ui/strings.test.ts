@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ErrorCode } from "../lib/ws/protocol";
-import { actionErrorText, detectorHint, errorText, modelHint, strings } from "./strings";
+import { actionErrorText, detectorHint, errorText, keyStateText, modelHint, strings } from "./strings";
 
 describe("errorText", () => {
   const codes = Object.keys(errorText) as ErrorCode[];
@@ -52,5 +52,23 @@ describe("the main window", () => {
   test("the size of files", () => {
     expect(strings.tokens(12_345)).toBe("≈ 12 тыс. токенов");
     expect(strings.tokens(420)).toBe("меньше 1 тыс. токенов");
+  });
+});
+
+describe("the state of a key", () => {
+  const today = new Date(2026, 11, 19, 14, 30);
+  const at = (...time: [number, number, number, number, number]) => new Date(...time).getTime() / 1000;
+
+  test("no key, and one that nobody has checked", () => {
+    expect(keyStateText({ state: "none" }, today)).toBe("Ключа нет");
+    expect(keyStateText({ state: "unchecked" }, today)).toBe("Ключ сохранён, но ещё не проверен");
+  });
+
+  test("the date: today with the time, then the day, then with the year", () => {
+    const works = (time: number) => keyStateText({ state: "works", at: time }, today);
+    expect(works(at(2026, 11, 19, 9, 5))).toBe("Ключ работает, проверен сегодня в 09:05");
+    expect(works(at(2026, 11, 18, 23, 59))).toBe("Ключ работает, проверен 18 декабря");
+    expect(works(at(2025, 11, 19, 14, 30))).toBe("Ключ работает, проверен 19 декабря 2025");
+    expect(keyStateText({ state: "refused", at: at(2026, 4, 2, 1, 1) }, today)).toBe("Ключ не подошёл, проверен 2 мая");
   });
 });

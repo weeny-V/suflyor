@@ -246,6 +246,22 @@ export interface KeysStateEvent {
   soniox: boolean;
   gladia: boolean;
   anthropic: boolean;
+  /**
+   * At most one per provider, only for saved keys that a provider has accepted or refused
+   */
+  verdicts: KeyVerdict[];
+  /**
+   * The key of this provider has just been saved or deleted. Absent in a snapshot and when only a verdict is new
+   */
+  changed?: "soniox" | "gladia" | "anthropic";
+}
+/**
+ * What the provider last said about the saved key, and when (Unix time in seconds)
+ */
+export interface KeyVerdict {
+  provider: KeyProvider;
+  ok: boolean;
+  at: number;
 }
 export interface KeysCheckedEvent {
   type: "keys.checked";

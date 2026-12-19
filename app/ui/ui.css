@@ -1,6 +1,7 @@
 /* Shared parts of the main window. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 1px solid #00000030;
   margin-bottom: 16px;

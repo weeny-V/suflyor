@@ -18,7 +18,7 @@ afterEach(cleanup);
 
 const apply = (e: Event) => act(() => useEngine.getState().apply(e));
 const keys = (soniox: boolean, gladia: boolean, anthropic = true) =>
-  apply({ type: "keys.state", soniox, gladia, anthropic });
+  apply({ type: "keys.state", soniox, gladia, anthropic, verdicts: [] });
 const settings = (stt_provider: SttProvider) =>
   apply({
     type: "settings.state",
@@ -119,6 +119,32 @@ describe("around them", () => {
     expect(screen.getByRole("alert").textContent).toBe("Нет связи с движком, попробуй ещё раз");
     fireEvent.click(tab("Клавиши")); // it was about the other tab
     expect(screen.getByRole("alert").textContent).toBe("");
+  });
+
+  test("what is known about both keys is above the tabs on each of them, and leads to the settings", () => {
+    open();
+    const now = Math.floor(Date.now() / 1000);
+    const state = { type: "keys.state", soniox: false, gladia: true, anthropic: false } as const;
+    apply({ ...state, verdicts: [{ provider: "gladia", ok: true, at: now }] });
+    for (const name of ["Профили", "Настройки", "Клавиши"]) {
+      fireEvent.click(tab(name));
+      expect(button("Распознавание (Gladia): ключ работает")).toBeTruthy();
+      expect(button("Ответы (Claude): ключа нет")).toBeTruthy();
+    }
+    fireEvent.click(button("Ответы (Claude): ключа нет"));
+    expect(tab("Настройки").getAttribute("aria-selected")).toBe("true");
+    apply({ ...state, anthropic: true, verdicts: [{ provider: "gladia", ok: false, at: now }] });
+    expect(button("Распознавание (Gladia): ключ не подошёл")).toBeTruthy();
+    expect(button("Ответы (Claude): ключ ещё не проверен")).toBeTruthy();
+    settings("soniox"); // the other provider has its own key
+    expect(button("Распознавание (Soniox): ключа нет")).toBeTruthy();
+  });
+
+  test("the wizard has no line about the keys", () => {
+    setup();
+    keys(false, false);
+    settings("gladia");
+    expect(screen.queryByRole("button", { name: /^Распознавание/ })).toBeNull();
   });
 
   test("what quitting means is in sight next to the button", () => {

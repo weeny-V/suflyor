@@ -349,6 +349,7 @@ async def test_snapshot_on_connect_has_stt_keys_settings_history(stt):
         "soniox": False,
         "gladia": True,
         "anthropic": False,
+        "verdicts": [],
     }
     assert events[5] == {
         "type": "settings.state",
@@ -427,6 +428,8 @@ async def test_keys_set_never_echoes_key(server, stt, caplog):
                 "soniox": True,
                 "gladia": False,
                 "anthropic": False,
+                "verdicts": [],
+                "changed": "soniox",
             }
         assert stt.keys.get("soniox") == secret  # stored trimmed
         # malformed commands that carry the key must not echo it either
@@ -467,7 +470,9 @@ async def test_keys_checked_goes_only_to_requester(server, stt):
         }
         assert stt.checked_keys == ["s-key"]
         await b.send('{"type":"ping"}')
-        assert [json.loads(m)["type"] for m in await drain(b)] == ["pong"]
+        # what the key is worth is for everyone
+        types = [json.loads(m)["type"] for m in await drain(b)]
+        assert types == ["keys.state", "pong"]
 
 
 async def test_keys_check_does_not_block_other_commands(server, stt):
@@ -532,7 +537,9 @@ async def test_settings_switch_reopens_stream(server, stt):
         assert old.closed
         assert stt.connectors["gladia"].keys == ["g-key"]
         assert len(stt.open_streams()) == 1  # exactly one stream afterwards
-        assert json.loads(stt.settings_path.read_text("utf-8")) == {
+        saved = json.loads(stt.settings_path.read_text("utf-8"))
+        saved.pop("key_verdicts")  # see test_keys.py
+        assert saved == {
             "stt_provider": "gladia",
             "stt_languages": ["ru", "uk", "en"],
             "answer_model": "claude-sonnet-5-5",
@@ -566,7 +573,9 @@ async def test_settings_languages_only_saves_broadcasts_and_restarts(server, stt
         assert old.closed
         assert soniox.languages == [("ru", "uk", "en"), ("uk", "en")]
         assert len(stt.open_streams()) == 1
-        assert json.loads(stt.settings_path.read_text("utf-8")) == {
+        saved = json.loads(stt.settings_path.read_text("utf-8"))
+        saved.pop("key_verdicts")  # see test_keys.py
+        assert saved == {
             "stt_provider": "soniox",
             "stt_languages": ["uk", "en"],
             "answer_model": "claude-sonnet-5-5",
@@ -792,9 +801,8 @@ async def test_key_read_failure_on_connect_still_sends_keys_state(tmp_path, stt)
     errors = [e for e in events if e["type"] == "error"]
     assert [e["code"] for e in errors] == ["STT_FAILED"]
     keys = [e for e in events if e["type"] == "keys.state"]
-    assert keys == [
-        {"type": "keys.state", "soniox": False, "gladia": False, "anthropic": False}
-    ]
+    none = {"soniox": False, "gladia": False, "anthropic": False}
+    assert keys == [{"type": "keys.state", **none, "verdicts": []}]
 
 
 async def test_audio_stop_stops_stt_when_capture_never_started(tmp_path, stt):
