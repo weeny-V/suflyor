@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -166,18 +167,101 @@ def error_body(error_type: str, code: str | None = None) -> dict[str, Any]:
 
 
 async def collect(
-    client: LlmClient, model: LlmModel = SONNET, prompt: Prompt = PROMPT
+    client: LlmClient,
+    model: LlmModel = SONNET,
+    prompt: Prompt = PROMPT,
+    thorough: bool = False,
 ) -> list[str | LlmUsage]:
-    return [piece async for piece in client.answer(KEY, model, prompt)]
+    return [piece async for piece in client.answer(KEY, model, prompt, thorough)]
 
 
-async def failure(client: LlmClient) -> LlmError:
+async def failure(client: LlmClient, thorough: bool = False) -> LlmError:
     with pytest.raises(LlmError) as info:
-        await collect(client)
+        await collect(client, thorough=thorough)
     return info.value
 
 
 # --- the answer request ------------------------------------------------
+
+
+# A spoken answer is the request whose delay matters most, so it is compared byte by
+# byte with what was sent before pictures and thorough answers existed.
+SPOKEN_PROMPT = Prompt(
+    system="Отвечай коротко.",
+    stable=(
+        TextPart("резюме"),
+        ImagePart("image/png", b"\x89PNG"),
+        TextPart('job <"offer">'),
+    ),
+    volatile="Что такое ACID?\n",
+)
+SPOKEN_START = (
+    '{"max_tokens":2048,"messages":[{"role":"user","content":['
+    '{"type":"text","text":"резюме"},'
+    '{"type":"image","source":'
+    '{"type":"base64","media_type":"image/png","data":"iVBORw=="}},'
+    '{"type":"text","text":"job <\\"offer\\">","cache_control":{"type":"ephemeral"}},'
+    '{"type":"text","text":"Что такое ACID?\\n"}]}],'
+)
+SPOKEN_HEADERS = {
+    "accept": "application/json",
+    "content-type": "application/json",
+    "authorization": f"Bearer {KEY}",
+    "anthropic-version": "2026-10-21",
+}
+
+
+@pytest.mark.parametrize(
+    ("model", "rest", "beta"),
+    [
+        (
+            SONNET,
+            '"model":"claude-sonnet-5-5","fallbacks":"default",'
+            '"output_config":{"effort":"low"},"system":"Отвечай коротко.",'
+            '"thinking":{"type":"between_tools"},"stream":true}',
+            {"anthropic-beta": "server-side-fallback-2026-07-01"},
+        ),
+        (
+            OPUS,
+            '"model":"claude-opus-5-5","fallbacks":"default",'
+            '"output_config":{"effort":"low"},"system":"Отвечай коротко.",'
+            '"stream":true}',
+            {"anthropic-beta": "server-side-fallback-2026-07-01"},
+        ),
+        (
+            HAIKU,
+            '"model":"claude-haiku-5-5",'
+            '"output_config":{"effort":"low"},"system":"Отвечай коротко.",'
+            '"thinking":{"type":"disabled"},"stream":true}',
+            {},
+        ),
+    ],
+)
+async def test_spoken_answers_are_sent_as_before(
+    model: LlmModel, rest: str, beta: dict[str, str]
+):
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client, model, SPOKEN_PROMPT)
+
+    (request,) = api.requests
+    assert (request.method, str(request.url)) == (
+        "POST",
+        "https://api.anthropic.com/v1/messages",
+    )
+    assert request.content.decode() == SPOKEN_START + rest
+    ours = ("accept", "content-type", "authorization")
+    headers = {
+        name: value
+        for name, value in request.headers.items()
+        if name in ours or name.startswith("anthropic-")
+    }
+    assert headers == SPOKEN_HEADERS | beta
+    assert request.extensions["timeout"] == {
+        "connect": 3.0,
+        "read": 15.0,
+        "write": 15.0,
+        "pool": 15.0,
+    }
 
 
 async def test_answer_request_shape():
@@ -252,8 +336,73 @@ async def test_thinking_and_effort_follow_the_model():
     await collect(api.client, OPUS)
     assert "thinking" not in api.body
     assert api.body["output_config"] == {"effort": "low"}
-    await collect(api.client, LlmModel("old", "Old", None, None, False, False))
+    await collect(api.client, LlmModel("old", "Old", None, None, False, False, False))
     assert not {"thinking", "output_config"} & api.body.keys()
+
+
+SCREEN_PROMPT = replace(PROMPT, images=(ImagePart("image/jpeg", b"\xff\xd8JPEG"),))
+
+
+@pytest.mark.parametrize("thorough", [False, True])
+async def test_image_goes_after_the_cached_part(thorough: bool):
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client, prompt=SCREEN_PROMPT, thorough=thorough)
+
+    picture = {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/jpeg",
+            "data": base64.b64encode(b"\xff\xd8JPEG").decode(),
+        },
+    }
+    _, last_stable, image, question = api.body["messages"][0]["content"]
+    assert last_stable["cache_control"] == {"type": "ephemeral"}
+    assert image == picture  # new every time: no cache mark
+    assert question == {"type": "text", "text": "QUESTION-TEXT"}
+
+    await collect(api.client, prompt=replace(SCREEN_PROMPT, stable=()))
+    assert api.body["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert api.body["messages"][0]["content"] == [picture, question]
+
+
+async def test_quick_request_with_an_image_is_as_fast_as_a_spoken_one():
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client, prompt=SCREEN_PROMPT)
+    body = api.body
+    assert body["max_tokens"] == 2048
+    assert body["thinking"] == {"type": "between_tools"}
+    assert body["output_config"] == {"effort": "low"}
+
+
+@pytest.mark.parametrize("model", DEFAULT_MODELS)
+async def test_thorough_request_thinks(model: LlmModel):
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client, model, SCREEN_PROMPT, thorough=True)
+    body = api.body
+    assert body["thinking"] == {"type": "adaptive"}
+    assert body["output_config"] == {"effort": "high"}
+    assert body["max_tokens"] == 16000
+    assert body["stream"] is True
+    assert ("fallbacks" in body) is (model is not HAIKU)
+    # Thinking may send nothing but pings, which only the HTTP library sees: its limit
+    # is the one for silence.
+    assert api.requests[0].extensions["timeout"] == {
+        "connect": 3.0,
+        "read": 45.0,
+        "write": 45.0,
+        "pool": 45.0,
+    }
+
+
+async def test_thorough_without_adaptive_support_sends_no_thinking():
+    api = streaming([START, *text_block("ok"), *ending()])
+    await collect(api.client, replace(HAIKU, adaptive=False), thorough=True)
+    assert "thinking" not in api.body
+    assert api.body["output_config"] == {"effort": "high"}
+
+    await collect(api.client, replace(HAIKU, low_effort=False), thorough=True)
+    assert "output_config" not in api.body
 
 
 async def test_environment_changes_neither_address_nor_key(
@@ -299,6 +448,19 @@ async def test_empty_thinking_block_is_ignored():
     pieces = await collect(api.client)
     assert pieces[0] == "ok"
     assert len(pieces) == 2
+
+
+async def test_thinking_is_never_yielded_as_text():
+    thinking = block(
+        0,
+        {"type": "thinking", "thinking": "", "signature": ""},
+        {"type": "thinking_delta", "thinking": "SECRET-THOUGHT"},
+        {"type": "signature_delta", "signature": "sig"},
+    )
+    ping: Event = ("ping", {})
+    events = [START, ping, *thinking, ping, *text_block("ok", index=1), *ending()]
+    pieces = await collect(streaming(events).client, thorough=True)
+    assert pieces == ["ok", LlmUsage(7, 900, 30, 42)]
 
 
 async def test_text_continues_after_a_server_side_fallback():
@@ -634,7 +796,10 @@ async def test_list_models_reads_capabilities():
         {
             "data": [
                 model_info(
-                    "s", line="sonnet", thinking=["between_tools"], supported=both
+                    "s",
+                    line="sonnet",
+                    thinking=["between_tools", "adaptive"],
+                    supported=both,
                 ),
                 model_info("gone", lifecycle="deprecated"),
                 model_info("o", line="opus", supported=both),
@@ -658,11 +823,11 @@ async def test_list_models_reads_capabilities():
         lambda r: httpx2.Response(200, json=pages["after_id" in r.url.params]),
     )
     assert await api.client.list_models(KEY) == [
-        LlmModel("s", "S", "sonnet", "between_tools", True, True),
-        LlmModel("o", "O", "opus", None, True, True),
-        LlmModel("h", "H", "haiku", "disabled", True, True),
-        LlmModel("plain", "Plain", None, None, False, False),
-        LlmModel("bare", "Bare", None, None, False, False),
+        LlmModel("s", "S", "sonnet", "between_tools", True, True, True),
+        LlmModel("o", "O", "opus", None, True, True, False),
+        LlmModel("h", "H", "haiku", "disabled", True, True, False),
+        LlmModel("plain", "Plain", None, None, False, False, False),
+        LlmModel("bare", "Bare", None, None, False, False, False),
     ]
 
 
@@ -789,10 +954,31 @@ async def test_failed_sdk_import_is_tried_again(monkeypatch: pytest.MonkeyPatch)
 # --- connections (a real HTTP client against a local server) -------------
 
 
+class SkippingClock:
+    """The clock of the running event loop, and with it of every timeout on it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        loop = asyncio.get_running_loop()
+        real = loop.time
+        self._skipped = 0.0
+        monkeypatch.setattr(loop, "time", lambda: real() + self._skipped)
+
+    async def skip(self, seconds: float) -> None:
+        await asyncio.sleep(0.05)  # let the client read what it was sent, and wait
+        self._skipped += seconds
+        await asyncio.sleep(0.05)  # let the timeouts act
+
+
 class LocalServer:
-    """HTTP/1.1 with keep-alive: which connection did every request come on?"""
+    """HTTP/1.1 with keep-alive: which connection did every request come on?
+    With `script` it answers with these events, each after a pause on `clock`, and
+    then stays silent; `dropped` is set when the client closes the connection."""
 
     def __init__(self) -> None:
+        self.clock: SkippingClock | None = None
+        self.script: list[tuple[float, list[Event]]] = []
+        self.played = asyncio.Event()
+        self.dropped = asyncio.Event()
         self.connections = 0
         self.requests: list[int] = []
         self.writers: list[asyncio.StreamWriter] = []
@@ -813,11 +999,32 @@ class LocalServer:
                 self.requests.append(number)
                 if self.hang_up_on_request:
                     return
+                if self.script:
+                    await self._play(reader, writer)
+                    return
                 await self._reply(writer, streaming=bool(body.get("stream")))
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
             writer.close()
+
+    async def _play(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        assert self.clock is not None
+        writer.write(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n")
+        writer.write(b"transfer-encoding: chunked\r\n\r\n")
+        try:
+            for pause_s, events in self.script:
+                await self.clock.skip(pause_s)
+                if events:
+                    data = sse(events)
+                    writer.write(b"%x\r\n%s\r\n" % (len(data), data))
+                    await writer.drain()
+            self.played.set()
+            await reader.read()  # returns when the client hangs up
+        finally:
+            self.dropped.set()
 
     async def _reply(self, writer: asyncio.StreamWriter, streaming: bool) -> None:
         writer.write(b"HTTP/1.1 200 OK\r\n")
@@ -840,7 +1047,7 @@ class LocalServer:
 
 @asynccontextmanager
 async def local_api(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, limit_s: float = 60
 ) -> AsyncIterator[tuple[LocalServer, ClaudeClient]]:
     local = LocalServer()
     server = await asyncio.start_server(local.handle, "127.0.0.1", 0)
@@ -849,7 +1056,7 @@ async def local_api(
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     client = ClaudeClient()
     try:
-        async with asyncio.timeout(60):
+        async with asyncio.timeout(limit_s):
             yield local, client
     finally:
         await client.aclose()
@@ -916,6 +1123,98 @@ async def test_connection_lost_as_it_is_reused_is_network(
         server.hang_up_on_request = False
         assert (await collect(client))[0] == "ok"  # the retry gets a new connection
         assert server.requests == [1, 1, 2]
+
+
+# --- how long a thorough answer may take (the same server, a skipping clock) ---
+
+PING: list[Event] = [("ping", {})]
+THINKING: list[Event] = block(
+    0,
+    {"type": "thinking", "thinking": "", "signature": ""},
+    {"type": "signature_delta", "signature": "sig"},
+)
+SOLUTION = text_block("ok", index=1)
+
+
+@asynccontextmanager
+async def slow_api(
+    monkeypatch: pytest.MonkeyPatch, *script: tuple[float, list[Event]]
+) -> AsyncIterator[tuple[LocalServer, ClaudeClient]]:
+    async with local_api(monkeypatch, limit_s=1000) as (server, client):
+        await client.preload()  # its time limit is on the same clock
+        server.clock = SkippingClock(monkeypatch)
+        server.script = list(script)
+        yield server, client
+
+
+async def test_long_thinking_does_not_time_out(monkeypatch: pytest.MonkeyPatch):
+    """The text of the thinking is not sent: a minute of it is an empty block and
+    pings, which the SDK swallows."""
+    async with slow_api(
+        monkeypatch,
+        (0, [START, *THINKING[:1]]),
+        (20, PING),
+        (40, PING),
+        (40, [*THINKING[1:], *SOLUTION, *ending()]),
+    ) as (_, client):
+        assert (await collect(client, thorough=True))[0] == "ok"
+
+
+async def test_pause_in_a_thorough_answer_does_not_time_out(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with slow_api(
+        monkeypatch,
+        (0, [START, *THINKING, *SOLUTION[:2]]),
+        (40, PING),
+        (40, [*SOLUTION[1:], *ending()]),
+    ) as (_, client):
+        assert (await collect(client, thorough=True))[:2] == ["ok", "ok"]
+
+
+@pytest.mark.parametrize("sent", [[START], [START, *THINKING, *SOLUTION[:2]]])
+async def test_silence_of_45_s_is_a_network_error(
+    monkeypatch: pytest.MonkeyPatch, sent: list[Event]
+):
+    async with slow_api(monkeypatch, (0, sent), (46, [])) as (server, client):
+        now = asyncio.get_running_loop().time
+        start = now()
+        err = await failure(client, thorough=True)
+        assert 45 <= now() - start < 55
+        assert err.kind == "network"
+        assert err.debug == "answer: APITimeoutError"
+        await server.dropped.wait()
+
+
+async def test_pings_without_words_end_after_120_s(monkeypatch: pytest.MonkeyPatch):
+    pings = [(40.0, PING)] * 2
+    async with slow_api(monkeypatch, (0, [START]), *pings, (41, PING)) as (
+        server,
+        client,
+    ):
+        now = asyncio.get_running_loop().time
+        start = now()
+        err = await failure(client, thorough=True)
+        assert err.kind == "network"
+        assert err.debug == "answer: TimeoutError"
+        assert 120 <= now() - start < 130
+        await server.dropped.wait()
+
+
+async def test_cancelling_a_thorough_request_drops_the_connection(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with slow_api(monkeypatch, (0, [START, *THINKING[:1]]), (20, PING)) as (
+        server,
+        client,
+    ):
+        reading = asyncio.create_task(collect(client, thorough=True))
+        await server.played.wait()
+        assert not server.dropped.is_set()
+        reading.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reading
+        await server.dropped.wait()
 
 
 # --- secrets -----------------------------------------------------------

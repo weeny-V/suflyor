@@ -98,11 +98,13 @@ class WatchedLlm:
         await self._llm.preload()
 
     async def answer(
-        self, key: str, model: LlmModel, prompt: Prompt
+        self, key: str, model: LlmModel, prompt: Prompt, thorough: bool = False
     ) -> AsyncGenerator[str | LlmUsage, None]:
         proven = False
         try:
-            async with aclosing(self._llm.answer(key, model, prompt)) as reply:
+            async with aclosing(
+                self._llm.answer(key, model, prompt, thorough)
+            ) as reply:
                 async for piece in reply:
                     if not proven:
                         proven = True

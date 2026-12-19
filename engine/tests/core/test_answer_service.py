@@ -1091,9 +1091,9 @@ class StubbornLlm(FakeLlm):
             except asyncio.CancelledError:
                 pass
 
-    async def answer(self, key, model, prompt):
+    async def answer(self, key, model, prompt, thorough=False):
         await self._hold()
-        async with aclosing(super().answer(key, model, prompt)) as reply:
+        async with aclosing(super().answer(key, model, prompt, thorough)) as reply:
             async for item in reply:
                 yield item
 

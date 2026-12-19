@@ -33,8 +33,8 @@ from .harness import (
 
 KEY = "sk-ant-SECRET-123"
 SONNET, OPUS, HAIKU = DEFAULT_MODELS
-NEW_MODEL = LlmModel("claude-next", "Claude Next", "opus", None, True, True)
-BLIND_MODEL = LlmModel("claude-old", "Claude Old", None, None, False, False)
+NEW_MODEL = LlmModel("claude-next", "Claude Next", "opus", None, True, True, True)
+BLIND_MODEL = LlmModel("claude-old", "Claude Old", None, None, False, False, False)
 QUESTION = "What is Docker?"
 
 

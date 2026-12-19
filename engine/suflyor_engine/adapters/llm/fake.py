@@ -43,6 +43,7 @@ class LlmCall:
     user: str = ""
     schema: dict[str, Any] | None = None
     timeout_s: float | None = None
+    thorough: bool = False
     state: Literal["running", "done", "failed", "cancelled"] = "running"
 
 
@@ -88,9 +89,9 @@ class FakeLlm:
             raise self.errors["preload"]
 
     async def answer(
-        self, key: str, model: LlmModel, prompt: Prompt
+        self, key: str, model: LlmModel, prompt: Prompt, thorough: bool = False
     ) -> AsyncGenerator[str | LlmUsage, None]:
-        with self._recorded(LlmCall("answer", key, model, prompt)):
+        with self._recorded(LlmCall("answer", key, model, prompt, thorough=thorough)):
             script = self.answers.pop(0) if self.answers else self.default_answer
             if not any(isinstance(step, LlmUsage) for step in script):
                 script = [*script, USAGE]
