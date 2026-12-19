@@ -105,10 +105,12 @@ function Quit() {
           onCancel={() => setStep(null)}
         />
       )}
-      <WaitButton ref={button} aria-describedby="quit-hint" waiting={waiting} onClick={start}>
-        {waiting ? strings.savingAndQuitting : strings.quit}
-      </WaitButton>
-      <p id="quit-hint">{strings.quitHint}</p>
+      <div className="quit">
+        <WaitButton ref={button} aria-describedby="quit-hint" waiting={waiting} onClick={start}>
+          {waiting ? strings.savingAndQuitting : strings.quit}
+        </WaitButton>
+        <p id="quit-hint">{strings.quitHint}</p>
+      </div>
     </footer>
   );
 }

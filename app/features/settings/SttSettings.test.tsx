@@ -93,6 +93,13 @@ describe("SttSettings", () => {
     },
   );
 
+  test("what is under way is said above the field: below, the strip at the bottom may hide it", () => {
+    render(<SttSettings send={vi.fn(() => true)} />);
+    const field = screen.getByLabelText("Ключ API");
+    const line = screen.getByRole("status");
+    expect(line.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   test("a new check clears the error of the previous one", () => {
     useEngine.setState({ keyCheck: { provider: "soniox", ok: false, code: "STT_NETWORK" } });
     render(<SttSettings send={vi.fn(() => true)} />);

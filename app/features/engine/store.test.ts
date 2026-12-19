@@ -362,6 +362,7 @@ describe("reduce: transcript and stt", () => {
     s = reduce(s, { type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" });
     expect(reduce(s, said(false, 5)).keyCheck).not.toBeNull();
     expect(reduce(s, said(true, 9)).keyCheck).toBeNull();
+    expect(reduce(s, said(true, 5)).keyCheck).toBeNull(); // within the same second
   });
 
   test("clearKeyCheck action drops the result", async () => {

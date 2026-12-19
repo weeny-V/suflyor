@@ -1,6 +1,6 @@
 /* what gets the focus must not hide under the two strips that stay in place */
 html {
-  scroll-padding: 56px 0 96px;
+  scroll-padding: 56px 0 136px;
 }
 main {
   font-family: "Segoe UI", system-ui, sans-serif;
@@ -43,8 +43,16 @@ main footer {
   padding: 12px 0;
   background: Canvas;
 }
-main footer p {
-  margin: 6px 0 0;
+/* the hint is beside the button, and under it only in a narrow window */
+main footer .quit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+main footer .quit p {
+  flex: 1 1 320px;
+  margin: 0;
   font-size: 0.875em;
   opacity: 0.8;
 }

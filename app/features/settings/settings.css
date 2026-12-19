@@ -52,6 +52,11 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
+  margin-bottom: 0;
+}
+/* it has its place even when it is empty: the field below must not jump */
+.key-state + .result {
+  margin-top: 4px;
 }
 .key-dot {
   flex: none;

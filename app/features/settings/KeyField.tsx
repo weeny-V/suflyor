@@ -75,7 +75,7 @@ export function useKey(provider: KeyProvider) {
 }
 
 /** The key of a provider in the settings: save (and check), check, delete. What is known
- * about the key stays in sight; the line below is for what is under way and what to do. */
+ * about the key stays in sight; the line under it is for what is under way and what to do. */
 export function KeyForm({ provider, send }: { provider: KeyProvider; send: Send }) {
   const { saved, saving, checking, result } = useKey(provider);
   const state = useKeyState(provider);
@@ -111,6 +111,9 @@ export function KeyForm({ provider, send }: { provider: KeyProvider; send: Send 
         <KeyDot state={state.state} />
         {keyStateText(state, today)}
       </p>
+      <div role="status" className={!busy && problem ? "result error" : "result"}>
+        {status}
+      </div>
       <KeyInput saved={saved} provider={provider} value={input.value} onChange={input.setValue} />
       <div className="row">
         <WaitButton waiting={busy} disabled={input.value.trim() === ""} onClick={() => void save()}>
@@ -122,9 +125,6 @@ export function KeyForm({ provider, send }: { provider: KeyProvider; send: Send 
         <WaitButton waiting={busy} disabled={!saved} onClick={remove}>
           {strings.sttKeyDelete}
         </WaitButton>
-      </div>
-      <div role="status" className={!busy && problem ? "result error" : "result"}>
-        {status}
       </div>
     </>
   );

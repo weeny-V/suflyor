@@ -46,6 +46,8 @@ const SOURCES: Source[] = ["them", "me"];
 const KEEP_FINALS = 2;
 const KEEP_ANSWERS = 20; // as many as the engine keeps
 
+type KnownVerdict = { ok: boolean; at: number };
+
 export type EngineView = {
   conn: ConnState;
   engine: EngineStatus;
@@ -72,7 +74,7 @@ export type EngineView = {
   models: ModelInfo[];
   keys: Record<KeyProvider, boolean>;
   /** What the providers last said about the saved keys; none: not checked yet. */
-  keyVerdicts: Partial<Record<KeyProvider, { ok: boolean; at: number }>>;
+  keyVerdicts: Partial<Record<KeyProvider, KnownVerdict>>;
   settings: { sttProvider: SttProvider; sttLanguages: SttLanguage[] };
   /** Model ids from the settings; null until the engine has told them. They may be missing
    * from `models`, which is not saved by the engine. */
@@ -116,6 +118,11 @@ export const initialView: EngineView = {
 
 function clearIf(error: EngineView["error"], code: ErrorCode): EngineView["error"] {
   return error?.code === code ? null : error;
+}
+
+/** The date alone does not tell: it is in whole seconds. */
+function sameVerdict(a?: KnownVerdict, b?: KnownVerdict): boolean {
+  return a?.ok === b?.ok && a?.at === b?.at;
 }
 
 const NO_STT_ERRORS: EngineView["sttError"] = { them: null, me: null };
@@ -276,7 +283,7 @@ function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
         provider !== undefined &&
         (provider === e.changed ||
           keys[provider] !== s.keys[provider] ||
-          (!ok && keyVerdicts[provider]?.at !== s.keyVerdicts[provider]?.at));
+          (!ok && !sameVerdict(keyVerdicts[provider], s.keyVerdicts[provider])));
       return {
         ...s,
         keys,
