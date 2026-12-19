@@ -14,6 +14,7 @@ from suflyor_engine.core.transcript import Utterance
 MAX_QUESTION_CHARS = 120
 WORD_CUT_FROM = 80  # cut at a space only if it is later than this
 SPECULATE_MIN_WORDS = 3
+CHECK_TIMEOUT_S = 2.5
 
 VerdictKind = Literal["question", "incomplete", "skip"]
 AnswerLangCode = Literal["ru", "uk", "en", "other"]
@@ -188,11 +189,34 @@ def _parse(data: dict[str, Any], inp: DetectorInput) -> Verdict:
     )
 
 
+def unchecked_question(utterances: Sequence[Utterance]) -> Verdict:
+    """The verdict for phrases that are answered without the detector's reply: the
+    question is their text as it is."""
+    lang = next((u.lang for u in reversed(utterances) if u.lang), None)
+    return Verdict(
+        kind="question",
+        question=_shorten(" ".join(" ".join(u.text for u in utterances).split())),
+        lang=lang if lang in ("ru", "uk", "en") else "other",
+        continues_previous=False,
+        reason=None,
+        addressee=None,
+    )
+
+
 async def detect(
-    llm: LlmClient, key: str, model: LlmModel, inp: DetectorInput
+    llm: LlmClient,
+    key: str,
+    model: LlmModel,
+    inp: DetectorInput,
+    timeout_s: float = CHECK_TIMEOUT_S,
 ) -> Verdict:
     """Raises LlmError: the client's own, or "failed" for a reply that does not fit."""
     data = await llm.classify(
-        key, model, _system(inp.mode, inp.names), _user_text(inp), DETECTOR_SCHEMA
+        key,
+        model,
+        _system(inp.mode, inp.names),
+        _user_text(inp),
+        DETECTOR_SCHEMA,
+        timeout_s,
     )
     return _parse(data, inp)

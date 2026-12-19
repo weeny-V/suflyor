@@ -12,6 +12,7 @@ from suflyor_engine.core.question_detector import (
     Verdict,
     detect,
     looks_like_question,
+    unchecked_question,
     worth_speculating,
 )
 from suflyor_engine.core.transcript import Utterance
@@ -323,3 +324,19 @@ def test_cases_have_other_language_and_mixed_ukrainian():
     )
     assert cases["uk-18"]["expect"]["lang"] == "uk"
     assert cases["uk-19"]["expect"]["lang"] == "uk"
+
+
+def test_unchecked_question_is_the_text_of_all_phrases():
+    halves = [utt("Расскажите, как  вы"), utt("решали конфликт?", id=2)]
+    v = unchecked_question(halves)
+    assert (v.kind, v.question) == ("question", "Расскажите, как вы решали конфликт?")
+    assert not v.continues_previous
+    assert len(unchecked_question([utt("слово " * 50)]).question) <= 120
+
+
+@pytest.mark.parametrize(
+    ("spoken", "expected"), [("uk", "uk"), ("de", "other"), (None, "other")]
+)
+def test_unchecked_question_takes_the_recognised_language(spoken, expected):
+    heard = Utterance("them", 1, "Was?", spoken, 0, 0)
+    assert unchecked_question([heard]).lang == expected
