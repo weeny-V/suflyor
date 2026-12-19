@@ -1,8 +1,8 @@
 """Whether the models can be asked right now: the key, the block and the warm-up.
 
 The block. `blocked` is the code of an error that only the user can fix (key, money,
-model). `renew` lifts it: a new key, new settings, a new session or an answer that
-worked after all.
+model). `renew` lifts it: a new key, new settings, a new session or, if it was about
+money, an answer that worked after all.
 
 The epoch. `epoch` changes whenever what earlier requests and key reads have learned is
 out of date. Who sends a request remembers the epoch it was sent in and gives it to
@@ -20,8 +20,8 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
+from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
 from suflyor_engine.core.answer_prompt import build_prompt
-from suflyor_engine.core.answer_run import ERROR_CODES, log_crash
 from suflyor_engine.core.llm_types import LlmClient, LlmError, LlmModel
 from suflyor_engine.core.profile import ActiveProfile, Mode
 from suflyor_engine.core.question_detector import DetectorInput, detect
@@ -102,8 +102,9 @@ class ModelAccess:
             self.blocked = ERROR_CODES[error.kind]
             self._changed()
 
-    async def renew(self, listening: bool) -> None:
-        """Forget the block and, while listening, look for a key and warm up."""
+    async def renew(self, listening: bool, *, just_answered: bool = False) -> None:
+        """Forget the block and, while listening, look for a key and warm up (after an
+        answer only the detector: the answer itself has warmed its own model up)."""
         self.suspend()
         self.blocked = None
         if not listening:
@@ -117,7 +118,7 @@ class ModelAccess:
             return  # stopped or renewed again meanwhile
         self._changed()
         if self.blocked is None:
-            self._warm_up = self._spawn(self._keep_warm(epoch))
+            self._warm_up = self._spawn(self._keep_warm(epoch, just_answered))
 
     def suspend(self) -> None:
         """No warm-up, and errors of the requests under way no longer count."""
@@ -132,44 +133,47 @@ class ModelAccess:
         """A request goes to the answer model: its cache is fresh."""
         self._asked_at = self._clock()
 
-    async def _keep_warm(self, epoch: int) -> None:
+    async def _keep_warm(self, epoch: int, just_answered: bool) -> None:
         config = self._config()
-        await asyncio.gather(
-            self._quietly(self._warm_answer, config, epoch),
-            self._quietly(self._warm_detector, config, epoch),
-        )
+        first = [self._warm(self._ask_detector, config, epoch)]
+        if not just_answered:
+            self.note_request()
+            first.append(self._warm(self._ask_model, config, epoch))
+        await asyncio.gather(*first)
         while self.blocked is None:
             left = self._asked_at + WARM_AFTER_S - self._clock()
             if left > 0:
                 await self._sleep(left)
             else:
-                await self._quietly(self._warm_answer, config, epoch)
+                self.note_request()  # even if it fails: the next try is as late
+                await self._warm(self._ask_model, config, epoch)
 
-    async def _quietly(
+    async def _warm(
         self,
-        warm: Callable[[AnswerConfig], Awaitable[None]],
+        ask: Callable[[str, AnswerConfig], Awaitable[None]],
         config: AnswerConfig,
         epoch: int,
     ) -> None:
-        """A failed warm-up is only logged, unless it blocks answers."""
+        """A failure is only logged, unless it blocks answers."""
         try:
-            await warm(config)
+            key = await self.get_key()
+            if self.blocked is None and epoch == self.epoch:
+                await ask(key, config)
         except LlmError as e:
             log.warning("answers: warm-up failed: %s", e)
             self.block_on(e, epoch)
         except Exception as e:
             log_crash("answer warm-up", e)
 
-    async def _warm_answer(self, config: AnswerConfig) -> None:
-        self.note_request()
+    async def _ask_model(self, key: str, config: AnswerConfig) -> None:
         prompt = build_prompt(config.active, (), ())
-        await self._llm.warm_up(await self.get_key(), config.answer_model, prompt)
+        await self._llm.warm_up(key, config.answer_model, prompt)
 
-    async def _warm_detector(self, config: AnswerConfig) -> None:
+    async def _ask_detector(self, key: str, config: AnswerConfig) -> None:
         nothing_said = DetectorInput((), (), config.mode, config.names, None)
         await detect(
             self._llm,
-            await self.get_key(),
+            key,
             config.detector_model,
             nothing_said,
             DETECTOR_WARM_UP_TIMEOUT_S,

@@ -1,6 +1,7 @@
 import asyncio
 import gc
 import logging
+import random
 import re
 import threading
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
@@ -10,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from suflyor_engine.adapters.llm.fake import AnswerStep, FakeLlm, VerdictStep
+from suflyor_engine.adapters.llm.fake import AnswerStep, FakeLlm, LlmCall, VerdictStep
 from suflyor_engine.adapters.storage.keys import MemoryKeyStore
 from suflyor_engine.core.answer_service import (
     CLOSE_TIMEOUT_S,
@@ -21,6 +22,7 @@ from suflyor_engine.core.answer_service import (
     AnswerService,
 )
 from suflyor_engine.core.llm_types import DEFAULT_MODELS, LlmError, TextPart
+from suflyor_engine.core.model_access import ModelAccess
 from suflyor_engine.core.profile import ActiveProfile, Document, Profile, ProfileFile
 from suflyor_engine.core.transcript import Utterance
 
@@ -432,6 +434,20 @@ async def test_continuation_replaces_card(make: MakeRig) -> None:
     assert [e[0] for e in rig.sink.of("done")] == [new]
 
 
+async def test_two_continuations_in_a_row(make: MakeRig) -> None:
+    more = verdict(question="Ещё?", continues=True)
+    rig = make(verdicts=[verdict(), more, more])
+    await rig.start()
+    said = []
+    for text in (QUESTION, "А именно на Python?", "И сколько это заняло?"):
+        said.append((await rig.say(text)).id)
+        await rig.clock.advance(20)
+    cards = rig.sink.of("started")
+    assert [ids for _, ids, *_ in cards] == [tuple(said[:n]) for n in (1, 2, 3)]
+    assert [replaces for *_, replaces in cards] == [None, cards[0][0], cards[1][0]]
+    assert [r.id for r in rig.svc.history] == [cards[2][0]]
+
+
 async def test_old_card_is_not_continued(make: MakeRig) -> None:
     rig = make(verdicts=[verdict(), verdict(continues=True)])
     await rig.start()
@@ -606,6 +622,34 @@ async def test_answer_last_after_skip(make: MakeRig) -> None:
     assert rig.sink.of("slow") == []  # waiting is counted from the key press
     assert len(rig.sink.of("done")) == 1
     assert len(rig.checks) == 1
+
+
+@pytest.mark.parametrize("reply", [SKIP, LlmError("failed")])
+async def test_answer_last_answers_all_that_was_skipped_together(
+    make: MakeRig, reply: VerdictStep
+) -> None:
+    rig = make(verdicts=[[asyncio.Event()], reply])
+    await rig.start()
+    u1 = await rig.say(HALF_1)
+    u2 = await rig.say("решали конфликт")
+    assert len(rig.sink.of("skipped")) == 1
+    assert rig.svc.answer_last() is True
+    await settle()
+    [(_, ids, title, *_)] = rig.sink.of("started")
+    assert ids == (u1.id, u2.id)
+    assert title == f"{HALF_1} решали конфликт"
+    assert rig.asked() == [u1.text, u2.text]
+
+
+async def test_answer_last_forgets_the_older_skipped_group(make: MakeRig) -> None:
+    rig = make(verdicts=[[asyncio.Event()], SKIP, SKIP])
+    await rig.start()
+    await rig.say(HALF_1)
+    await rig.say(HALF_2)
+    u = await rig.say(STATEMENT)
+    assert rig.svc.answer_last() is True
+    await settle()
+    assert rig.sink.of("started")[0][1] == (u.id,)
 
 
 async def test_answer_last_after_stop(make: MakeRig) -> None:
@@ -875,7 +919,7 @@ async def test_answer_last_while_blocked_tries_once(make: MakeRig) -> None:
 
 
 async def test_answer_last_that_works_lifts_the_block(make: MakeRig) -> None:
-    rig = make([[LlmError("no_balance")]], [LlmError("no_balance")])
+    rig = make([[asyncio.Event()]], [LlmError("no_balance")])
     await rig.start()
     await rig.say()
     assert rig.svc.state[0] == "blocked"
@@ -883,8 +927,91 @@ async def test_answer_last_that_works_lifts_the_block(make: MakeRig) -> None:
     assert rig.svc.answer_last() is True
     await settle()
     assert rig.svc.state == ("ready", None)
+    assert len(rig.llm.calls_to("warm_up")) == 1  # the answer itself was the warm-up
     await rig.say(QUESTION_2)
     assert len(rig.svc.history) == 2
+    await rig.clock.advance(241)
+    assert len(rig.llm.calls_to("warm_up")) == 2
+
+
+async def test_answer_begun_before_the_money_ran_out_lifts_nothing(
+    make: MakeRig,
+) -> None:
+    rig = make(
+        [["- раз\n", 1.0, "- два"], [asyncio.Event()]],
+        [verdict(), LlmError("no_balance")],
+    )
+    await rig.start()
+    await rig.say()
+    await rig.say(STATEMENT)
+    await rig.clock.advance(2)
+    assert rig.svc.history[0].state == "done"
+    assert rig.svc.state == ("blocked", "LLM_NO_BALANCE")
+
+
+async def test_good_answers_do_not_lift_the_block_of_a_bad_detector_model(
+    make: MakeRig,
+) -> None:
+    rig = make([[asyncio.Event()]], [LlmError("bad_model")])
+    await rig.start()
+    await rig.say(STATEMENT)
+    assert rig.svc.state == ("blocked", "LLM_BAD_MODEL")
+    states, sent = rig.sink.of("state"), len(rig.llm.calls)
+    for _ in range(3):
+        assert rig.svc.answer_last() is True
+        await rig.clock.advance(1)
+        assert rig.svc.history[-1].state == "done"
+    assert rig.sink.of("state") == states
+    assert [c.method for c in rig.llm.calls[sent:]] == ["answer"] * 3
+
+
+async def test_no_retry_if_a_block_arrived_during_the_pause(make: MakeRig) -> None:
+    rig = make(
+        [[LlmError("network")], [asyncio.Event()]], [verdict(), LlmError("bad_key")]
+    )
+    await rig.start()
+    await rig.say()
+    await rig.clock.advance(0.25)
+    await rig.say(STATEMENT)
+    assert rig.svc.state == ("blocked", "LLM_BAD_KEY")
+    sent = len(rig.llm.calls)
+    await rig.clock.advance(5)
+    assert len(rig.llm.calls) == sent
+    [record] = rig.svc.history
+    assert rig.sink.of("failed") == [(record.id, "LLM_BAD_KEY")]
+
+
+async def test_answer_asked_for_while_blocked_is_retried(make: MakeRig) -> None:
+    rig = make(
+        [[asyncio.Event()], [LlmError("network")], ["- раз"]], [LlmError("bad_model")]
+    )
+    await rig.start()
+    await rig.say(STATEMENT)
+    assert rig.svc.answer_last() is True
+    await rig.clock.advance(1)
+    assert [(r.bullets, r.state) for r in rig.svc.history] == [("раз", "done")]
+
+
+def model_access(rig: Rig) -> ModelAccess:
+    """On its own, to block it at a moment that the service cannot be stopped at."""
+    return ModelAccess(
+        rig.llm,
+        rig.keys,
+        lambda: rig.config,
+        rig.clock,
+        rig.clock.sleep,
+        asyncio.create_task,
+        lambda: None,
+    )
+
+
+async def test_block_before_the_warm_up_began_stops_it(make: MakeRig) -> None:
+    rig = make()
+    access = model_access(rig)
+    await access.renew(listening=True)
+    access.block_on(LlmError("no_balance"), access.epoch)
+    await settle()
+    assert rig.llm.calls == []
 
 
 async def test_answer_last_without_a_key_says_why(make: MakeRig) -> None:
@@ -1145,6 +1272,29 @@ async def test_settings_changed_while_off_send_nothing(make: MakeRig) -> None:
 # --- what the user sees while waiting ---------------------------------------
 
 
+async def test_block_while_the_warm_up_reads_the_key_stops_it(make: MakeRig) -> None:
+    rig = make()
+    reading, go_on = threading.Event(), threading.Event()
+
+    def broken(provider: str) -> str | None:
+        raise OSError("credential manager")
+
+    def slow(provider: str) -> str | None:
+        reading.set()
+        go_on.wait(5)
+        return KEY
+
+    access = model_access(rig)
+    rig.keys.get = broken  # type: ignore[method-assign]
+    await access.renew(listening=True)  # so the warm-up has to read the key again
+    rig.keys.get = slow  # type: ignore[method-assign]
+    await until(reading.is_set)
+    access.block_on(LlmError("no_balance"), access.epoch)
+    go_on.set()
+    await until(lambda: len(asyncio.all_tasks()) == 1)
+    assert rig.llm.calls == []
+
+
 async def test_slow_is_reported_once(make: MakeRig) -> None:
     rig = make([[7.0, "- раз\n", 10.0, "- два"]])
     await rig.start()
@@ -1157,6 +1307,21 @@ async def test_slow_is_reported_once(make: MakeRig) -> None:
     await rig.clock.advance(30)
     assert rig.sink.of("slow") == [(id,)]
     assert rig.svc.history[0].state == "done"
+
+
+async def test_card_shown_late_is_not_slow_at_once(make: MakeRig) -> None:
+    rig = make([[asyncio.Event()]], [verdict("incomplete")])
+    await rig.start()
+    await rig.say(HALF_1)
+    for _ in range(6):
+        await rig.clock.advance(1)
+        rig.svc.partial("them")
+    await rig.clock.advance(1.5)  # shown 7.5 s after the phrase
+    assert len(rig.sink.of("started")) == 1
+    await rig.clock.advance(4.75)
+    assert rig.sink.of("slow") == []
+    await rig.clock.advance(0.25)
+    assert len(rig.sink.of("slow")) == 1
 
 
 async def test_answer_with_words_is_not_slow(make: MakeRig) -> None:
@@ -1216,6 +1381,49 @@ async def test_shown_ms_counts_from_phrase_end(
         "out": "50",
         "outcome": "done",
     }
+
+
+@pytest.mark.parametrize(
+    ("reply", "outcome"),
+    [
+        (verdict(), "question"),
+        (verdict("incomplete"), "incomplete"),
+        (SKIP, "skip:not_question"),
+        (verdict("skip", reason="other_person"), "skip:other_person"),
+        (LlmError("refused"), "error:refused"),
+        (LlmError("bad_key"), "error:bad_key"),
+        (RuntimeError("boom"), "error:failed"),
+    ],
+)
+async def test_every_finished_check_is_logged(
+    make: MakeRig,
+    caplog: pytest.LogCaptureFixture,
+    reply: VerdictStep,
+    outcome: str,
+) -> None:
+    caplog.set_level(logging.INFO)
+    rig = make(verdicts=[[asyncio.Event()], [0.5, reply]])
+    await rig.start()
+    u1 = await rig.say(HALF_1)  # its check is cancelled, not finished
+    u2 = await rig.say(STATEMENT)
+    await rig.clock.advance(5)
+    lines = [m for m in caplog.messages if m.startswith("check ")]
+    utt = f"{u1.id}+{u2.id}"
+    assert lines == [
+        f"check utt={utt} detect_ms=500 outcome={outcome} model={HAIKU.id}"
+    ]
+
+
+async def test_hidden_answer_that_failed_is_logged_as_failed(
+    make: MakeRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    rig = make([[LlmError("refused")]], [[0.5, SKIP]])
+    await rig.start()
+    await rig.say()
+    await rig.clock.advance(1)
+    [line] = answer_lines(caplog)
+    assert (line["outcome"], line["code"]) == ("failed", "LLM_REFUSED")
 
 
 async def test_every_answer_is_logged_once(
@@ -1324,3 +1532,174 @@ async def test_nothing_happens_after_aclose(make: MakeRig) -> None:
     await settle()
     assert len(rig.llm.calls) == sent
     assert rig.sink.events[seen:] == []
+
+
+# --- any order of events ----------------------------------------------------
+
+
+class CheckedSink(Sink):
+    """Notes every event that a client could not make sense of."""
+
+    def __init__(self, clock: Clock) -> None:
+        super().__init__()
+        self.clock = clock
+        self.problems: list[str] = []
+        self.said: set[int] = set()  # in this session
+        self.writing: dict[int, float] = {}  # cards without an end: when shown
+        self.cards: set[int] = set()  # on screen
+        self.last_id = 0
+        self.last_state: tuple[str, str | None] = ("off", None)
+
+    def new_session(self) -> None:
+        self.said.clear()
+        self.writing.clear()
+        self.cards.clear()
+
+    def _expect(self, ok: bool, event: tuple[Any, ...]) -> None:
+        if not ok:
+            self.problems.append(f"t={self.clock.t} {event}")
+
+    def _add(self, name: str, *args: Any) -> None:
+        event = (name, *args)
+        if name == "started":
+            id, ids, _, _, _, replaces = args
+            self._expect(id > self.last_id, event)
+            self._expect(set(ids) <= self.said and [*ids] == sorted({*ids}), event)
+            self._expect(replaces is None or replaces in self.cards, event)
+            self.cards.discard(replaces)
+            if replaces is not None:
+                self.writing.pop(replaces, None)
+            self.cards.add(id)
+            self.writing[id] = self.clock.t
+            self.last_id = id
+        elif name == "skipped":
+            self._expect(args[0] in self.said, event)
+            self._expect(self.last_state[0] == "ready", event)
+        elif name == "state":
+            self._expect(args != self.last_state, event)
+            self.last_state = args
+        else:
+            id = args[0]
+            self._expect(id in self.writing, event)
+            if name == "slow":
+                self._expect(self.clock.t > self.writing.get(id, 0), event)
+                self._expect((id,) not in self.of("slow"), event)
+                self._expect(id not in [d[0] for d in self.of("delta")], event)
+            elif name in ("done", "failed"):
+                self.writing.pop(id, None)
+        super()._add(name, *args)
+
+
+class CheckedCalls(list[LlmCall]):
+    """Notes requests sent although answers are off or blocked."""
+
+    def __init__(self, sink: CheckedSink) -> None:
+        super().__init__()
+        self.sink = sink
+        self.allowed_while_blocked = 0
+
+    def append(self, call: LlmCall) -> None:
+        super().append(call)
+        state = self.sink.last_state[0]
+        if call.method == "answer":
+            if state == "blocked":
+                self.allowed_while_blocked -= 1
+                self.sink._expect(self.allowed_while_blocked >= 0, (call.method, state))
+        else:
+            self.sink._expect(state == "ready", (call.method, state))
+
+
+def random_pause(rng: random.Random) -> float:
+    return rng.choice([0, 0, 0.25, 0.5, 1, 2, 4])
+
+
+def random_answer(rng: random.Random, errors: float) -> list[AnswerStep]:
+    script: list[AnswerStep] = []
+    for chunk in ("- СЕКРЕТ\n", "- два\n---\n", "тело\n@@ general"):
+        script.append(random_pause(rng))
+        if rng.random() < errors:
+            return [*script, random_error(rng)]
+        script.append(chunk)
+    return script
+
+
+def random_verdict(rng: random.Random, errors: float) -> list[VerdictStep]:
+    if rng.random() < errors:
+        return [random_pause(rng), random_error(rng)]
+    kind = rng.choice(["question", "question", "incomplete", "skip"])
+    reply = verdict(kind, "СЕКРЕТ?", continues=rng.random() < 0.3)
+    return [random_pause(rng), reply]
+
+
+def random_error(rng: random.Random) -> Exception:
+    kinds: list[Any] = [k for k in ERROR_CODES if k != "no_key"]
+    if rng.random() < 0.1:
+        return RuntimeError("СЕКРЕТ")
+    return LlmError(rng.choice(kinds))
+
+
+@pytest.mark.parametrize("seed", range(40))
+async def test_any_order_of_events_makes_sense(
+    make: MakeRig,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    seed: int,
+) -> None:
+    async def at_once(work: Callable[..., Any], *args: Any) -> Any:
+        return work(*args)  # a real thread would make the order random
+
+    monkeypatch.setattr(asyncio, "to_thread", at_once)
+    caplog.set_level(logging.INFO)
+    rng = random.Random(seed)
+    errors = (0, 0.05, 0.2, 0.5)[seed % 4]
+    rig = make(
+        [random_answer(rng, errors) for _ in range(300)],
+        [random_verdict(rng, errors) for _ in range(300)],
+    )
+    sink = CheckedSink(rig.clock)
+    calls = rig.llm.calls = CheckedCalls(sink)
+    svc = AnswerService(
+        rig.llm, rig.keys, lambda: rig.config, sink, rig.clock, rig.clock.sleep
+    )
+    rig.svc, rig.sink = svc, sink
+
+    await svc.start()
+    actions = ["them"] * 8 + ["me", "partial", "partial"] + ["last"] * 3
+    actions += ["start", "stop", "key", "config"]
+    for _ in range(60):
+        if rng.random() < 0.5:
+            await settle(rng.randint(1, 3))
+        else:
+            await rig.clock.advance(rng.choice([0.25, 0.5, 1, 1.5, 3, 30, 250]))
+        match rng.choice(actions):
+            case "them":
+                sink.said.add(rig._ids["them"] + 1)
+                rig.say_now(rng.choice([QUESTION_2, STATEMENT, "Угу."]))
+            case "me":
+                rig.say_now("СЕКРЕТ", "me")
+            case "partial":
+                svc.partial("them")
+            case "last":
+                calls.allowed_while_blocked += 2  # one request and one retry
+                assert svc.answer_last() is bool(sink.said)
+            case "start":
+                sink.new_session()
+                await svc.start()
+            case "stop":
+                await svc.stop()
+            case "key":
+                await svc.key_changed()
+            case "config":
+                await svc.config_changed()
+    await rig.clock.advance(60)
+    assert sink.writing == {}
+    assert {r.id for r in svc.history} == sink.cards
+    assert svc.state == sink.last_state
+    seen = len(sink.events)
+    await svc.aclose()
+    await rig.clock.advance(60)
+    assert len(sink.events) == seen
+    assert sink.problems == []
+    logged = sorted(int(line["id"]) for line in answer_lines(caplog))
+    assert logged == list(range(1, len(logged) + 1))
+    assert "СЕКРЕТ" not in caplog.text

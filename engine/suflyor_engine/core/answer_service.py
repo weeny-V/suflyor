@@ -2,6 +2,8 @@
 
 Phrases. `_conversation` is what was said since `start` (the context). Phrases of the
 other side that no verdict has closed yet are `_open`: they are judged together.
+`_closed` are those closed last, also together: `answer_last` takes them when nothing
+is open.
 
 The candidate. `_candidate` is the question being checked, made of all open phrases.
 There is one at most, and a new phrase replaces it. It owns two tasks:
@@ -36,13 +38,12 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
 from suflyor_engine.core.answer_run import (
-    ERROR_CODES,
     AnswerRecord,
     AnswerRun,
     AnswerSink,
     WaitingSince,
-    log_crash,
     tell,
 )
 from suflyor_engine.core.llm_types import LlmClient, LlmError
@@ -120,7 +121,7 @@ class AnswerService:
         )
         self._conversation: deque[Utterance] = deque(maxlen=CONVERSATION_SIZE)
         self._open: list[Utterance] = []
-        self._last_them: Utterance | None = None
+        self._closed: tuple[Utterance, ...] = ()
         self._them_spoke_at = 0.0  # last partial or final of the other side
         self._candidate: _Candidate | None = None
         self._cards: list[AnswerRun] = []
@@ -144,7 +145,7 @@ class AnswerService:
         self._cancel_answers()
         self._conversation.clear()
         self._open.clear()
-        self._last_them = None
+        self._closed = ()
         self._mode = "listening"
         await self._renew_access()
 
@@ -196,7 +197,6 @@ class AnswerService:
         self._conversation.append(u)
         if u.source != "them":
             return
-        self._last_them = u
         self._them_spoke_at = self._clock()
         if self._access.blocked is not None:
             self._open = [u]  # no verdict will come to close the earlier ones
@@ -207,8 +207,10 @@ class AnswerService:
             self._judge_open(latency_ms)
 
     def answer_last(self) -> bool:
-        """Answer the last phrase without asking the detector. False: there is none."""
-        if self._mode == "closed" or self._last_them is None:
+        """Answer what was said last (all phrases judged together) without asking the
+        detector. False: nothing has been said."""
+        question = tuple(self._open) or self._closed
+        if self._mode == "closed" or not question:
             return False
         cand = self._candidate
         if cand is not None:
@@ -218,13 +220,14 @@ class AnswerService:
             self._confirm(cand, verdict, forced=True)
             return True
         card = self._cards[-1] if self._cards else None
-        if card is not None and self._last_them not in card.question:
+        if card is not None and question[-1] not in card.question:
             card = None
         if card is not None and card.phase == "writing":
             return True
-        question = card.question if card else tuple(self._open) or (self._last_them,)
+        if card is not None:
+            question = card.question
         verdict = unchecked_question(question)
-        self._open.clear()
+        self._close_open()
         self._show(
             self._launch(question, WaitingSince(self._clock())),
             card.title if card else verdict.question,
@@ -254,9 +257,10 @@ class AnswerService:
 
     async def _check(self, cand: _Candidate) -> None:
         epoch = self._access.epoch
+        config = self._config()
         verdict = error = None
         try:
-            verdict = await self._ask_detector(cand)
+            verdict = await self._ask_detector(cand, config)
         except LlmError as e:
             error = e
         except Exception as e:  # a bug must not leave the phrase without an outcome
@@ -267,7 +271,21 @@ class AnswerService:
         cand.detect_ms = round((self._clock() - cand.heard_at) * 1000)
         if verdict is None:
             assert error is not None
+            outcome = f"error:{error.kind}"
             log.warning("question check failed: %s", error)
+        elif verdict.kind == "skip":
+            outcome = f"skip:{verdict.reason}"
+        else:
+            outcome = verdict.kind
+        log.info(
+            "check utt=%s detect_ms=%d outcome=%s model=%s",
+            "+".join(str(u.id) for u in cand.question),
+            cand.detect_ms,
+            outcome,
+            config.detector_model.id,
+        )
+        if verdict is None:
+            assert error is not None
             self._check_failed(cand, error, epoch)
             return
         if verdict.kind == "skip":
@@ -281,8 +299,7 @@ class AnswerService:
                 return
         self._confirm(cand, verdict)
 
-    async def _ask_detector(self, cand: _Candidate) -> Verdict:
-        config = self._config()
+    async def _ask_detector(self, cand: _Candidate, config: AnswerConfig) -> Verdict:
         recent = [u for u in self._conversation if u not in cand.question]
         inp = DetectorInput(
             recent=tuple(recent[-DETECTOR_CONTEXT:]),
@@ -310,7 +327,7 @@ class AnswerService:
     ) -> None:
         """The candidate becomes a card."""
         self._candidate = None
-        self._open.clear()
+        self._close_open()
         run = cand.run
         replaced = cand.previous if verdict.continues_previous else None
         if replaced is not None:  # one answer to both, so it has to be written anew
@@ -335,7 +352,7 @@ class AnswerService:
         addressee: str | None,
     ) -> None:
         self._drop_candidate()
-        self._open.clear()
+        self._close_open()
         tell(self._sink.skipped, cand.question[-1].id, reason, addressee)
 
     def _drop_candidate(self) -> None:
@@ -347,6 +364,11 @@ class AnswerService:
             cand.run.cancel()
         if cand.check is not None and cand.check is not asyncio.current_task():
             cand.check.cancel()
+
+    def _close_open(self) -> None:
+        if self._open:
+            self._closed = tuple(self._open)
+            self._open.clear()
 
     # --- answers ------------------------------------------------------
 
@@ -368,9 +390,10 @@ class AnswerService:
         self._next_id += 1
         self._access.note_request()
         context = [u for u in self._conversation if u not in question]
-        probe = self._access.blocked is not None
         run.task = self._spawn(
-            self._write(run, config.active, context, self._access.epoch, probe)
+            self._write(
+                run, config.active, context, self._access.epoch, self._access.blocked
+            )
         )
         return run
 
@@ -380,16 +403,28 @@ class AnswerService:
         active: ActiveProfile | None,
         context: list[Utterance],
         epoch: int,
-        probe: bool,
+        block: str | None,
     ) -> None:
-        """`probe`: launched while blocked, so its success means that the block is over
-        (the success of an answer launched earlier does not)."""
-        error = await run.write(self._llm, self._access.get_key, active, context)
+        """`block` is the one in force at the launch. If it was about money and the
+        answer works, the balance has been topped up. Other blocks stay: an answer
+        does not show that the detector's model is fine."""
+
+        def new_block() -> str | None:
+            now = self._access.blocked
+            return now if now != block else None
+
+        error = await run.write(
+            self._llm, self._access.get_key, active, context, new_block
+        )
         if error is not None:
             self._access.block_on(error, epoch)
-        elif probe and run.phase == "done" and epoch == self._access.epoch:
-            log.info("answers unblocked by a successful answer")
-            await self._renew_access()
+        elif (
+            run.phase == "done"
+            and epoch == self._access.epoch
+            and block == self._access.blocked == ERROR_CODES["no_balance"]
+        ):
+            log.info("answers unblocked: the balance was topped up")
+            await self._renew_access(just_answered=True)
 
     def _show(
         self,
@@ -419,7 +454,10 @@ class AnswerService:
             self._spawn(self._watch_slow(run))
 
     async def _watch_slow(self, run: AnswerRun) -> None:
-        await self._sleep(max(0.0, run.waiting.at + SLOW_AFTER_S - self._clock()))
+        due = run.waiting.at + SLOW_AFTER_S
+        if run.shown_at >= due:  # never in the same instant as the card itself
+            due = run.shown_at + SLOW_AFTER_S
+        await self._sleep(due - self._clock())
         run.report_slow()
 
     def _cancel_answers(self) -> None:
@@ -430,10 +468,12 @@ class AnswerService:
 
     # --- state --------------------------------------------------------
 
-    async def _renew_access(self) -> None:
+    async def _renew_access(self, *, just_answered: bool = False) -> None:
         if self._access.blocked is not None:
-            self._open.clear()  # too old to be judged together with the next phrase
-        await self._access.renew(listening=self._mode == "listening")
+            self._close_open()  # too old to be judged together with the next phrase
+        await self._access.renew(
+            listening=self._mode == "listening", just_answered=just_answered
+        )
 
     def _access_changed(self) -> None:
         if self._access.blocked is not None:

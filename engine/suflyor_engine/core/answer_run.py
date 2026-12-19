@@ -15,18 +15,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import traceback
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
+from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
 from suflyor_engine.core.answer_format import AnswerOrigin, AnswerParser, AnswerPart
 from suflyor_engine.core.answer_prompt import build_prompt
 from suflyor_engine.core.llm_types import (
     LlmClient,
     LlmError,
-    LlmErrorKind,
     LlmModel,
     LlmUsage,
     Prompt,
@@ -38,19 +37,6 @@ from suflyor_engine.core.transcript import Utterance
 log = logging.getLogger(__name__)
 
 RETRY_PAUSE_S = 0.5
-
-ERROR_CODES: dict[LlmErrorKind, str] = {
-    "no_key": "LLM_NO_KEY",
-    "bad_key": "LLM_BAD_KEY",
-    "no_balance": "LLM_NO_BALANCE",
-    "rate_limit": "LLM_RATE_LIMIT",
-    "network": "LLM_NETWORK",
-    "overloaded": "LLM_OVERLOADED",
-    "refused": "LLM_REFUSED",
-    "bad_model": "LLM_BAD_MODEL",
-    "rejected": "LLM_REJECTED",
-    "failed": "LLM_FAILED",
-}
 
 # ("file", its name), ("general", None) or ("template", None)
 AnswerSource = tuple[str, str | None]
@@ -95,13 +81,6 @@ class AnswerSink(Protocol):
     def state(
         self, state: Literal["off", "ready", "blocked"], code: str | None
     ) -> None: ...
-
-
-def log_crash(what: str, e: BaseException) -> None:
-    """Log an unexpected exception. Its message may quote speech, an answer or the
-    profile, so only its type and place are logged (that is why not log.exception)."""
-    where = "".join(traceback.format_tb(e.__traceback__))
-    log.error("%s: unexpected %s at\n%s", what, type(e).__name__, where)
 
 
 def tell[**P](event: Callable[P, None], *args: P.args, **kwargs: P.kwargs) -> None:
@@ -213,7 +192,7 @@ class AnswerRun:
         before, self.phase = self.phase, "cancelled"
         if before == "cancelled" or (before != "writing" and self.shown):
             return  # already logged
-        self._log("cancelled")
+        self._log("failed" if before == "failed" else "cancelled")
         if before == "writing" and self.task is not None:
             self.task.cancel()
 
@@ -225,14 +204,20 @@ class AnswerRun:
         get_key: Callable[[], Awaitable[str]],
         active: ActiveProfile | None,
         context: Sequence[Utterance],
+        new_block: Callable[[], str | None],
     ) -> LlmError | None:
         """Get the answer, with one retry if it fails before the first words.
-        Returns the error it ended with."""
+        Returns the error it ended with. `new_block` tells the code of a block that
+        arrived after the launch: then nothing more is sent."""
         retried = False
         while self.phase == "writing":
             try:
                 prompt = build_prompt(active, context, self.question)
-                await self._read(llm, await get_key(), prompt)
+                key = await get_key()
+                if (code := new_block()) is not None:
+                    self._end("failed", code)
+                    return None
+                await self._read(llm, key, prompt)
                 self._end("done")
                 return None
             except LlmError as e:
@@ -311,7 +296,8 @@ class AnswerRun:
     def _log(self, outcome: str) -> None:
         """One line per answer. stt_ms, shown_ms and total_ms (the whole answer is on
         screen) count from the moment the user began to wait, detect_ms from the final
-        text of the phrase, first_ms from the launch of the answer."""
+        text of the phrase, first_ms from the launch of the answer. A failed one has
+        its code at the end."""
 
         def ms(start: float, end: float | None) -> int | str:
             return "-" if end is None else round((end - start) * 1000)
@@ -335,5 +321,5 @@ class AnswerRun:
             known(usage and usage.cache_read),
             known(usage and usage.cache_write),
             known(usage and usage.output),
-            outcome,
+            f"{outcome} code={self._code}" if self._code else outcome,
         )
