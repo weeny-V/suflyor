@@ -10,6 +10,10 @@ const BEFORE_WORD = /(?:^|[\s([{«„“‘—–\-/])["']?$/;
 const NOT_WORD = /^[\s)\]}»”’,;]/;
 /** The word goes on, or it is an exponent: a letter, a number, a bracket, -1, -n, .5 */
 const GOES_ON = /^(?:[\p{L}\p{N}_([{√]|[-+](?:\d|[a-z]\b(?!$))|[.,]\d)/iu;
+/** But a Cyrillic word may go on after a bold part ("**поток**и", "**індекс**ом"): nobody
+ * writes a power of two Cyrillic letters. An apostrophe may stand on either side. */
+const CYRILLIC_END = /\p{Script=Cyrillic}['’ʼ]?$/u;
+const CYRILLIC_ENDING = /^['’ʼ\p{Script=Cyrillic}]/u;
 /** A backtick after this is an apostrophe or a prime: об`єкт, f(x)` */
 const IN_WORD = /[\p{L}\p{N})\]]$/u;
 
@@ -28,6 +32,12 @@ function parse(text: string, unfinished: boolean): ReactNode[] {
     if (bold) out.push(<strong key={out.length}>{bold}</strong>);
     plain = bold = "";
     opened = 0;
+  };
+  const closes = (size: number, before: string, after: string) => {
+    if (!after) return true;
+    // not "****", which joins two bold parts
+    if (size <= 3 && CYRILLIC_END.test(before) && CYRILLIC_ENDING.test(after)) return true;
+    return !GOES_ON.test(after) && (size > opened || /\S$/.test(before));
   };
   let at = 0;
   for (const piece of text.split(/(\*+|`+)/)) {
@@ -49,7 +59,7 @@ function parse(text: string, unfinished: boolean): ReactNode[] {
         flush();
         opened = size;
       } // else a mark with nothing to mark yet
-    } else if (!after || (!GOES_ON.test(after) && (size > opened || /\S$/.test(before)))) {
+    } else if (closes(size, before, after)) {
       if (size === opened + 1) put("*"); // "**SELECT ***": this star is text
       flush();
     } else if (size <= 3 || !/\S$/.test(before) || /^\s/.test(after)) {
@@ -63,11 +73,12 @@ function parse(text: string, unfinished: boolean): ReactNode[] {
 /** Text with **bold** parts and `code`. Nothing else is markup: the rest, HTML included, is
  * shown as it is.
  *
- * Two stars or more are a mark only at the edge of a word; elsewhere they are text, as in
- * 2**10. Marks are not shown, and neither are the backticks around code, where stars are always
- * text. A part that is not closed yet is bold (or code) to the end, so what is being read does
- * not move when the closing mark arrives. `unfinished`: more text will follow, so a lone star at
- * the very end may be half of a mark and waits for the next piece. */
+ * Two stars or more are a mark only at the edge of a word, or before the ending of a Cyrillic
+ * one; elsewhere they are text, as in 2**10. Marks are not shown, and neither are the backticks
+ * around code, where stars are always text. A part that is not closed yet is bold (or code) to
+ * the end, so what is being read does not move when the closing mark arrives. `unfinished`: more
+ * text will follow, so a lone star at the very end may be half of a mark and waits for the next
+ * piece. */
 export const BoldText = memo(function BoldText({ text, unfinished = false }: { text: string; unfinished?: boolean }) {
   return parse(text, unfinished);
 });
