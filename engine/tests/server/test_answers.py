@@ -449,7 +449,7 @@ async def test_unlisted_model_already_chosen_is_no_reason_to_refuse(ready, tmp_p
 # --- settings file ------------------------------------------------------------------
 
 
-async def test_settings_write_failure_code(server, stt):
+async def test_settings_write_failure_code(server, stt, caplog):
     stt.settings_path.unlink()
     stt.settings_path.mkdir()  # the file cannot be replaced
     async with await open_client(server) as a, await open_client(server) as b:
@@ -460,6 +460,8 @@ async def test_settings_write_failure_code(server, stt):
         async with await open_client(server) as late:
             state = await next_event(late, "settings.state")
             assert state["overlay_size"] == "medium"
+    assert "cannot save settings: PermissionError: " in caplog.text
+    assert stt.tmp_path.name not in caplog.text  # a path holds the user's name
 
 
 # --- start and exit -------------------------------------------------------------------

@@ -218,7 +218,8 @@ async def wait_for(cond, timeout: float = 5) -> None:  # noqa: ASYNC109 - test h
 
 async def serving(srv: EngineServer) -> asyncio.Task[None]:
     ready = asyncio.Event()
-    task = asyncio.create_task(srv.serve(free_port(), on_listening=ready.set))
+    # port 0: the system picks one, so that no other test process can take it first
+    task = asyncio.create_task(srv.serve(0, on_listening=ready.set))
     await asyncio.wait_for(ready.wait(), 5)
     return task
 

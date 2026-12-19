@@ -72,7 +72,12 @@ def select_in_settings(stt: Stt, id: str) -> None:
 
 
 def saved_selection(stt: Stt) -> str | None:
-    return json.loads(stt.settings_path.read_text("utf-8"))["active_profile"]
+    """The id in the settings file, or "not yet" while the engine is replacing it."""
+    try:
+        text = stt.settings_path.read_text("utf-8")
+    except PermissionError:
+        return "not yet"
+    return json.loads(text)["active_profile"]
 
 
 def warmed(stt: Stt) -> list[str]:

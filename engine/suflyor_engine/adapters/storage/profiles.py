@@ -22,7 +22,7 @@ import shutil
 import sys
 import time
 import zlib
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -39,6 +39,7 @@ from suflyor_engine.adapters.files.parse import (
     file_kind,
     parse_file,
 )
+from suflyor_engine.adapters.storage.locks import LOCK_RETRIES_S, retry_locked
 from suflyor_engine.core.llm_types import ContentPart, ImagePart, TextPart
 from suflyor_engine.core.profile import (
     MAX_TOKENS,
@@ -60,8 +61,6 @@ _OWN_FILES = {
 _COPY = " — копия"
 _MAX_NAME = 80  # the limit of the protocol
 _EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
-# An antivirus or an editor may hold a file for a moment.
-_LOCK_RETRIES_S = (0.05, 0.1, 0.2, 0.3)
 _PROFILE = TypeAdapter(Profile)
 
 
@@ -136,7 +135,7 @@ class ProfileStore:
         doomed = self._temporary(id)
         try:
             # at once or not at all: fails while any file inside is open
-            _retry(lambda: os.rename(folder, doomed))
+            retry_locked(lambda: os.rename(folder, doomed))
         except FileNotFoundError:
             raise ProfileNotFound from None
         _remove_folder(doomed)
@@ -226,7 +225,7 @@ class ProfileStore:
     def _read(self, id: str) -> Profile:
         folder = self._folder(id)
         try:
-            raw = _retry((folder / "profile.json").read_bytes)
+            raw = retry_locked((folder / "profile.json").read_bytes)
         except FileNotFoundError:
             if folder.exists():
                 log.warning("profile %s has no profile.json, skipped", id)
@@ -256,7 +255,7 @@ class ProfileStore:
             if source:
                 _copy_files(source, folder, profile)
             _write_profile(folder, profile)
-            _retry(lambda: os.rename(folder, self._folder(profile.id)))
+            retry_locked(lambda: os.rename(folder, self._folder(profile.id)))
         except BaseException:
             _remove_folder(folder)
             raise
@@ -276,7 +275,7 @@ class ProfileStore:
                 )
                 continue
             doomed += [p for p, file_id, tmp in own if tmp or file_id not in ids]
-        for delay in (0, *_LOCK_RETRIES_S):  # one wait for all, however many there are
+        for delay in (0, *LOCK_RETRIES_S):  # one wait for all, however many there are
             if doomed:
                 time.sleep(delay)
                 doomed = [path for path in doomed if not _deleted(path)]
@@ -298,15 +297,6 @@ def _long_path(path: Path) -> Path:
     if full.startswith("\\\\"):  # a network folder
         return Path("\\\\?\\UNC\\" + full[2:])
     return Path("\\\\?\\" + full)
-
-
-def _retry[T](action: Callable[[], T]) -> T:
-    for delay in _LOCK_RETRIES_S:
-        try:
-            return action()
-        except PermissionError:
-            time.sleep(delay)
-    return action()
 
 
 def _entries(folder: Path) -> list[Path]:
@@ -344,7 +334,7 @@ def _remove_folder(folder: Path) -> None:
     """Never raises, like `_sweep`."""
     try:
         if not _is_link(folder):
-            _retry(lambda: shutil.rmtree(folder))
+            retry_locked(lambda: shutil.rmtree(folder))
     except FileNotFoundError:
         pass
     except OSError as e:  # load_all tries again
@@ -359,7 +349,7 @@ def _copy_files(source: Path, target: Path, profile: Profile) -> None:
         for path, file_id, unfinished in _own_files(source / sub):
             if file_id in ids and not unfinished:
                 copy = target / sub / path.name
-                _retry(lambda p=path, c=copy: shutil.copyfile(p, c))
+                retry_locked(lambda p=path, c=copy: shutil.copyfile(p, c))
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -373,7 +363,7 @@ def _write(path: Path, data: bytes) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        _retry(lambda: os.replace(tmp, path))
+        retry_locked(lambda: os.replace(tmp, path))
     except BaseException:
         with suppress(OSError):
             tmp.unlink()
@@ -405,7 +395,7 @@ def _write_parsed(folder: Path, file_id: str, document: Document) -> None:
 
 def _read_parsed(folder: Path, file: ProfileFile) -> Document | None:
     try:
-        raw = _retry((folder / "parsed" / f"{file.id}.json").read_bytes)
+        raw = retry_locked((folder / "parsed" / f"{file.id}.json").read_bytes)
         parts = [
             _read_part(folder, file.id, number, item)
             for number, item in enumerate(json.loads(raw)["parts"])
@@ -425,7 +415,7 @@ def _read_part(
             raise TypeError("text is not a string")
         return TextPart(_storable(item["text"]))
     media_type = item["media_type"]
-    data = _retry(_image_path(folder, file_id, number, media_type).read_bytes)
+    data = retry_locked(_image_path(folder, file_id, number, media_type).read_bytes)
     if zlib.crc32(data) != item["crc32"]:
         raise ValueError("damaged image")
     return ImagePart(media_type, data)
@@ -438,7 +428,7 @@ def _parse_again(folder: Path, file: ProfileFile) -> Document | None:
             for kind in FILE_KINDS
             if (p := folder / "files" / f"{file.id}.{kind}").exists()
         )
-        document = parse_file(path.name, _retry(path.read_bytes))
+        document = parse_file(path.name, retry_locked(path.read_bytes))
     except (StopIteration, OSError, FileError) as e:
         log.warning("file %s is lost: %s", file.id, type(e).__name__)
         return None

@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import msvcrt
+import threading
+import time
 from pathlib import Path
 
 import keyring
@@ -215,3 +218,58 @@ def test_settings_bad_stage3_fields_fall_back_to_default(
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"stt_provider": "soniox", **bad}), encoding="utf-8")
     assert SettingsStore(path).load() == Settings(stt_provider="soniox")
+
+
+# --- a settings file held by another program --------------------------------
+
+
+def test_settings_save_waits_out_a_short_lock(tmp_path: Path):
+    path = tmp_path / "settings.json"
+    store = SettingsStore(path)
+    store.save(Settings(overlay_size="small"))
+    handle = path.open("rb")  # an open file cannot be replaced
+    timer = threading.Timer(0.1, handle.close)
+    timer.start()
+    try:
+        store.save(Settings(overlay_size="large"))
+    finally:
+        timer.join()
+    assert store.load().overlay_size == "large"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_settings_load_waits_out_a_short_lock(tmp_path: Path):
+    path = tmp_path / "settings.json"
+    store = SettingsStore(path)
+    store.save(Settings(overlay_size="large"))
+    handle = path.open("rb+")
+    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)  # nobody else can read it
+    timer = threading.Timer(0.1, handle.close)
+    timer.start()
+    try:
+        assert store.load().overlay_size == "large"
+    finally:
+        timer.join()
+
+
+def test_missing_settings_are_not_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    pauses: list[float] = []
+    monkeypatch.setattr(time, "sleep", pauses.append)
+    assert SettingsStore(tmp_path / "settings.json").load() == Settings()
+    assert pauses == []
+
+
+def test_unreadable_settings_are_logged_without_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+):
+    """The path holds the name of the Windows user."""
+    pauses: list[float] = []
+    monkeypatch.setattr(time, "sleep", pauses.append)
+    path = tmp_path / "settings.json"
+    path.mkdir()  # reading it is refused for good
+    assert SettingsStore(path).load() == Settings()
+    assert 0 < sum(pauses) < 1
+    assert "PermissionError: Permission denied" in caplog.text
+    assert tmp_path.name not in caplog.text

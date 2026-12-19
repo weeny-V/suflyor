@@ -487,6 +487,9 @@ class EngineServer(AudioSink):
                 raise _UnusableModel(name)
             try:
                 await asyncio.to_thread(self._settings_store.save, new)
+            except OSError as e:  # its text has the path, and that the user's name
+                log.error("cannot save settings: %s: %s", type(e).__name__, e.strerror)
+                raise SettingsNotSaved(type(e).__name__) from None
             except Exception as e:
                 log.exception("cannot save settings")
                 raise SettingsNotSaved(type(e).__name__) from None

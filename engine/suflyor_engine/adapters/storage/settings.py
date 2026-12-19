@@ -8,6 +8,8 @@ import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from suflyor_engine.adapters.storage.locks import retry_locked
+
 log = logging.getLogger(__name__)
 
 _PROVIDERS = ("soniox", "gladia")
@@ -45,11 +47,15 @@ class SettingsStore:
 
     def load(self) -> Settings:
         try:
-            raw = self._path.read_text(encoding="utf-8")
+            raw = retry_locked(lambda: self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return Settings()
-        except OSError as e:
-            log.warning("cannot read settings, using defaults: %s", e)
+        except OSError as e:  # its text has the path, and that the user's name
+            log.warning(
+                "cannot read settings, using defaults: %s: %s",
+                type(e).__name__,
+                e.strerror,
+            )
             return Settings()
         try:
             data = json.loads(raw)
@@ -93,4 +99,4 @@ class SettingsStore:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_name(self._path.name + ".tmp")
         tmp.write_text(json.dumps(asdict(s), indent=2), encoding="utf-8")
-        os.replace(tmp, self._path)
+        retry_locked(lambda: os.replace(tmp, self._path))
