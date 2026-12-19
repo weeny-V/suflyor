@@ -92,7 +92,7 @@ body,
   color: var(--recording);
 }
 .record.live .mark {
-  border-radius: 1px;
+  border-radius: 0;
   background: currentColor;
 }
 
@@ -137,9 +137,9 @@ body,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.start .primary {
+.overlay .start .primary {
   flex: 0 0 100%;
-  padding: 13px;
+  padding: 11.5px; /* 13 px with the border */
   font-size: 18px;
   line-height: 26px;
 }
@@ -167,7 +167,7 @@ body,
   gap: 6px 8px;
   padding: 8px 14px 6px;
 }
-.start.compact .primary {
+.overlay .start.compact .primary {
   flex: none;
   padding: 5.5px 14px;
   font-size: inherit;

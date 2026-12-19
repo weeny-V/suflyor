@@ -193,6 +193,18 @@ describe("OverlayStatus: the strip and the start block", () => {
     expect(screen.getAllByRole("button", { name: "Настроить" })).toHaveLength(1);
   });
 
+  test("the same when the recognition key is missing while listening", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    const status = screen.getByRole("status");
+    apply({ type: "answers.state", state: "ready", code: null });
+    apply({ type: "stt.state", source: "them", state: "stopped", provider: "gladia" });
+    apply({ type: "error", code: "STT_NO_KEY", debug: "d" });
+    expect(screen.getAllByRole("status")).toEqual([status]);
+    expect(status.textContent).toBe(errorText.STT_NO_KEY());
+    expect(screen.getAllByRole("button", { name: "Настроить" })).toHaveLength(1);
+  });
+
   test("the answers stay when listening is switched off, and can be started again", () => {
     useEngine.setState({ ...open });
     render(<OverlayStatus send={vi.fn(() => true)} />);

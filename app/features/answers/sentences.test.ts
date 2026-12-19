@@ -20,6 +20,26 @@ test.each([
   ["1. Открой файл. 2. Сохрани.", ["1. Открой файл.", "2. Сохрани."]],
 ])("quotes, bold parts, abbreviations and numbers: %s", (line, parts) => expect(splitSentences(line)).toEqual(parts));
 
+test.each([
+  ["Беру кэш, напр. Redis. Он быстрый.", ["Беру кэш, напр. Redis.", "Он быстрый."]],
+  ["Занимает ок. 100 мс. Это мало.", ["Занимает ок. 100 мс.", "Это мало."]],
+  ["См. Гл. 3, разд. 2. Там прибл. 5 страниц.", ["См. Гл. 3, разд. 2.", "Там прибл. 5 страниц."]],
+  ["Живу на вул. Хрещатик. Це центр.", ["Живу на вул. Хрещатик.", "Це центр."]],
+  ["Це ім. Шевченка. Див. Розд. 4.", ["Це ім. Шевченка.", "Див. Розд. 4."]],
+  ["It takes approx. 100 ms. See Fig. 2 and Sec. 3.", ["It takes approx. 100 ms.", "See Fig. 2 and Sec. 3."]],
+  ["It is No. 5. Not more.", ["It is No. 5.", "Not more."]],
+])("an abbreviation does not end a sentence: %s", (line, parts) => expect(splitSentences(line)).toEqual(parts));
+
+test.each([
+  ["It takes 100 ms. Then it ends.", ["It takes 100 ms.", "Then it ends."]],
+  ["Wait 5 sec. Then retry.", ["Wait 5 sec.", "Then retry."]],
+  ["Is it safe? No. Use a lock.", ["Is it safe?", "No.", "Use a lock."]],
+  ["I said no. 5 threads are enough.", ["I said no.", "5 threads are enough."]],
+  ["Всё ок. Идём дальше.", ["Всё ок.", "Идём дальше."]],
+])("a word that only looks like an abbreviation ends it: %s", (line, parts) =>
+  expect(splitSentences(line)).toEqual(parts),
+);
+
 test("text that arrives later never changes the sentences before the last one", () => {
   const full = "Процесс — это программа. У неё своя память. **Потоки** легче, т. е. дешевле. Вот так.";
   let before: string[] = [];
