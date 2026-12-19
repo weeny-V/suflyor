@@ -16,7 +16,7 @@ export function SttSettings({ send }: { send: Send }) {
 
   return (
     <section className="section">
-      <h2>{strings.sttTitle}</h2>
+      <h3>{strings.sttTitle}</h3>
       <ProviderPicker
         value={sttProvider}
         onChange={(p) => void request(send, { type: "settings.set", stt_provider: p })}

@@ -6,8 +6,6 @@ import type { Send } from "../../features/engine/request";
 import { blockStrayDrops, blockSystemWindows } from "../../ui/noSystemWindows";
 import { MainWindow } from "./MainWindow";
 
-// the controls of the main window live under .app; Task 3 moves the class to the root
-document.body.classList.add("app");
 blockSystemWindows();
 blockStrayDrops();
 const { client } = startEngine();

@@ -10,6 +10,7 @@ import { KeyInput, ProviderPicker, useKey, useKeyInput } from "./KeyField";
 import { SoundStep } from "./SoundStep";
 import { StepTitle } from "./StepTitle";
 import { useWantedSettings } from "./useWantedSettings";
+import type { WizardStep } from "./WizardSteps";
 import "./settings.css";
 
 type KeyStepProps = {
@@ -96,6 +97,9 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
 
 type Props = {
   send: Send;
+  /** Kept by the window: it shows the steps beside the page. */
+  step: WizardStep;
+  onStep: (step: WizardStep) => void;
   onDone: () => void;
   /** Called when the user submits a key: from then on the wizard must outlive `keys.state`. */
   onPin?: () => void;
@@ -103,15 +107,14 @@ type Props = {
 
 /** Recognition, sound, the Claude key, the first profile. The last two can be skipped, and
  * are not asked for if they are there already. */
-export function FirstRun({ send, onDone, onPin }: Props) {
-  const [step, setStep] = useState<"stt" | "sound" | "claude" | "profile">("stt");
+export function FirstRun({ send, step, onStep, onDone, onPin }: Props) {
   const { hasClaude, hasProfile } = useEngine(
     useShallow((s) => ({ hasClaude: s.keys.anthropic, hasProfile: s.profiles.items.length > 0 })),
   );
   const { sttProvider } = useWantedSettings();
 
-  const afterClaude = () => (hasProfile ? onDone() : setStep("profile"));
-  const afterSound = () => (hasClaude ? afterClaude() : setStep("claude"));
+  const afterClaude = () => (hasProfile ? onDone() : onStep("profile"));
+  const afterSound = () => (hasClaude ? afterClaude() : onStep("claude"));
 
   switch (step) {
     case "stt":
@@ -121,7 +124,7 @@ export function FirstRun({ send, onDone, onPin }: Props) {
           send={send}
           title={<StepTitle>{strings.wizardTitle}</StepTitle>}
           onSubmit={onPin}
-          onWorks={() => setStep("sound")}
+          onWorks={() => onStep("sound")}
         >
           <ProviderPicker
             value={sttProvider}

@@ -71,7 +71,7 @@ describe("the list", () => {
     expect(select.textContent).toBe("Выбираю…");
     fireEvent.click(select);
     await profilesState(two, "a");
-    expect(select.textContent).toBe("✓ Выбрано");
+    expect(select.textContent).toBe("Выбрано");
     expect(document.activeElement).toBe(select);
     fireEvent.click(select);
     expect(send).toHaveBeenCalledTimes(1);

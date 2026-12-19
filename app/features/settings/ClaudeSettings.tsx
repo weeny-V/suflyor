@@ -26,7 +26,7 @@ export function ClaudeSettings({ send }: { send: Send }) {
   return (
     <>
       <section className="section">
-        <h2>{strings.claudeTitle}</h2>
+        <h3>{strings.claudeTitle}</h3>
         <KeyForm provider="anthropic" send={send} />
         <Dropdown
           label={strings.answerModelLabel}
@@ -54,7 +54,7 @@ export function ClaudeSettings({ send }: { send: Send }) {
         {!hasKey && <p className="hint">{strings.modelsNeedKey}</p>}
       </section>
       <section className="section">
-        <h2>{strings.overlayWindowTitle}</h2>
+        <h3>{strings.overlayWindowTitle}</h3>
         <RadioGroup
           label={strings.overlaySizeLabel}
           options={Object.entries(overlaySizeNames) as [OverlaySize, string][]}

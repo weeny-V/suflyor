@@ -1,40 +1,121 @@
-.section.profiles,
-.section.editor {
-  max-width: 640px;
-}
-.profiles ul,
-.files ul {
-  list-style: none;
-  margin: 12px 0;
-  padding: 0;
-}
-.profiles li {
+.profiles .head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 8px 12px;
-  border-left: 3px solid transparent;
-  border-bottom: 1px solid #00000018;
+  gap: 8px 12px;
+}
+.profiles .head h2 {
+  margin: 0;
+}
+.profiles > .hint {
+  margin: 4px 0 16px;
+}
+.profiles ul {
+  margin: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-box);
+  background: var(--white);
+  padding: 0;
+  list-style: none;
+}
+/* the station, the name with what can be done under it, the choice on the right */
+.profiles li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 14px;
+  padding: 13px 14px;
+}
+.profiles li + li {
+  border-top: 1px solid var(--rule);
+}
+.profiles li:first-child {
+  border-radius: calc(var(--r-box) - 1px) calc(var(--r-box) - 1px) 0 0;
+}
+.profiles li:last-child {
+  border-radius: 0 0 calc(var(--r-box) - 1px) calc(var(--r-box) - 1px);
 }
 .profiles li.chosen {
-  border-left-color: #16a34a;
-  background: #16a34a14;
+  background: var(--line-tint);
+}
+.profiles li::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border: 3px solid var(--edge);
+  border-radius: 50%;
+}
+/* the amber ring alone would be lost on the tint */
+.profiles li.chosen::before {
+  border: 4px solid var(--line);
+  background: var(--white);
+  box-shadow: 0 0 0 1.5px var(--warn);
 }
 .profiles .about {
   display: flex;
   flex-direction: column;
-  flex: 1 1 200px;
-  min-width: 0;
   overflow-wrap: anywhere;
 }
-.profiles .about .hint {
-  margin: 0;
+.profiles .about strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.profiles .select {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+/* a mark rather than a button: there is nothing left to choose */
+.app .profiles .select[aria-pressed="true"],
+.app .profiles .select[aria-pressed="true"]:hover {
+  border-color: transparent;
+  background: none;
+  padding: 7px 4px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.profiles .actions {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  margin: 1px 0 -5px -8px;
 }
 .profiles .confirm {
-  flex: 1 0 100%;
-  box-sizing: border-box;
+  grid-column: 2;
+  margin-top: 12px;
+}
+
+@media (max-width: 720px) {
+  .profiles li {
+    grid-template-columns: 18px minmax(0, 1fr);
+    column-gap: 10px;
+    padding: 12px;
+  }
+  .profiles .select {
+    grid-column: 2;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 6px;
+  }
+  .app .profiles .select[aria-pressed="true"] {
+    padding-left: 0;
+  }
+  .profiles .actions {
+    margin-top: 4px;
+  }
+  .profiles .confirm {
+    grid-column: 1 / -1;
+  }
+}
+
+.section.editor {
+  max-width: 640px;
+}
+.files ul {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
 }
 .editor .field {
   display: flex;
@@ -68,6 +149,9 @@
   padding: 8px 12px;
   border-radius: 6px;
   background: #16a34a14;
+}
+.leave {
+  margin-bottom: 8px;
 }
 .leave .confirm {
   margin-top: 8px;

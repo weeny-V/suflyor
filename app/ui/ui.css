@@ -1,13 +1,9 @@
 /* Shared parts of the main window. Colours, fonts and radii come from tokens.css. */
 .app {
-  margin: 0;
   background: var(--porcelain);
   color: var(--ink);
   font: 15px/1.45 var(--font);
-}
-/* one mechanism (the standard properties): the page scrollbar belongs to html, the rest inherit from .app */
-html:has(.app),
-.app {
+  /* one mechanism (the standard properties), inherited by everything that scrolls */
   scrollbar-color: var(--edge) var(--porcelain);
   scrollbar-width: thin;
 }
@@ -21,13 +17,24 @@ html:has(.app),
   font: inherit;
   color: inherit;
 }
-.app code,
-.app kbd {
-  font-family: var(--mono);
-}
 .app :focus-visible {
   outline: 2.5px solid var(--act);
   outline-offset: 2px;
+}
+
+.app .hint {
+  color: var(--mute);
+  font-size: 14px;
+  line-height: 20px;
+}
+/* for a screen reader; what scrolls around it must be positioned, or the window gets longer */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* buttons: a plain one is the secondary one */
@@ -110,27 +117,67 @@ html:has(.app),
   color: var(--disabled-ink);
 }
 
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  border-bottom: 1px solid var(--rule);
-  margin-bottom: 16px;
+/* Sections or steps on navy: stations of one line. The line and the ring have the sizes of
+   the overlay (overlay.css), each entry draws its own piece. */
+.stations {
+  --line-x: 23px; /* the left edge of the stations */
+  --gap: 10px; /* above and below a name */
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.app .tabs [role="tab"] {
+.app .stations > * {
+  position: relative;
+  display: block;
+  width: 100%;
   border: 0;
-  border-bottom: 3px solid transparent;
   border-radius: 0;
   background: none;
-  color: inherit;
-  padding: 8px 12px;
+  padding: var(--gap) 12px var(--gap) calc(var(--line-x) + 27px);
+  color: var(--soft);
+  font-size: 16px;
+  line-height: 23px;
+  text-align: left;
+  white-space: normal;
 }
-.app .tabs [role="tab"]:hover {
-  background: var(--act-tint);
-}
-.app .tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--act);
+.app .stations > :is([aria-selected="true"], [aria-current="step"]) {
+  background: var(--rail-active);
+  color: var(--white);
   font-weight: 600;
+}
+.stations > ::after {
+  content: "";
+  position: absolute;
+  top: -1px; /* over the end of the piece above: no seam at a display scale like 125 % */
+  bottom: 0;
+  left: calc(var(--line-x) + 5px);
+  width: 4px;
+  background: var(--line);
+}
+.stations > :first-child::after {
+  top: calc(var(--gap) + 12px);
+}
+.stations > :last-child::after {
+  bottom: auto;
+  height: calc(var(--gap) + 13px);
+}
+.stations > ::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--gap) + 4.5px);
+  left: var(--line-x);
+  width: 14px;
+  height: 14px;
+  border: 3.5px solid var(--line);
+  border-radius: 50%;
+  background: var(--navy);
+}
+.stations > :is([aria-selected="true"], [aria-current="step"])::before {
+  background: var(--white);
+}
+.stations > .done::before {
+  background: var(--line);
 }
 
 /* segments of one frame; the input is hidden but still takes the arrows and the focus */
@@ -174,6 +221,9 @@ html:has(.app),
   background: var(--porcelain);
   padding: 12px 14px;
 }
+.confirm > span {
+  overflow-wrap: anywhere;
+}
 .confirm .row {
   display: flex;
   flex-wrap: wrap;
@@ -191,7 +241,7 @@ html:has(.app),
 .app .dropdown [role="combobox"] {
   justify-content: space-between;
   gap: 12px;
-  min-width: 240px;
+  min-width: min(240px, 100%);
   text-align: left;
 }
 /* in the flow of the page, not over it: at the bottom of the window it would be cut off */

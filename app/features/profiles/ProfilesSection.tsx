@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Profile } from "../../lib/ws/protocol";
 import { Confirm } from "../../ui/Confirm";
+import { Icon } from "../../ui/Icon";
 import { profileModeNames, strings } from "../../ui/strings";
 import { WaitButton } from "../../ui/WaitButton";
 import { request, type Send } from "../engine/request";
@@ -51,28 +52,42 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
 
   const selectButton = (id: string | null, name: string) => {
     const chosen = activeId === id;
+    const text = chosen ? strings.profileSelected : strings.profileSelect;
     return (
       <WaitButton
+        className="select"
         waiting={selecting !== undefined}
         aria-pressed={chosen}
         aria-label={`${strings.profileSelect}: ${name}`}
         onClick={chosen ? undefined : () => void request(send, { type: "profiles.select", id })}
       >
-        {selecting?.id === id ? strings.profileSelecting : chosen ? strings.profileSelected : strings.profileSelect}
+        {chosen && <Icon name="check" />}
+        {selecting?.id === id ? strings.profileSelecting : text}
       </WaitButton>
     );
   };
 
   return (
-    <section className="section profiles">
+    <section className="profiles">
+      <div className="head">
+        <h2>{strings.tabProfiles}</h2>
+        <button
+          type="button"
+          className="primary"
+          ref={newButton}
+          autoFocus={returnTo === null}
+          onClick={() => onEdit(null)}
+        >
+          {strings.profileNew}
+        </button>
+      </div>
       <p className="hint">{strings.profilesHint}</p>
-      <button type="button" ref={newButton} autoFocus={returnTo === null} onClick={() => onEdit(null)}>
-        {strings.profileNew}
-      </button>
       <ul>
         <li className={activeId === null ? "chosen" : undefined}>
-          <div className="about">{strings.profileNone}</div>
-          <div className="row">{selectButton(null, strings.profileNone)}</div>
+          <div className="about">
+            <strong>{strings.profileNone}</strong>
+          </div>
+          {selectButton(null, strings.profileNone)}
         </li>
         {items.map((p) => (
           <li key={p.id} className={activeId === p.id ? "chosen" : undefined}>
@@ -80,10 +95,11 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
               <strong>{p.name}</strong>
               <span className="hint">{summary(p)}</span>
             </div>
-            <div className="row">
-              {selectButton(p.id, p.name)}
+            {selectButton(p.id, p.name)}
+            <div className="actions">
               <button
                 type="button"
+                className="quiet"
                 autoFocus={returnTo === p.id}
                 aria-label={`${strings.profileEdit}: ${p.name}`}
                 onClick={() => onEdit(p.id)}
@@ -91,6 +107,7 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
                 {strings.profileEdit}
               </button>
               <WaitButton
+                className="quiet"
                 waiting={busy("profiles.duplicate", p.id)}
                 aria-label={`${strings.profileDuplicate}: ${p.name}`}
                 onClick={() => void request(send, { type: "profiles.duplicate", id: p.id })}
@@ -98,6 +115,7 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
                 {busy("profiles.duplicate", p.id) ? strings.profileDuplicating : strings.profileDuplicate}
               </WaitButton>
               <WaitButton
+                className="quiet"
                 waiting={busy("profiles.delete", p.id)}
                 aria-label={`${strings.profileDelete}: ${p.name}`}
                 onClick={() => setAsking(p.id)}

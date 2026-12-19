@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Command, Event, SttProvider } from "../../lib/ws/protocol";
 import { initialView, useEngine } from "../../features/engine/store";
@@ -102,6 +102,38 @@ describe("wizard or tabs", () => {
     fireEvent.click(tab("Настройки"));
     expect(screen.getByRole("radio", { name: "Soniox" })).toBeTruthy();
   });
+
+  test("the wizard shows its steps and where the user is", () => {
+    setup();
+    keys(false, false);
+    settings("gladia");
+    const steps = () => within(screen.getByRole("list", { name: "Шаги" })).getAllByRole("listitem");
+    const current = () => steps().map((s) => s.getAttribute("aria-current"));
+    expect(steps().map((s) => s.textContent)).toEqual([
+      "Распознавание речи",
+      "Проверка звука",
+      "Ключ Claude",
+      "Первый профиль",
+    ]);
+    expect(current()).toEqual(["step", null, null, null]);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    fireEvent.click(button("Проверить"));
+    apply({ type: "keys.checked", provider: "gladia", ok: true });
+    expect(current()).toEqual([null, "step", null, null]);
+  });
+
+  test("after the wizard with a Claude key: the profiles", () => {
+    setup();
+    keys(false, false);
+    settings("gladia");
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    fireEvent.click(button("Проверить"));
+    keys(false, true, true);
+    apply({ type: "keys.checked", provider: "gladia", ok: true });
+    fireEvent.click(button("Дальше"));
+    fireEvent.click(button("Пропустить")); // the first profile
+    expect(tab("Профили").getAttribute("aria-selected")).toBe("true");
+  });
 });
 
 describe("around them", () => {
@@ -121,7 +153,7 @@ describe("around them", () => {
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
-  test("what is known about both keys is above the tabs on each of them, and leads to the settings", () => {
+  test("what is known about both keys is in sight in every section, and leads to the settings", () => {
     open();
     const now = Math.floor(Date.now() / 1000);
     const state = { type: "keys.state", soniox: false, gladia: true, anthropic: false } as const;
@@ -140,24 +172,54 @@ describe("around them", () => {
     expect(button("Распознавание (Soniox): ключа нет")).toBeTruthy();
   });
 
-  test("the wizard has no line about the keys", () => {
+  test("the wizard says nothing about the keys beside its steps", () => {
     setup();
     keys(false, false);
     settings("gladia");
     expect(screen.queryByRole("button", { name: /^Распознавание/ })).toBeNull();
   });
 
-  test("what quitting means is in sight next to the button", () => {
+  test("the arrows up and down go through the sections", () => {
     open();
-    expect(screen.getByText(/горячие клавиши перестанут работать.*закрой его крестиком/)).toBeTruthy();
+    fireEvent.keyDown(tab("Профили"), { key: "ArrowDown" });
+    expect(tab("Настройки").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Настройки"));
+    fireEvent.keyDown(tab("Настройки"), { key: "ArrowUp" });
+    expect(tab("Профили").getAttribute("aria-selected")).toBe("true");
+  });
+
+  test("Tab goes through the sections, the keys and quitting, then through the page", () => {
+    open();
+    const stops = screen.getAllByRole("button");
+    const names = ["Распознавание (Gladia): ключ ещё не проверен", "Ответы (Claude): ключ ещё не проверен"];
+    expect(stops.slice(0, 4)).toEqual([...names, "Выйти из Суфлёра", "Новый профиль"].map(button));
+    const order = tab("Профили").compareDocumentPosition(stops[0]);
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("every section has its title, and opens at its top", () => {
+    open();
+    const titles = { Профили: "Профили", Настройки: "Настройки", Клавиши: "Горячие клавиши" };
+    for (const [name, title] of Object.entries(titles)) {
+      fireEvent.click(tab(name));
+      expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([title]);
+      const page = screen.getByRole("tabpanel").parentElement!;
+      expect(page.scrollTop).toBe(0);
+      page.scrollTop = 300;
+    }
   });
 
   test("the hotkeys have a tab", () => {
     open();
     fireEvent.click(tab("Клавиши"));
     expect(screen.getByText(/только пока Суфлёр запущен/)).toBeTruthy();
-    expect(screen.getByText("Ctrl+Shift+A")).toBeTruthy();
     expect(screen.getByText(/значок и это окно вернутся/)).toBeTruthy();
+  });
+
+  test("a combination of keys is read as one", () => {
+    open();
+    fireEvent.click(tab("Клавиши"));
+    expect(screen.getByRole("cell", { name: "Ctrl+Shift+A" })).toBeTruthy();
   });
 
   test("the app can be quit from anywhere", () => {

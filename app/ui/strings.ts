@@ -123,7 +123,7 @@ export function keyStateText(key: KeyState, today: Date): string {
   }
 }
 
-/** The same in the line above the tabs, after the name of the provider. */
+/** The same beside the sections, under the name of the provider. */
 export const keyStateShort: Record<KeyState["state"], string> = {
   none: "ключа нет",
   unchecked: "ключ ещё не проверен",
@@ -211,6 +211,13 @@ export const strings = {
   modelsNeedKey: "Список моделей обновится, когда появится ключ.",
   overlayWindowTitle: "Окно подсказок",
   overlaySizeLabel: "Размер",
+  wizardStepsLabel: "Шаги",
+  wizardSteps: {
+    stt: "Распознавание речи",
+    sound: "Проверка звука",
+    claude: "Ключ Claude",
+    profile: "Первый профиль",
+  },
   wizardTitle: "Первый запуск: подключи распознавание речи",
   wizardCheck: "Проверить",
   wizardStep2: "Включи любое видео",
@@ -221,7 +228,7 @@ export const strings = {
   wizardKeepKey: "Продолжить с сохранённым ключом",
   wizardClaude: "Добавь ключ Claude",
   wizardClaudeHint:
-    "Ответы пишет Claude. Без ключа ты увидишь только расшифровку речи. Ключ можно добавить и позже, на вкладке «Настройки».",
+    "Ответы пишет Claude. Без ключа ты увидишь только расшифровку речи. Ключ можно добавить и позже, в разделе «Настройки».",
   wizardProfile: "Создай первый профиль",
   wizardProfileHint:
     "В профиле лежат твои файлы и заметка к разговору: ответы будут опираться на них. Без профиля ответы идут из общих знаний. Профиль можно создать и позже.",
@@ -273,7 +280,7 @@ export const strings = {
   profileNew: "Новый профиль",
   profileSelect: "Выбрать",
   profileSelecting: "Выбираю…",
-  profileSelected: "✓ Выбрано",
+  profileSelected: "Выбрано",
   profileEdit: "Изменить",
   profileDuplicate: "Дублировать",
   profileDuplicating: "Дублирую…",
@@ -344,6 +351,4 @@ export const strings = {
   relaunchHint:
     "Значок в трее скрыт, а клавиши забылись? Запусти Суфлёр ещё раз из меню «Пуск»: значок и это окно вернутся.",
   quit: "Выйти из Суфлёра",
-  quitHint:
-    "Суфлёр закроется совсем, и горячие клавиши перестанут работать. Чтобы просто спрятать окно, закрой его крестиком.",
 } as const;

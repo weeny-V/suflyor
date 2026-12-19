@@ -1,193 +1,103 @@
-import { useEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { isSaving } from "../../features/engine/pending";
 import type { Send } from "../../features/engine/request";
 import { useEngine } from "../../features/engine/store";
-import { useUnsaved } from "../../features/profiles/editing";
+import { Hotkeys } from "../../features/hotkeys/Hotkeys";
 import { ProfilesSection } from "../../features/profiles/ProfilesSection";
-import { isUploading, useUploads } from "../../features/profiles/uploads";
+import { useQuit } from "../../features/quit/useQuit";
 import { ClaudeSettings } from "../../features/settings/ClaudeSettings";
 import { FirstRun } from "../../features/settings/FirstRun";
 import { KeysLine } from "../../features/settings/KeysLine";
 import { SttSettings } from "../../features/settings/SttSettings";
-import { quitApp } from "../../lib/tauri/engine";
-import { Confirm } from "../../ui/Confirm";
+import { WizardSteps, type WizardStep } from "../../features/settings/WizardSteps";
 import { actionErrorText, strings } from "../../ui/strings";
-import { Tabs } from "../../ui/Tabs";
-import { WaitButton } from "../../ui/WaitButton";
+import { TabList, TabPanels, type Tab } from "../../ui/Tabs";
+import { Rail } from "./Rail";
 import "./main.css";
 
-function Hotkeys() {
-  return (
-    <section className="section">
-      <h2>{strings.hotkeysTitle}</h2>
-      <table>
-        <tbody>
-          {strings.hotkeys.map(([keys, action]) => (
-            <tr key={keys}>
-              <td>
-                <kbd>{keys}</kbd>
-              </td>
-              <td>{action}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>{strings.hotkeysOnlyRunning}</p>
-      <p>{strings.relaunchHint}</p>
-    </section>
-  );
-}
-
-const quitQuestions = {
-  unsaved: { question: strings.unsavedAsk, yes: strings.unsavedLeave },
-  uploading: { question: strings.uploadingQuitAsk, yes: strings.uploadingQuit },
-  both: { question: strings.unsavedAndUploadingAsk, yes: strings.uploadingQuit },
-  saving: { question: strings.savingQuitAsk, yes: strings.uploadingQuit },
-};
-
-/** How long quitting waits for what is being saved before it asks. */
-const QUIT_WAIT_MS = 3000;
-
-/** «Выйти из Суфлёра»; asks first if something typed or some file would be lost. The engine
- * has only a moment to finish when it is stopped, so a save on its way is waited for. */
-function Quit() {
-  const unsaved = useUnsaved();
-  const uploading = useUploads((s) => isUploading(s.items));
-  const { saving, failed } = useEngine(
-    useShallow((s) => ({ saving: s.pending.some(isSaving), failed: s.actionError !== null })),
-  );
-  const [step, setStep] = useState<"waiting" | keyof typeof quitQuestions | null>(null);
-  const [gaveUp, setGaveUp] = useState(false); // the user does not need the unsaved text
-  const button = useRef<HTMLButtonElement>(null);
-
-  const next = (textIsLost: boolean): typeof step => {
-    // the engine takes a save only after the files that were sent before it
-    if (uploading) return textIsLost || saving ? "both" : "uploading";
-    if (textIsLost) return "unsaved";
-    return saving ? "waiting" : null;
-  };
-  const start = () => {
-    const first = next(unsaved);
-    setGaveUp(false);
-    setStep(first);
-    if (first === null) void quitApp();
-  };
-  const confirm = () => {
-    if (step === "unsaved" && saving) {
-      setGaveUp(true);
-      setStep("waiting");
-      button.current?.focus();
-    } else void quitApp();
-  };
-
-  const waiting = step === "waiting" && saving;
-  const saved = step === "waiting" && !saving;
-  const question = saved ? next(failed || (unsaved && !gaveUp)) : null;
-  if (question) setStep(question);
-  useEffect(() => {
-    if (saved) void quitApp(); // with a question the step is another one by now
-  }, [saved]);
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => setStep("saving"), QUIT_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-
-  return (
-    <footer>
-      {step !== null && step !== "waiting" && (
-        <Confirm
-          key={step}
-          {...quitQuestions[step]}
-          no={strings.unsavedStay}
-          onConfirm={confirm}
-          onCancel={() => setStep(null)}
-        />
-      )}
-      <div className="quit">
-        <WaitButton ref={button} aria-describedby="quit-hint" waiting={waiting} onClick={start}>
-          {waiting ? strings.savingAndQuitting : strings.quit}
-        </WaitButton>
-        <p id="quit-hint">{strings.quitHint}</p>
-      </div>
-    </footer>
-  );
-}
-
-function MainTabs({ send }: { send: Send }) {
-  const { hasClaude, setActionError } = useEngine(
-    useShallow((s) => ({ hasClaude: s.keys.anthropic, setActionError: s.setActionError })),
-  );
-  // «Настроить» in the overlay is about the key
-  const [chosen, setChosen] = useState(hasClaude ? "profiles" : "settings");
-  const choose = (id: string) => {
-    setChosen(id);
-    setActionError(null); // it was about the other tab
-  };
-  return (
-    <>
-      <KeysLine onOpen={() => chosen !== "settings" && choose("settings")} />
-      <Tabs
-        label={strings.tabsLabel}
-        chosen={chosen}
-        onChoose={choose}
-        tabs={[
-          {
-            id: "profiles",
-            title: strings.tabProfiles,
-            content: <ProfilesSection send={send} />,
-          },
-          {
-            id: "settings",
-            title: strings.tabSettings,
-            content: (
-              <>
-                <SttSettings send={send} />
-                <ClaudeSettings send={send} />
-              </>
-            ),
-          },
-          { id: "hotkeys", title: strings.tabHotkeys, content: <Hotkeys /> },
-        ]}
-      />
-    </>
-  );
-}
-
-/** The first-run wizard while the chosen provider has no key, the tabs otherwise. That is
+/** The first-run wizard while the chosen provider has no key, the sections otherwise. That is
  * decided once, when the engine has told what it has: a key deleted later, or a provider
  * without one, is a matter for the settings. */
 export function MainWindow({ send }: { send: Send }) {
-  const { loaded, hasKey, actionError } = useEngine(
+  const { loaded, hasKey, hasClaude, actionError, setActionError } = useEngine(
     useShallow((s) => ({
       loaded: s.received.keys && s.received.settings,
       hasKey: s.keys[s.settings.sttProvider],
+      hasClaude: s.keys.anthropic,
       actionError: s.actionError,
+      setActionError: s.setActionError,
     })),
   );
   // "pinned": the user has submitted a key, and `keys.state` with it must not pull the
   // wizard away before the result of the check and the other steps
   const [wizard, setWizard] = useState<"undecided" | "open" | "pinned" | "closed">("undecided");
-  if (loaded && wizard === "undecided") setWizard(hasKey ? "closed" : "open");
-  if (wizard === "open" && hasKey) setWizard("closed");
+  const [step, setStep] = useState<WizardStep>("stt");
+  const [section, setSection] = useState("profiles");
+  const closeWizard = () => {
+    setWizard("closed");
+    setSection(hasClaude ? "profiles" : "settings"); // «Настроить» in the overlay is about the key
+  };
+  if (loaded && wizard === "undecided") {
+    if (hasKey) closeWizard();
+    else setWizard("open");
+  }
+  if (wizard === "open" && hasKey) closeWizard();
 
-  let content;
+  const choose = (id: string) => {
+    setSection(id);
+    setActionError(null); // it was about the other section
+  };
+  const quit = useQuit();
+  const idPrefix = useId();
+
+  // the sections share one scrolling page: each of them, and each step, begins at its top
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (page.current) page.current.scrollTop = 0;
+  }, [section, step]);
+
+  let rail, keys, content;
   if (!loaded) content = <p>{strings.connecting}</p>;
   else if (wizard !== "closed") {
-    content = <FirstRun send={send} onPin={() => setWizard("pinned")} onDone={() => setWizard("closed")} />;
+    rail = <WizardSteps step={step} />;
+    content = (
+      <FirstRun send={send} step={step} onStep={setStep} onPin={() => setWizard("pinned")} onDone={closeWizard} />
+    );
   } else {
-    content = <MainTabs send={send} />;
+    const tabs: Tab[] = [
+      { id: "profiles", title: strings.tabProfiles, content: <ProfilesSection send={send} /> },
+      {
+        id: "settings",
+        title: strings.tabSettings,
+        content: (
+          <>
+            <h2>{strings.tabSettings}</h2>
+            <SttSettings send={send} />
+            <ClaudeSettings send={send} />
+          </>
+        ),
+      },
+      { id: "hotkeys", title: strings.tabHotkeys, content: <Hotkeys /> },
+    ];
+    rail = <TabList label={strings.tabsLabel} tabs={tabs} chosen={section} onChoose={choose} idPrefix={idPrefix} />;
+    keys = <KeysLine onOpen={() => section !== "settings" && choose("settings")} />;
+    content = <TabPanels tabs={tabs} chosen={section} idPrefix={idPrefix} />;
   }
 
   return (
-    <main>
-      <h1>{strings.mainTitle}</h1>
-      <div role="alert" className="action-error">
-        {actionError ? actionErrorText(actionError) : ""}
-      </div>
-      {content}
-      <Quit />
-    </main>
+    <div className="app">
+      <Rail keys={keys} quit={quit.button}>
+        {rail}
+      </Rail>
+      <main>
+        <div role="alert" className="action-error">
+          {actionError ? actionErrorText(actionError) : ""}
+        </div>
+        <div className="page" ref={page}>
+          {content}
+        </div>
+        {quit.question && <div className="quit-question">{quit.question}</div>}
+      </main>
+    </div>
   );
 }
