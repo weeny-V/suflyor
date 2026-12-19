@@ -7,6 +7,7 @@ own prompts, detector and client, so that what is measured is what runs.
 from __future__ import annotations
 
 import asyncio
+import math
 import statistics
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -20,27 +21,35 @@ PRICES_DATE = "2026-12-19"
 
 @dataclass(frozen=True)
 class Price:
-    """US dollars per million tokens."""
+    """US dollars per million tokens. `long_factor`: how many times dearer a request
+    is whose prompt (new, cache-read and cache-written tokens together) is over
+    LONG_REQUEST_TOKENS."""
 
     input: float
     cache_write: float  # 5-minute cache
     cache_read: float
     output: float
+    long_factor: int = 1
 
 
 PRICES: dict[str, Price] = {
     "claude-sonnet-5-5": Price(input=2.0, cache_write=2.5, cache_read=0.1, output=10.0),
     "claude-haiku-5-5": Price(
-        input=0.1, cache_write=0.125, cache_read=0.01, output=0.5
+        input=0.1, cache_write=0.125, cache_read=0.01, output=0.5, long_factor=5
     ),
     "claude-opus-5-5": Price(input=4.0, cache_write=5.0, cache_read=0.2, output=20.0),
 }
 
-# A request longer than this costs five times as much. The plan's wording does not say
-# whether that holds for every model, so it is assumed for all: an estimate may only
-# err upwards.
 LONG_REQUEST_TOKENS = 100_000
-LONG_REQUEST_FACTOR = 5
+
+# The newer tokenizer may count more tokens than the engine's own estimate
+# (estimate_tokens). The scripts' estimates and worst cases are multiplied by this;
+# the engine's estimate stays as it is.
+TOKEN_MARGIN = 1.3
+
+
+def margined(tokens: int) -> int:
+    return math.ceil(tokens * TOKEN_MARGIN)
 
 
 def price_for(model_id: str) -> Price:
@@ -71,8 +80,56 @@ def cost_usd(
         + output * p.output
     ) / 1_000_000
     if input + cache_read + cache_write > LONG_REQUEST_TOKENS:
-        usd *= LONG_REQUEST_FACTOR
+        usd *= p.long_factor
     return usd
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """`typical`: what the run should cost. `at_most`: every request as dear as it can
+    be (no cache hits, the engine's own limit on the reply). The run stops at the
+    limit long before it could cost `at_most`."""
+
+    typical: float
+    at_most: float
+
+
+class Budget:
+    """Money the run may still spend. A request is reserved at its worst case before
+    it is sent and settled at its real cost after, so that requests running at the
+    same time cannot pass the limit together."""
+
+    def __init__(self, limit: float) -> None:
+        self.limit = limit
+        self.spent = 0.0
+        self.reserved = 0.0
+        self.refused = 0
+
+    def reserve(self, worst: float) -> bool:
+        if self.spent + self.reserved + worst > self.limit + 1e-12:
+            self.refused += 1
+            return False
+        self.reserved += worst
+        return True
+
+    def settle(self, reserved: float, actual: float) -> None:
+        self.reserved = max(0.0, self.reserved - reserved)
+        self.spent += actual
+
+
+class Streak:
+    """Stops a run after this many rejected requests in a row: the same request
+    would be rejected again and again, at the user's cost."""
+
+    LIMIT = 3
+
+    def __init__(self) -> None:
+        self.rejected = 0
+
+    def note(self, kind: str | None) -> bool:
+        """Record the result of a request; True once the run should stop."""
+        self.rejected = self.rejected + 1 if kind == "rejected" else 0
+        return self.rejected >= self.LIMIT
 
 
 def find_model(model_id: str) -> LlmModel | None:
@@ -92,11 +149,16 @@ async def get_key(read_key: Callable[[], str | None]) -> str | None:
     return await asyncio.to_thread(read_key)
 
 
-def announce(usd: float, what: str, yes: bool) -> None:
+def announce(estimate: Estimate, what: str, yes: bool, max_usd: float) -> None:
     print(
-        f"Estimated price: about ${usd:.2f} for {what} "
-        f"(prices of {PRICES_DATE}; a request over {LONG_REQUEST_TOKENS:,} tokens "
-        f"is counted {LONG_REQUEST_FACTOR} times dearer)."
+        f"Estimated price: typically about ${estimate.typical:.2f}, at most "
+        f"${estimate.at_most:.2f} for {what} (prices of {PRICES_DATE}; token "
+        f'estimates carry a margin of {TOKEN_MARGIN}; "at most" has no cache hits '
+        "and the engine's own limit on every reply)."
+    )
+    print(
+        f"Limit --max-usd ${max_usd:g}: before each request the run stops if the "
+        "money spent plus its worst case would pass the limit."
     )
     if not yes:
         print(

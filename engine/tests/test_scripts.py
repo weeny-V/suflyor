@@ -103,7 +103,9 @@ async def test_scripts_send_nothing_without_yes(
     assert code == 0
     # not even a client, and the key stays where it is
     assert (spy.key_reads, spy.clients, spy.llm.calls) == (0, 0, [])
-    assert re.search(r"Estimated price: about \$\d+\.\d{2}", out)
+    assert re.search(
+        r"Estimated price: typically about \$\d+\.\d{2}, at most \$\d+\.\d{2}", out
+    )
     assert PRICES_DATE in out  # which prices the estimate stands on
     assert "--yes" in out
 
@@ -254,7 +256,7 @@ CASES: list[tuple[dict[str, Any], Any]] = [
     ),
     # no verdict: one timeout, one error
     (case("t1", "NOVEMBER", "question"), [3.0, verdict("question")]),
-    (case("e1", "OSCAR", "question"), LlmError("bad_key", "401")),
+    (case("e1", "OSCAR", "question"), LlmError("overloaded", "529")),
     # hard: not counted in the thresholds
     (case("h1", "PAPA", "question", tags=("hard",)), verdict("skip", reason="not_question")),
 ]  # fmt: skip
@@ -303,7 +305,10 @@ async def test_eval_passes_when_everything_is_right(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
     cases = [case(f"q{i}", f"WORD{i}", "question") for i in range(20)]
-    table = {c["new"][0]: verdict("question") for c in cases}
+    cases += [case("s1", "SKIPPED", "skip", reason="not_question")]
+    cases += [case("m1", "MINE", "question", mode="only_me", names=("Влад",))]
+    table = {c["new"][0]: verdict("question") for c in cases[:20] + cases[-1:]}
+    table["SKIPPED"] = verdict("skip", reason="not_question")
     spy = Spy(ByText(table))
     code = await eval_detector.run(
         ["--cases", write_cases(tmp_path, cases), "--yes"],
@@ -312,8 +317,8 @@ async def test_eval_passes_when_everything_is_right(
     )
     out = squash(capsys.readouterr().out)
     assert code == 0
-    assert "Questions caught: 20 of 20 (100.0%) need >= 95% ok" in out
-    assert "False alarms: 0 of 0" in out
+    assert "Questions caught: 21 of 21 (100.0%) need >= 95% ok" in out
+    assert "False alarms: 0 of 1 (0.0%)" in out
 
 
 async def test_eval_lists_ids_not_texts(
@@ -342,7 +347,7 @@ async def test_eval_counts_timeouts_and_errors_apart(
 ):
     await run_eval(tmp_path)
     out = squash(capsys.readouterr().out)
-    assert "No verdict: 1 timeouts (t1), 1 errors (e1: bad_key)" in out
+    assert "No verdict: 1 timeouts (t1), 1 errors (e1: overloaded)" in out
     # they are in none of the wrong lists, nor in the denominators
     assert "Wrong verdict: q2, s2, om4" in out
     assert "13 cases with a verdict" in out
@@ -450,7 +455,7 @@ def test_every_language_has_ten_questions():
 
 def test_defaults_ask_for_what_the_plan_says():
     args = measure_answers.parse_args([])
-    assert (args.questions, args.cold_questions, args.scan_pages) == (10, 2, 40)
+    assert (args.questions, args.cold_questions, args.scan_pages) == (10, 1, 40)
     assert args.sections == "matrix"
     assert args.model == "claude-sonnet-5-5"
 
@@ -583,7 +588,7 @@ async def test_errors_are_counted_apart_and_a_dead_key_stops_the_run(
     )
     assert code == 1
     assert len(bad.calls_to("answer")) == 1  # no more money spent on a key that fails
-    assert "stopped" in capsys.readouterr().out
+    assert "Stopped: bad_key" in capsys.readouterr().out
 
 
 async def test_scan_section_sends_a_profile_of_forty_pages():
@@ -629,3 +634,393 @@ async def test_sections_are_chosen_by_name(capsys: pytest.CaptureFixture[str]):
 
 def test_hook_for_pyright_unused_imports() -> None:
     _: Callable[..., Any] = measure_answers.run
+
+
+# --- fix round 1 ------------------------------------------------------------
+
+from scripts._common import TOKEN_MARGIN, Budget  # noqa: E402
+from suflyor_engine.adapters.llm.claude import (  # noqa: E402
+    ANSWER_MAX_TOKENS,
+    CLASSIFY_MAX_TOKENS,
+)
+
+
+def test_long_request_surcharge_belongs_to_haiku_only():
+    big = LlmUsage(input=1000, cache_read=150_000, cache_write=0, output=0)
+    # Haiku: cache reads count into the length of the prompt
+    assert cost_usd("claude-haiku-5-5", big) == pytest.approx(
+        (1000 * 0.1 + 150_000 * 0.01) / 1e6 * 5
+    )
+    long = LlmUsage(input=200_000, cache_read=0, cache_write=0, output=0)
+    assert cost_usd("claude-sonnet-5-5", long) == pytest.approx(0.4)
+    assert cost_usd("claude-opus-5-5", long) == pytest.approx(0.8)
+    assert price_for("claude-haiku-5-5").long_factor == 5
+    assert price_for("claude-sonnet-5-5").long_factor == 1
+
+
+def test_estimates_carry_a_margin_for_the_newer_tokenizer():
+    assert TOKEN_MARGIN >= 1.25
+
+
+async def test_budget_cannot_be_passed_by_requests_running_together():
+    budget = Budget(limit=0.05)
+    started = 0
+
+    async def request() -> None:
+        nonlocal started
+        if not budget.reserve(0.012):
+            return
+        started += 1
+        await asyncio.sleep(0.001)
+        budget.settle(0.012, 0.012)
+
+    await asyncio.gather(*(request() for _ in range(40)))
+    assert started == 4  # 4 x 0.012 = 0.048 fits; a fifth would reach 0.06
+    assert budget.spent == pytest.approx(0.048)
+    assert budget.spent <= 0.05
+    assert budget.refused == 36
+
+
+def test_budget_counts_what_a_settled_request_really_cost():
+    budget = Budget(limit=0.10)
+    assert budget.reserve(0.06)
+    budget.settle(0.06, 0.07)  # the estimate was too low
+    assert not budget.reserve(0.04)  # 0.07 + 0.04 > 0.10
+    assert budget.reserve(0.03)
+
+
+def test_same_person_table():
+    same = eval_detector.same_person
+    for a, b in [
+        ("Андрій", "Андрей"),
+        ("Андрій", "Андрія"),
+        ("Олена", "Олену"),
+        ("Олег", "Олега"),
+        ("Марина", "Мариной"),
+        ("Alex", "Alexander"),
+        ("Влад", "Владу"),
+        ("Ілля", "Илья"),
+    ]:
+        assert same(a, b), (a, b)
+    for a, b in [
+        ("Олена", "Олег"),
+        ("Maria", "Mark"),
+        ("Maria", "Mario"),
+        ("Олег", "Ольга"),
+        ("Андрій", "Анна"),
+        ("Дмитро", "Дарина"),
+        ("Alex", "Maria"),
+    ]:
+        assert not same(a, b), (a, b)
+
+
+# eval_detector
+
+
+async def run_eval_cases(
+    tmp_path: Path,
+    cases: list[dict[str, Any]],
+    table: dict[str, Any],
+    *extra: str,
+    llm: FakeLlm | None = None,
+) -> tuple[int, FakeLlm]:
+    llm = llm or ByText(table)
+    spy = Spy(llm)
+    code = await eval_detector.run(
+        ["--cases", write_cases(tmp_path, cases), "--yes", *extra],
+        llm_factory=spy.make_client,
+        read_key=spy.read_key,
+    )
+    return code, llm
+
+
+def good_cases() -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    cases = [
+        case("q1", "ONE", "question"),
+        case("s1", "TWO", "skip", reason="not_question"),
+        case("m1", "THREE", "question", mode="only_me", names=("Влад",)),
+    ]
+    table = {
+        "ONE": verdict("question"),
+        "TWO": verdict("skip", reason="not_question"),
+        "THREE": verdict("question"),
+    }
+    return cases, table
+
+
+async def test_eval_where_every_request_fails_is_not_a_success(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases, _ = good_cases()
+    table = {w: LlmError("overloaded", "529") for w in ("ONE", "TWO", "THREE")}
+    code, _ = await run_eval_cases(tmp_path, cases, table)
+    out = squash(capsys.readouterr().out)
+    assert code == 1
+    assert "FAILED: no case got a verdict" in out
+    assert "ok" not in re.findall(r"need [<>=]+ \d+% (\w+)", out)
+
+
+async def test_eval_with_one_case_without_a_verdict_is_incomplete(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases, table = good_cases()
+    table["TWO"] = [3.0, verdict("skip")]  # a timeout
+    code, _ = await run_eval_cases(tmp_path, cases, table)
+    out = squash(capsys.readouterr().out)
+    assert code == 1  # the figures that exist are fine, but the run is not complete
+    assert "INCOMPLETE: 1 of 3 cases have no verdict" in out
+
+
+async def test_eval_with_an_empty_denominator_is_not_a_success(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases = [case("q1", "ONE", "question"), case("q2", "TWO", "question")]
+    table = {"ONE": verdict("question"), "TWO": verdict("question")}
+    code, _ = await run_eval_cases(tmp_path, cases, table)
+    out = squash(capsys.readouterr().out)
+    assert code == 1
+    assert "NOT MEASURED: no cases for false alarms, only-me" in out
+
+
+async def test_eval_stops_at_the_first_error_that_blocks_answers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases = [case(f"c{i}", f"W{i}", "question") for i in range(10)]
+    table = {f"W{i}": LlmError("bad_key", "401") for i in range(10)}
+    code, llm = await run_eval_cases(tmp_path, cases, table, "--concurrency", "1")
+    out = squash(capsys.readouterr().out)
+    assert code == 1
+    assert len(llm.calls_to("classify")) == 1
+    assert "Stopped: bad_key" in out
+    assert "9 cases were not sent" in out
+
+
+async def test_eval_stops_after_three_rejected_requests_in_a_row(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases = [case(f"c{i}", f"W{i}", "question") for i in range(10)]
+    table = {f"W{i}": LlmError("rejected", "400") for i in range(10)}
+    code, llm = await run_eval_cases(tmp_path, cases, table, "--concurrency", "1")
+    assert code == 1
+    assert len(llm.calls_to("classify")) == 3
+    assert "Stopped: 3 requests in a row were rejected" in capsys.readouterr().out
+
+
+async def test_eval_opens_the_connection_before_the_first_case(tmp_path: Path):
+    cases, table = good_cases()
+    _, llm = await run_eval_cases(tmp_path, cases, table)
+    assert llm.calls[0].method == "check_key"
+    assert llm.calls[0].key == KEY
+
+    llm = ByText({})
+    llm.errors["check_key"] = LlmError("bad_key", "401")
+    code, llm = await run_eval_cases(tmp_path, cases, {}, llm=llm)
+    assert code == 1
+    assert llm.calls_to("classify") == []
+
+
+async def test_eval_limit_cannot_be_passed_also_with_requests_together(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases = [case(f"c{i}", f"WORD{i}", "question") for i in range(30)]
+    table = {f"WORD{i}": verdict("question") for i in range(30)}
+    code, llm = await run_eval_cases(
+        tmp_path, cases, table, "--concurrency", "5", "--max-usd", "0.002"
+    )
+    out = squash(capsys.readouterr().out)
+    sent = len(llm.calls_to("classify"))
+    assert 0 < sent < 30
+    spent = float(re.search(r"Spent \(at most\): \$(\d+\.\d+)", out).group(1))  # type: ignore[union-attr]
+    assert spent <= 0.002 + 1e-9
+    assert code == 1
+    assert (
+        f"Stopped: the limit of $0.002 would be passed. {30 - sent} cases were not sent"
+        in out
+    )
+
+
+def test_eval_default_limit_and_estimate_pair():
+    assert eval_detector.parse_args([]).max_usd == pytest.approx(0.10)
+
+
+async def test_eval_estimate_has_a_typical_and_an_upper_figure():
+    cases = eval_detector.load_cases(FIXTURE_CASES)
+    est = await eval_detector.estimate(cases, "claude-haiku-5-5")
+    assert 0 < est.typical < est.at_most < 0.10  # the whole run fits the limit
+    # the upper figure counts the engine's own limit on the reply
+    assert est.at_most > len(cases) * CLASSIFY_MAX_TOKENS * 0.5 / 1e6
+
+
+async def test_eval_reports_continuation_apart_from_the_thresholds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases, table = good_cases()
+    c = case("k1", "FOUR", "question")
+    c["expect"]["continues_previous"] = True
+    k2 = case("k2", "FIVE", "question")
+    k2["expect"]["continues_previous"] = True
+    cases += [c, k2]
+    right = verdict("question")
+    right["continues_previous"] = True
+    table |= {"FOUR": right, "FIVE": verdict("question")}
+    code, _ = await run_eval_cases(tmp_path, cases, table)
+    out = squash(capsys.readouterr().out)
+    assert code == 0  # not a threshold
+    assert (
+        "Continuation flag right: 1 of 2 (50.0%) (not a threshold) Wrong continuation: k2"
+        in out
+    )
+    assert "Spent (at most): $" in out
+
+
+# measure_answers
+
+
+def test_measure_default_limit_and_estimate_pair():
+    args = measure_answers.parse_args([])
+    assert args.max_usd == pytest.approx(0.90)
+    est = measure_answers.estimate(args)
+    assert est.typical < args.max_usd < est.at_most
+    # the upper figure has no cache hits and the engine's max tokens
+    assert est.at_most > 74 * ANSWER_MAX_TOKENS * 10 / 1e6
+
+
+async def test_measure_stops_before_a_request_that_could_pass_the_limit(
+    capsys: pytest.CaptureFixture[str],
+):
+    code, llm = await run_measure(
+        "--questions", "5", "--cold-questions", "2", "--profile-tokens", "600",
+        "--max-usd", "0.03",
+    )  # fmt: skip
+    out = squash(capsys.readouterr().out)
+    sent = len(llm.calls_to("answer"))
+    assert 0 < sent < 42
+    spent = float(re.search(r"Total: \$(\d+\.\d+)", out).group(1))  # type: ignore[union-attr]
+    assert spent <= 0.03
+    assert code == 1
+    assert "Stopped: the limit of $0.03 would be passed" in out
+    left = 44 - sent - len(llm.calls_to("warm_up"))  # 2 x (1 + 3 x (5 + 2)) planned
+    assert f"{left} requests were left out" in out
+
+
+async def test_matrix_order_keeps_every_language_and_the_apps_setting_first():
+    _, llm = await run_measure(
+        "--questions", "3", "--cold-questions", "1", "--profile-tokens", "600"
+    )
+    assert [c.method for c in llm.calls[:4]] == [
+        "check_key", "warm_up", "warm_up", "answer",
+    ]  # fmt: skip
+    first = llm.calls_to("answer")[:6]
+    assert {c.model.thinking_off for c in first if c.model} == {"between_tools"}
+    langs = []
+    for c in first:
+        assert c.prompt
+        langs.append(
+            next(
+                lang
+                for lang, qs in measure_answers.QUESTIONS.items()
+                if any(q in c.prompt.volatile for q in qs)
+            )
+        )
+    assert langs[:3] == ["ru", "uk", "en"]  # every language before any repeats
+    assert sorted(langs[3:]) == ["en", "ru", "uk"]
+
+
+async def test_failed_warm_up_stops_the_run(capsys: pytest.CaptureFixture[str]):
+    llm = FakeLlm()
+    llm.errors["warm_up"] = LlmError("overloaded", "529")
+    code, llm = await run_measure(
+        "--questions", "2", "--cold-questions", "1", "--profile-tokens", "600", llm=llm
+    )
+    out = squash(capsys.readouterr().out)
+    assert code == 1
+    assert llm.calls_to("answer") == []  # warm numbers without a cache are worthless
+    assert "Stopped: the warm-up failed (overloaded)" in out
+
+
+async def test_a_cache_that_is_not_read_stops_the_run(
+    capsys: pytest.CaptureFixture[str],
+):
+    nothing_cached = LlmUsage(input=1100, cache_read=0, cache_write=0, output=50)
+    llm = FakeLlm(default_answer=("text", nothing_cached))
+    code, llm = await run_measure(
+        "--questions", "3", "--cold-questions", "1", "--profile-tokens", "600", llm=llm
+    )
+    out = squash(capsys.readouterr().out)
+    assert code == 1
+    assert len(llm.calls_to("answer")) == 1
+    assert (
+        "Stopped: the first answer after the warm-up read nothing from the cache" in out
+    )
+
+
+async def test_first_words_are_the_first_text_the_app_would_show(
+    capsys: pytest.CaptureFixture[str],
+):
+    clock = Clock()
+    # "- " alone is only the start of a bullet: the app shows nothing until "Key"
+    llm = FakeLlm(sleep=clock.sleep, default_answer=("- ", 0.5, "Key", 0.5, " point\n"))
+    await run_measure(
+        "--questions", "1", "--cold-questions", "0", "--profile-tokens", "600",
+        llm=llm, clock=clock,
+    )  # fmt: skip
+    out = squash(capsys.readouterr().out)
+    assert "first 0.50/0.50 s" in out
+    assert "from sending the request" in out
+
+
+async def test_sum_with_the_detector_is_printed_against_the_target(
+    capsys: pytest.CaptureFixture[str],
+):
+    clock = Clock()
+    llm = FakeLlm(sleep=clock.sleep, default_answer=(1.0, "text"))
+    await run_measure(
+        "--questions", "1", "--cold-questions", "0", "--profile-tokens", "600",
+        "--detector-median-ms", "400", llm=llm, clock=clock,
+    )  # fmt: skip
+    out = squash(capsys.readouterr().out)
+    assert "plus the detector's median 400 ms: 1.40 s" in out
+    assert "target 2 s, limit 3 s" in out
+
+
+async def test_a_request_that_failed_after_streaming_began_is_priced_at_most(
+    capsys: pytest.CaptureFixture[str],
+):
+    llm = FakeLlm(answers=[["partial", LlmError("network", "reset")]])
+    await run_measure(
+        "--questions", "1", "--cold-questions", "0", "--profile-tokens", "600", llm=llm
+    )
+    out = squash(capsys.readouterr().out)
+    total = float(re.search(r"Total: \$(\d+\.\d+)", out).group(1))  # type: ignore[union-attr]
+    assert total > ANSWER_MAX_TOKENS * 10 / 1e6  # the dearest it could have been
+    assert "at most" in out
+
+
+async def test_the_spent_sum_is_printed_also_when_the_run_is_interrupted(
+    capsys: pytest.CaptureFixture[str],
+):
+    class Interrupted(FakeLlm):
+        async def answer(self, *args: Any, **kwargs: Any):  # type: ignore[override]
+            raise asyncio.CancelledError
+            yield ""  # pragma: no cover
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_measure(
+            "--questions", "1", "--cold-questions", "0", "--profile-tokens", "600",
+            llm=Interrupted(),
+        )  # fmt: skip
+    out = capsys.readouterr().out
+    assert "Interrupted. Spent" in out
+
+
+async def test_three_rejected_requests_in_a_row_stop_the_run(
+    capsys: pytest.CaptureFixture[str],
+):
+    rejected = [[LlmError("rejected", "400")] for _ in range(10)]
+    code, llm = await run_measure(
+        "--questions", "3", "--cold-questions", "0", "--profile-tokens", "600",
+        llm=FakeLlm(answers=rejected),
+    )  # fmt: skip
+    assert code == 1
+    assert len(llm.calls_to("answer")) == 3
+    assert "Stopped: 3 requests in a row were rejected" in capsys.readouterr().out

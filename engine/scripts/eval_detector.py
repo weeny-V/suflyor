@@ -23,16 +23,20 @@ from pathlib import Path
 from typing import Any, Literal
 
 from scripts._common import (
+    Budget,
+    Estimate,
+    Streak,
     announce,
     cost_usd,
     find_model,
     get_key,
     known_models,
+    margined,
     median,
     percent,
     read_anthropic_key,
 )
-from suflyor_engine.adapters.llm.claude import ClaudeClient
+from suflyor_engine.adapters.llm.claude import CLASSIFY_MAX_TOKENS, ClaudeClient
 from suflyor_engine.adapters.llm.fake import FakeLlm
 from suflyor_engine.core.llm_types import LlmClient, LlmError, LlmModel
 from suflyor_engine.core.profile import estimate_tokens
@@ -47,6 +51,7 @@ from suflyor_engine.core.transcript import Utterance
 DEFAULT_CASES = Path(__file__).parents[2] / "tests" / "fixtures" / "detector_cases.json"
 DEFAULT_MODEL = "claude-haiku-5-5"
 DEFAULT_CONCURRENCY = 3
+DEFAULT_MAX_USD = 0.10
 
 # Acceptance thresholds (plan, Task 12)
 MIN_QUESTIONS_CAUGHT = 95.0
@@ -116,16 +121,37 @@ def detector_input(case: Case) -> DetectorInput:
     )
 
 
+_CYRILLIC = re.compile(r"[а-яёіїєґ]+")
+# Russian and Ukrainian spell the same name with different letters
+_UNIFY = str.maketrans("ёіїєґ", "еииег")
+_ENDINGS = "аяуюеиыоьй"
+
+
+def _stems(text: str) -> list[str]:
+    """Names without case endings. Cyrillic: Андрій, Андрей, Андрея -> андр; Latin
+    names do not decline and stay as they are."""
+    stems = []
+    for word in re.findall(r"\w+", text.casefold()):
+        if _CYRILLIC.fullmatch(word):
+            # Ілля / Илья: Ukrainian doubles the consonant, Russian softens it
+            word = word.translate(_UNIFY).replace("ль", "л").replace("лл", "л")
+            stem = word
+            for _ in range(2):
+                if len(stem) > 2 and stem[-1] in _ENDINGS:
+                    stem = stem[:-1]
+            word = stem
+        stems.append(word)
+    return stems
+
+
 def same_person(expected: str, got: str) -> bool:
-    """Case and endings do not matter: Марина / Марину, Остап / Остапе."""
-    for a in re.findall(r"\w+", expected.casefold()):
-        for b in re.findall(r"\w+", got.casefold()):
-            common = 0
-            for x, y in zip(a, b, strict=False):
-                if x != y:
-                    break
-                common += 1
-            if common >= max(2, min(len(a), len(b)) - 1):
+    """The same person, whatever the case or the ending: Марина / Марину,
+    Андрій / Андрей. A short form counts (Alex / Alexander) from 4 letters; Олена and
+    Олег, Maria and Mark do not."""
+    for a in _stems(expected):
+        for b in _stems(got):
+            short, long = sorted((a, b), key=len)
+            if short == long or (len(short) >= 4 and long.startswith(short)):
                 return True
     return False
 
@@ -137,8 +163,19 @@ def same_person(expected: str, got: str) -> bool:
 class Outcome:
     case: Case
     verdict: Verdict | None
-    failure: tuple[Literal["timeout", "error"], str] | None
+    failure: tuple[Literal["timeout", "error", "not_sent"], str] | None
     seconds: float
+
+
+@dataclass
+class RunState:
+    """What every request of one run shares: the money, and why the run stopped."""
+
+    budget: Budget
+    streak: Streak
+    worst: dict[str, float]
+    stopped: str | None = None
+    requests: int = 0
 
 
 async def ask(
@@ -148,36 +185,72 @@ async def ask(
     case: Case,
     gate: asyncio.Semaphore,
     clock: Callable[[], float],
+    state: RunState,
 ) -> Outcome:
     """One request, never repeated. A failure is a result, not an exception."""
     async with gate:
+        if state.stopped is None and not state.budget.reserve(state.worst[case.id]):
+            limit = state.budget.limit
+            state.stopped = f"the limit of ${limit:g} would be passed"
+        if state.stopped is not None:
+            return Outcome(case, None, ("not_sent", state.stopped), 0.0)
+        worst = state.worst[case.id]
+        state.requests += 1
         started = clock()
+        kind: str | None = None
         try:
             verdict = await detect(llm, key, model, detector_input(case))
+            outcome = Outcome(case, verdict, None, clock() - started)
         except LlmError as e:
+            kind = e.kind
             timed_out = e.kind == "network" and "timeout" in e.debug.lower()
-            failure: tuple[Literal["timeout", "error"], str] = (
+            failure: tuple[Literal["timeout", "error", "not_sent"], str] = (
                 ("timeout", e.kind) if timed_out else ("error", e.kind)
             )
-            return Outcome(case, None, failure, clock() - started)
+            outcome = Outcome(case, None, failure, clock() - started)
+            if e.blocks_answers:
+                state.stopped = e.kind
         except Exception as e:  # a script's boundary: report it, go on
-            return Outcome(case, None, ("error", type(e).__name__), clock() - started)
-        return Outcome(case, verdict, None, clock() - started)
+            kind = type(e).__name__
+            outcome = Outcome(case, None, ("error", kind), clock() - started)
+        # classify tells no usage: every request is counted at its worst
+        state.budget.settle(worst, worst)
+        if state.stopped is None and state.streak.note(kind):
+            state.stopped = f"{Streak.LIMIT} requests in a row were rejected"
+        return outcome
 
 
-async def estimate_usd(cases: Sequence[Case], model_id: str) -> float:
+async def estimate(cases: Sequence[Case], model_id: str) -> Estimate:
     """From the prompts the engine really builds, run through a model that sends
     nothing. The detector's prompt is not cached."""
+    return (await _estimate(cases, model_id))[0]
+
+
+async def _estimate(
+    cases: Sequence[Case], model_id: str
+) -> tuple[Estimate, dict[str, float]]:
     probe = FakeLlm(default_verdict=_SKIP)
     model = find_model(model_id)
     assert model is not None
     for case in cases:
         await detect(probe, "estimate", model, detector_input(case))
-    tokens = 0
-    for call in probe.calls_to("classify"):
-        tokens += estimate_tokens(call.system) + estimate_tokens(call.user)
-        tokens += estimate_tokens(json.dumps(DETECTOR_SCHEMA))
-    return cost_usd(model_id, input=tokens, output=ESTIMATED_REPLY_TOKENS * len(cases))
+    typical = 0.0
+    worst: dict[str, float] = {}
+    for case, call in zip(cases, probe.calls_to("classify"), strict=True):
+        tokens = margined(
+            estimate_tokens(call.system)
+            + estimate_tokens(call.user)
+            + estimate_tokens(json.dumps(DETECTOR_SCHEMA))
+        )
+        typical += cost_usd(model_id, input=tokens, output=ESTIMATED_REPLY_TOKENS)
+        worst[case.id] = cost_usd(
+            model_id, cache_write=tokens, output=CLASSIFY_MAX_TOKENS
+        )
+    return Estimate(typical, sum(worst.values())), worst
+
+
+async def estimate_usd(cases: Sequence[Case], model_id: str) -> float:
+    return (await estimate(cases, model_id)).typical
 
 
 # --- judging --------------------------------------------------------------
@@ -232,8 +305,14 @@ def figures(outcomes: Sequence[Outcome]) -> Figures:
     )
 
 
-def _ok(passed: bool) -> str:
-    return "ok" if passed else "FAIL"
+def continuation_right(o: Outcome) -> bool:
+    return o.verdict is not None and (
+        o.verdict.continues_previous == o.case.expect["continues_previous"]
+    )
+
+
+def _ok(passed: bool | None) -> str:
+    return "n/a" if passed is None else "ok" if passed else "FAIL"
 
 
 def _share(part_whole: tuple[int, int]) -> float | None:
@@ -241,16 +320,17 @@ def _share(part_whole: tuple[int, int]) -> float | None:
     return 100 * part / whole if whole else None
 
 
-def thresholds(f: Figures) -> list[bool]:
+def thresholds(f: Figures) -> list[bool | None]:
+    """ok / not ok for each threshold; None where there were no cases to judge."""
     caught, false_alarms, only_me = (
         _share(f.caught),
         _share(f.false_alarms),
         _share(f.only_me),
     )
     return [
-        caught is None or caught >= MIN_QUESTIONS_CAUGHT,
-        false_alarms is None or false_alarms <= MAX_FALSE_ALARMS,
-        only_me is None or only_me >= MIN_ONLY_ME_RIGHT,
+        None if caught is None else caught >= MIN_QUESTIONS_CAUGHT,
+        None if false_alarms is None else false_alarms <= MAX_FALSE_ALARMS,
+        None if only_me is None else only_me >= MIN_ONLY_ME_RIGHT,
     ]
 
 
@@ -260,9 +340,15 @@ def _ids(outcomes: Sequence[Outcome], wrong: Callable[[Outcome], bool]) -> str:
 
 
 def report(
-    outcomes: Sequence[Outcome], model: LlmModel, *, show_text: bool, wall_s: float
+    outcomes: Sequence[Outcome],
+    model: LlmModel,
+    *,
+    show_text: bool,
+    wall_s: float,
+    stopped: str | None = None,
 ) -> bool:
-    """Prints the results; True if the thresholds hold."""
+    """Prints the results; True only if every threshold was measured and holds, every
+    case has a verdict and the run was not stopped."""
     counted = [o for o in outcomes if not o.case.hard]
     hard = [o for o in outcomes if o.case.hard]
     f = figures(counted)
@@ -284,6 +370,17 @@ def report(
         f"need >= {MIN_ONLY_ME_RIGHT:.0f}%  {_ok(marks[2])}"
     )
     print(f"Language right: {percent(*f.language)}")
+    expecting = [o for o in counted if "continues_previous" in o.case.expect]
+    if any(o.verdict for o in expecting):
+        got = (
+            sum(1 for o in expecting if o.verdict and continuation_right(o)),
+            sum(1 for o in expecting if o.verdict),
+        )
+        print(f"Continuation flag right: {percent(*got)} (not a threshold)")
+        print(
+            "Wrong continuation: "
+            + _ids(expecting, lambda o: not continuation_right(o))
+        )
 
     times = [o.seconds * 1000 for o in outcomes if o.verdict is not None]
     if times:
@@ -315,6 +412,7 @@ def report(
 
     timeouts = [o for o in outcomes if o.failure and o.failure[0] == "timeout"]
     errors = [o for o in outcomes if o.failure and o.failure[0] == "error"]
+    unsent = [o for o in outcomes if o.failure and o.failure[0] == "not_sent"]
     if timeouts or errors:
         t = ", ".join(o.case.id for o in timeouts)
         e = ", ".join(f"{o.case.id}: {o.failure[1]}" for o in errors if o.failure)
@@ -330,7 +428,24 @@ def report(
                 verdict_right(o) and language_right(o) and addressee_right(o)
             ):
                 print(f"  {o.case.id}: {o.case.text}")
-    return all(marks)
+
+    missing = sum(1 for o in outcomes if o.verdict is None)
+    unmeasured = [
+        name
+        for name, mark in zip(
+            ("questions caught", "false alarms", "only-me"), marks, strict=True
+        )
+        if mark is None
+    ]
+    if stopped:
+        print(f"Stopped: {stopped}. {len(unsent)} cases were not sent.")
+    if missing == len(outcomes):
+        print("FAILED: no case got a verdict. Nothing above means anything.")
+    elif missing:
+        print(f"INCOMPLETE: {missing} of {len(outcomes)} cases have no verdict.")
+    if unmeasured and missing < len(outcomes):
+        print(f"NOT MEASURED: no cases for {', '.join(unmeasured)}.")
+    return not missing and not unmeasured and all(marks) and not stopped
 
 
 # --- entry ----------------------------------------------------------------
@@ -342,6 +457,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--model", default=DEFAULT_MODEL)
     p.add_argument("--cases", default=str(DEFAULT_CASES))
     p.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY)
+    p.add_argument(
+        "--max-usd",
+        type=float,
+        default=DEFAULT_MAX_USD,
+        help="stop before a request that could take the spent money past this",
+    )
     p.add_argument("--show-text", action="store_true", help="print wrong cases' texts")
     return p.parse_args(argv)
 
@@ -359,8 +480,8 @@ async def run(
         print(f"Unknown or unsuitable model {args.model}. Known: {known_models()}")
         return 2
     cases = load_cases(Path(args.cases))
-    usd = await estimate_usd(cases, model.id)
-    announce(usd, f"{len(cases)} requests to {model.id}", args.yes)
+    est, worst = await _estimate(cases, model.id)
+    announce(est, f"{len(cases)} requests to {model.id}", args.yes, args.max_usd)
     if not args.yes:
         return 0
     key = await get_key(read_key)
@@ -368,17 +489,37 @@ async def run(
         print("No Claude key in Credential Manager (service Suflyor, name anthropic).")
         return 2
     llm = llm_factory()
+    state = RunState(Budget(args.max_usd), Streak(), worst)
+    done = False
     try:
         await llm.preload()
+        try:
+            # free; opens the connection, so that its setup is not counted as a timeout
+            await llm.check_key(key)
+        except LlmError as e:
+            print(f"The key check failed ({e.kind}); nothing was measured.")
+            return 1
         gate = asyncio.Semaphore(max(1, args.concurrency))
         started = clock()
         outcomes = await asyncio.gather(
-            *(ask(llm, key, model, c, gate, clock) for c in cases)
+            *(ask(llm, key, model, c, gate, clock, state) for c in cases)
         )
-        wall = clock() - started
+        good = report(
+            outcomes,
+            model,
+            show_text=args.show_text,
+            wall_s=clock() - started,
+            stopped=state.stopped,
+        )
+        done = True
+        return 0 if good else 1
     finally:
         await llm.aclose()
-    return 0 if report(outcomes, model, show_text=args.show_text, wall_s=wall) else 1
+        print(
+            f"{'' if done else 'Interrupted. '}Spent (at most): "
+            f"${state.budget.spent:.4f} for {state.requests} requests "
+            "(a detector reply carries no usage, so each is counted at its worst)."
+        )
 
 
 def main() -> None:

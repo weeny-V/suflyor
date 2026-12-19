@@ -31,15 +31,20 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 
 from scripts._common import (
+    Budget,
+    Estimate,
+    Streak,
     announce,
     cost_usd,
     find_model,
     get_key,
     known_models,
+    margined,
     median,
     read_anthropic_key,
 )
-from suflyor_engine.adapters.llm.claude import ClaudeClient
+from suflyor_engine.adapters.llm.claude import ANSWER_MAX_TOKENS, ClaudeClient
+from suflyor_engine.core.answer_format import AnswerParser
 from suflyor_engine.core.answer_prompt import build_prompt
 from suflyor_engine.core.llm_types import (
     ImagePart,
@@ -61,6 +66,7 @@ from suflyor_engine.core.profile import (
 from suflyor_engine.core.transcript import Utterance
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MAX_USD = 0.90
 SECTIONS = ("matrix", "scan", "reconnect")
 LANGS = ("ru", "uk", "en")
 SCAN_SIZE = (1109, 1568)  # a page of A4, as parse.py renders it (1568 px at most)
@@ -215,11 +221,27 @@ def variants(model: LlmModel) -> list[tuple[str, LlmModel]]:
 
 
 def _tokens(prompt: Prompt) -> tuple[int, int]:
-    """(repeating part, new part) by the engine's estimate."""
-    stable = estimate_tokens(prompt.system) + sum(
+    """(repeating part, new part), with the margin for the newer tokenizer; pictures
+    are counted by their size, which is exact."""
+    text = estimate_tokens(prompt.system) + sum(
         estimate_tokens(p.text) for p in prompt.stable if isinstance(p, TextPart)
     )
-    return stable, estimate_tokens(prompt.volatile)
+    pictures = sum(
+        image_tokens(*SCAN_SIZE) for p in prompt.stable if isinstance(p, ImagePart)
+    )
+    return margined(text) + pictures, margined(estimate_tokens(prompt.volatile))
+
+
+def worst_answer(model_id: str, prompt: Prompt) -> float:
+    """No cache hit (a cache write is the dearest way to read the start) and the
+    engine's whole limit on the reply."""
+    prefix, new = _tokens(prompt)
+    return cost_usd(model_id, cache_write=prefix, input=new, output=ANSWER_MAX_TOKENS)
+
+
+def worst_warm_up(model_id: str, prompt: Prompt) -> float:
+    prefix, new = _tokens(prompt)
+    return cost_usd(model_id, cache_write=prefix, input=new)
 
 
 def chosen_sections(args: argparse.Namespace) -> list[str]:
@@ -240,15 +262,25 @@ def count_requests(args: argparse.Namespace) -> int:
     return total
 
 
-def estimate_usd(args: argparse.Namespace) -> float:
+def _scan_prompt_tokens(args: argparse.Namespace, sample: str) -> tuple[int, int]:
+    system = margined(estimate_tokens(build_prompt(None, (), ()).system))
+    return system + args.scan_pages * image_tokens(*SCAN_SIZE), margined(
+        estimate_tokens(sample) + 20
+    )
+
+
+def estimate(args: argparse.Namespace) -> Estimate:
     model = find_model(args.model)
     assert model is not None
     sections = chosen_sections(args)
-    total = 0.0
+    typical = 0.0
+    at_most = 0.0
     sample = QUESTIONS["en"][0]
     if "matrix" in sections or "reconnect" in sections:
         prompt = question_prompt(matrix_profile(args.profile_tokens), "en", sample)
         prefix, new = _tokens(prompt)
+        worst = worst_answer(model.id, prompt)
+        warm_up = worst_warm_up(model.id, prompt)
         if "matrix" in sections:
             for _, m in variants(model):
                 out = ESTIMATED_ANSWER_TOKENS + (
@@ -256,36 +288,48 @@ def estimate_usd(args: argparse.Namespace) -> float:
                 )
                 n_warm = len(LANGS) * args.questions
                 n_cold = len(LANGS) * args.cold_questions
-                total += cost_usd(model.id, cache_write=prefix, input=new)
-                total += n_warm * cost_usd(
+                typical += cost_usd(model.id, cache_write=prefix, input=new)
+                typical += n_warm * cost_usd(
                     model.id, cache_read=prefix, input=new, output=out
                 )
-                total += n_cold * cost_usd(
+                typical += n_cold * cost_usd(
                     model.id, cache_write=prefix, input=new, output=out
                 )
+                at_most += warm_up + (n_warm + n_cold) * worst
         if "reconnect" in sections:
-            out = ESTIMATED_ANSWER_TOKENS
-            total += cost_usd(model.id, cache_write=prefix, input=new)
-            full = cost_usd(model.id, cache_read=prefix, input=new, output=out)
+            typical += cost_usd(model.id, cache_write=prefix, input=new)
+            full = cost_usd(
+                model.id,
+                cache_read=prefix,
+                input=new,
+                output=ESTIMATED_ANSWER_TOKENS,
+            )
             cut = cost_usd(
                 model.id,
                 cache_read=prefix,
                 input=new,
                 output=ESTIMATED_CANCELLED_TOKENS,
             )
-            total += args.reconnect_runs * (2 * full + cut)
+            typical += args.reconnect_runs * (2 * full + cut)
+            at_most += warm_up + 3 * args.reconnect_runs * worst
     if "scan" in sections:
-        system = estimate_tokens(build_prompt(None, (), ()).system)
-        prefix = system + args.scan_pages * image_tokens(*SCAN_SIZE)
-        new = estimate_tokens(sample) + 20
-        total += cost_usd(model.id, cache_write=prefix, input=new)
-        total += args.scan_questions * cost_usd(
+        prefix, new = _scan_prompt_tokens(args, sample)
+        typical += cost_usd(model.id, cache_write=prefix, input=new)
+        typical += args.scan_questions * cost_usd(
             model.id,
             cache_read=prefix,
             input=new,
             output=ESTIMATED_ANSWER_TOKENS,
         )
-    return total
+        at_most += cost_usd(model.id, cache_write=prefix, input=new)
+        at_most += args.scan_questions * cost_usd(
+            model.id, cache_write=prefix, input=new, output=ANSWER_MAX_TOKENS
+        )
+    return Estimate(typical, at_most)
+
+
+def estimate_usd(args: argparse.Namespace) -> float:
+    return estimate(args).typical
 
 
 # --- running --------------------------------------------------------------
@@ -308,69 +352,121 @@ class Context:
     clock: Callable[[], float]
     args: argparse.Namespace
     model: LlmModel
+    budget: Budget
+    streak: Streak = field(default_factory=Streak)
     cells: dict[tuple[str, str, str], list[Run]] = field(default_factory=dict)
     warm_ups: list[str] = field(default_factory=list)
-    usd: float = 0.0
+    checked: set[str] = field(default_factory=set)
     requests: int = 0
+    at_most_requests: int = 0
     errors: int = 0
     stopped: str | None = None
 
-    def fail(self, e: Exception, what: str) -> str:
-        """Count a failure; a key or balance that does not work stops the run."""
+    def stop(self, reason: str) -> None:
+        if self.stopped is None:
+            self.stopped = reason
+
+    def reserve(self, worst: float) -> bool:
+        """Before every request: it is sent only if its worst case still fits."""
+        if self.stopped is not None:
+            return False
+        if not self.budget.reserve(worst):
+            self.stop(f"the limit of ${self.budget.limit:g} would be passed")
+            return False
+        self.requests += 1
+        return True
+
+    def fail(self, e: Exception) -> str:
+        """Count a failure. A key or balance that does not work, or three rejected
+        requests in a row, stop the run."""
         self.errors += 1
-        if isinstance(e, LlmError):
-            if e.blocks_answers and self.stopped is None:
-                self.stopped = f"{what}: {e.kind}"
-            return e.kind
-        return type(e).__name__
+        kind = e.kind if isinstance(e, LlmError) else type(e).__name__
+        if isinstance(e, LlmError) and e.blocks_answers:
+            self.stop(kind)
+        if self.streak.note(kind):
+            self.stop(f"{Streak.LIMIT} requests in a row were rejected")
+        return kind
+
+    def settle(self, worst: float, actual: float, *, at_most: bool = False) -> None:
+        self.budget.settle(worst, actual)
+        if at_most:
+            self.at_most_requests += 1
 
 
 async def timed_answer(
     ctx: Context, model: LlmModel, prompt: Prompt, question: str
-) -> Run:
-    """One answer, timed from sending to the first words and to the end. Nothing is
-    repeated: a failure is a result."""
+) -> Run | None:
+    """One answer, timed from sending the request to the first text the app would
+    show and to the end. Nothing is repeated: a failure is a result. None: not sent,
+    the limit or an earlier failure forbids it."""
+    worst = worst_answer(model.id, prompt)
+    if not ctx.reserve(worst):
+        return None
     run = Run(question)
-    ctx.requests += 1
     started = ctx.clock()
     parts: list[str] = []
+    parser = AnswerParser()
     try:
         async with aclosing(ctx.llm.answer(ctx.key, model, prompt)) as stream:
             async for piece in stream:
                 if isinstance(piece, LlmUsage):
                     run.usage = piece
                 else:
-                    if run.first_s is None:
-                        run.first_s = ctx.clock() - started
                     parts.append(piece)
+                    if run.first_s is None and parser.feed(piece):
+                        run.first_s = ctx.clock() - started
         run.end_s = ctx.clock() - started
         if run.first_s is None:
             run.first_s = run.end_s
-    except Exception as e:  # a script's boundary: report it, go on
-        run.error = ctx.fail(e, "answer")
+        ctx.streak.note(None)
+    except BaseException as e:
+        if not isinstance(e, Exception):  # Ctrl+C or cancellation: nothing known
+            ctx.settle(worst, worst if parts else 0.0, at_most=bool(parts))
+            raise
+        run.error = ctx.fail(e)
     run.text = "".join(parts)
     if run.usage is not None:
-        ctx.usd += cost_usd(model.id, run.usage)
+        ctx.settle(worst, cost_usd(model.id, run.usage))
+    else:
+        # failed after the text began: the provider may bill all of it
+        ctx.settle(worst, worst if parts else 0.0, at_most=bool(parts))
     return run
 
 
 async def warm_up(ctx: Context, name: str, model: LlmModel, prompt: Prompt) -> bool:
-    ctx.requests += 1
+    worst = worst_warm_up(model.id, prompt)
+    if not ctx.reserve(worst):
+        return False
     started = ctx.clock()
     try:
         usage = await ctx.llm.warm_up(ctx.key, model, prompt)
     except Exception as e:
-        kind = ctx.fail(e, "warm-up")
+        kind = ctx.fail(e)
+        ctx.settle(worst, 0.0)
         ctx.warm_ups.append(f"{name}: warm-up failed ({kind})")
+        ctx.stop(f"the warm-up failed ({kind}); numbers without a cache are worthless")
         return False
-    seconds = ctx.clock() - started
     price = cost_usd(model.id, usage)
-    ctx.usd += price
+    ctx.settle(worst, price)
     ctx.warm_ups.append(
-        f"{name}: cache written in {seconds:.2f} s, written {usage.cache_write} "
-        f"read {usage.cache_read} in {usage.input} tokens, ${price:.4f}"
+        f"{name}: cache written in {ctx.clock() - started:.2f} s, written "
+        f"{usage.cache_write} read {usage.cache_read} in {usage.input} tokens, "
+        f"${price:.4f}"
     )
     return True
+
+
+def check_cache(ctx: Context, name: str, run: Run) -> None:
+    """The first answer after a warm-up must read the cache: otherwise every warm
+    answer is really a cold one, and costs as much."""
+    if name in ctx.checked or run.usage is None:
+        return
+    ctx.checked.add(name)
+    if run.usage.cache_read == 0:
+        ctx.stop(
+            "the first answer after the warm-up read nothing from the cache "
+            "(profile too short for caching, or a changed prompt)"
+        )
 
 
 def _record(ctx: Context, label: tuple[str, str, str], run: Run) -> None:
@@ -378,28 +474,37 @@ def _record(ctx: Context, label: tuple[str, str, str], run: Run) -> None:
 
 
 async def run_matrix(ctx: Context) -> None:
+    """Rounds: in each, every language, the app's setting first, warm before cold.
+    A run that stops early still has all languages, and the app's own setting."""
     args = ctx.args
     active = matrix_profile(args.profile_tokens)
-    for name, model in variants(ctx.model):
-        if ctx.stopped:
+    kinds = variants(ctx.model)
+    first = question_prompt(active, "ru", QUESTIONS["ru"][0])
+    for name, model in kinds:
+        if not await warm_up(ctx, f"{name} (matrix profile)", model, first):
             return
-        first = question_prompt(active, "ru", QUESTIONS["ru"][0])
-        await warm_up(ctx, f"{name} (matrix profile)", model, first)
-        for kind, count in (("warm", args.questions), ("cold", args.cold_questions)):
-            for lang in LANGS:
-                for i in range(count):
-                    if ctx.stopped:
-                        return
-                    text = QUESTIONS[lang][i % len(QUESTIONS[lang])]
+    for r in range(max(args.questions, args.cold_questions)):
+        for name, model in kinds:
+            for kind, count in (
+                ("warm", args.questions),
+                ("cold", args.cold_questions),
+            ):
+                if r >= count:
+                    continue
+                for lang in LANGS:
+                    text = QUESTIONS[lang][r % len(QUESTIONS[lang])]
                     prompt = question_prompt(active, lang, text)
                     if kind == "cold":
                         prompt = uncached(prompt)
-                    _record(
-                        ctx,
-                        (name, kind, lang),
-                        await timed_answer(ctx, model, prompt, text),
-                    )
-        print(f"  {name}: done", flush=True)
+                    run = await timed_answer(ctx, model, prompt, text)
+                    if run is None:
+                        return
+                    _record(ctx, (name, kind, lang), run)
+                    if kind == "warm":
+                        check_cache(ctx, name, run)
+                    if ctx.stopped:
+                        return
+        print(f"  round {r + 1} done", flush=True)
 
 
 async def run_scan(ctx: Context) -> None:
@@ -415,27 +520,36 @@ async def run_scan(ctx: Context) -> None:
     if not ok:
         return
     for i in range(args.scan_questions):
-        if ctx.stopped:
-            return
         lang = LANGS[i % len(LANGS)]
         text = QUESTIONS[lang][i % 10]
         run = await timed_answer(
             ctx, ctx.model, question_prompt(active, lang, text), text
         )
+        if run is None:
+            return
         _record(ctx, ("scan", "warm", f"{args.scan_pages}p"), run)
+        check_cache(ctx, "scan", run)
+        if ctx.stopped:
+            return
     print("  scan: done", flush=True)
 
 
-async def cancelled_answer(ctx: Context, prompt: Prompt) -> None:
-    """Reads the first words and drops the request, as the engine does."""
-    ctx.requests += 1
+async def cancelled_answer(ctx: Context, prompt: Prompt) -> bool:
+    """Reads up to the first words the app would show and drops the request, as the
+    engine does. Its usage never arrives, so it is priced at most."""
+    worst = worst_answer(ctx.model.id, prompt)
+    if not ctx.reserve(worst):
+        return False
+    parser = AnswerParser()
     try:
         async with aclosing(ctx.llm.answer(ctx.key, ctx.model, prompt)) as stream:
             async for piece in stream:
-                if isinstance(piece, str):
+                if isinstance(piece, str) and parser.feed(piece):
                     break
     except Exception as e:
-        ctx.fail(e, "cancelled answer")
+        ctx.fail(e)
+    ctx.settle(worst, worst, at_most=True)
+    return True
 
 
 async def run_reconnect(ctx: Context) -> None:
@@ -446,20 +560,27 @@ async def run_reconnect(ctx: Context) -> None:
         return
     for i in range(args.reconnect_runs):
         for step in ("normal", "cancel", "after"):
-            if ctx.stopped:
-                return
             lang = LANGS[i % len(LANGS)]
             text = QUESTIONS[lang][(i + 1) % 10]
             prompt = question_prompt(active, lang, text)
             if step == "cancel":
-                await cancelled_answer(ctx, prompt)
+                if not await cancelled_answer(ctx, prompt):
+                    return
             else:
                 run = await timed_answer(ctx, ctx.model, prompt, text)
+                if run is None:
+                    return
                 _record(ctx, ("reconnect", step, lang), run)
+                if step == "normal":
+                    check_cache(ctx, "reconnect", run)
+            if ctx.stopped:
+                return
     print("  reconnect: done", flush=True)
 
 
 # --- the report -----------------------------------------------------------
+
+TARGET_S, LIMIT_S = 2, 3
 
 
 def _stats(values: Sequence[float]) -> str:
@@ -475,11 +596,8 @@ def _row(model_id: str, label: tuple[str, str, str], runs: Sequence[Run]) -> str
     hits = sum(1 for r in done if r.usage and r.usage.cache_read > 0)
 
     def avg(pick: Callable[[LlmUsage], int]) -> int:
-        return (
-            round(sum(pick(r.usage) for r in done if r.usage) / len(done))
-            if done
-            else 0
-        )
+        n = len(done)
+        return round(sum(pick(r.usage) for r in done if r.usage) / n) if n else 0
 
     first = [r.first_s for r in done if r.first_s is not None]
     end = [r.end_s for r in done if r.end_s is not None]
@@ -497,15 +615,16 @@ def _row(model_id: str, label: tuple[str, str, str], runs: Sequence[Run]) -> str
 def report(ctx: Context, show_text: bool) -> None:
     sections = chosen_sections(ctx.args)
     print(
-        f"\nModel {ctx.model.id}. Times: seconds from sending to the first words / to "
-        "the end, median/worst of n answers. Tokens: average per answer. hit: answers "
-        "that read the cache."
+        f"\nModel {ctx.model.id}. Times: seconds from sending the request to the first "
+        "text the app would show (the engine's own parser) / to the end, median/worst "
+        "of n answers. Tokens: average per answer. hit: answers that read the cache."
     )
     for line in ctx.warm_ups:
         print(f"Warm-up {line}")
     for label, runs in ctx.cells.items():
         if label[0] != "reconnect":
             print(_row(ctx.model.id, label, runs))
+    _compare_with_target(ctx)
     if "reconnect" in sections:
         print("\nNew connection after a cancelled answer:")
         normal = _firsts(ctx, "normal")
@@ -519,7 +638,7 @@ def report(ctx: Context, show_text: bool) -> None:
         if normal and after:
             extra = (median(after) - median(normal)) * 1000
             print(f"  a new connection costs about {extra:+.0f} ms (median difference)")
-        print("  (the cancelled answers' own tokens are not known and not priced)")
+        print("  (the cancelled answers' own tokens are not known; priced at most)")
     if show_text:
         print("\nTexts (first answer of each row):")
         for label, runs in ctx.cells.items():
@@ -527,13 +646,54 @@ def report(ctx: Context, show_text: bool) -> None:
                 print(
                     f"  {' '.join(label)}\n    Q: {runs[0].question}\n    A: {runs[0].text}"
                 )
-    n_errors = ctx.errors
+    print_total(ctx)
+
+
+def _compare_with_target(ctx: Context) -> None:
+    detector_ms = ctx.args.detector_median_ms
+    groups: dict[tuple[str, str], list[float]] = {}
+    for (variant, cache, _), runs in ctx.cells.items():
+        if variant != "reconnect":
+            groups.setdefault((variant, cache), []).extend(
+                r.first_s for r in runs if r.first_s is not None and r.error is None
+            )
+    if not groups:
+        return
     print(
-        f"\nTotal: ${ctx.usd:.4f} for {ctx.requests} requests, {n_errors} errors "
-        f"(prices from the usage of each request)."
+        "\nAgainst the target (the app asks the detector and the answer at once and "
+        "shows the answer after the verdict: the wait is between the larger of the "
+        "two and their sum; the sum is shown):"
     )
+    for (variant, cache), firsts in groups.items():
+        if not firsts:
+            continue
+        line = f"  {variant} {cache}: first words {median(firsts):.2f} s median from sending the request"
+        if detector_ms is not None:
+            total = median(firsts) + detector_ms / 1000
+            line += (
+                f", plus the detector's median {detector_ms:g} ms: {total:.2f} s "
+                f"(target {TARGET_S} s, limit {LIMIT_S} s)"
+            )
+        print(line)
+    if detector_ms is None:
+        print(
+            "  (give --detector-median-ms from eval_detector to add the detector's time)"
+        )
+
+
+def print_total(ctx: Context) -> None:
+    print(
+        f"\nTotal: ${ctx.budget.spent:.4f} for {ctx.requests} requests, {ctx.errors} errors "
+        "(prices from the usage of each request)."
+    )
+    if ctx.at_most_requests:
+        print(
+            f"{ctx.at_most_requests} of them failed after the text began or were "
+            "cancelled: their usage is unknown and they are priced at most."
+        )
     if ctx.stopped:
-        print(f"Run stopped early: {ctx.stopped}. Fix the key or the balance first.")
+        left = max(0, count_requests(ctx.args) - ctx.requests)
+        print(f"Stopped: {ctx.stopped}. {left} requests were left out.")
 
 
 def _firsts(ctx: Context, step: str) -> list[float]:
@@ -564,12 +724,24 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--sections", default="matrix", help=",".join(SECTIONS))
     p.add_argument("--questions", type=int, default=10, help="per language, cached")
     p.add_argument(
-        "--cold-questions", type=int, default=2, help="per language, cache miss"
+        "--cold-questions", type=int, default=1, help="per language, cache miss"
     )
     p.add_argument("--profile-tokens", type=int, default=10_000)
     p.add_argument("--scan-pages", type=int, default=40)
     p.add_argument("--scan-questions", type=int, default=3)
     p.add_argument("--reconnect-runs", type=int, default=3)
+    p.add_argument(
+        "--max-usd",
+        type=float,
+        default=DEFAULT_MAX_USD,
+        help="stop before a request that could take the spent money past this",
+    )
+    p.add_argument(
+        "--detector-median-ms",
+        type=float,
+        default=None,
+        help="the detector's median from eval_detector, to add to the first words",
+    )
     p.add_argument(
         "--show-text", action="store_true", help="print questions and answers"
     )
@@ -593,9 +765,10 @@ async def run(
         print(f"Unknown model {args.model}. Known: {known_models()}")
         return 2
     announce(
-        estimate_usd(args),
+        estimate(args),
         f"{count_requests(args)} requests to {model.id} ({args.sections})",
         args.yes,
+        args.max_usd,
     )
     if not args.yes:
         return 0
@@ -604,7 +777,8 @@ async def run(
         print("No Claude key in Credential Manager (service Suflyor, name anthropic).")
         return 2
     llm = llm_factory()
-    ctx = Context(llm, key, clock, args, model)
+    ctx = Context(llm, key, clock, args, model, Budget(args.max_usd))
+    done = False
     try:
         await llm.preload()
         # Free, and it opens the connection, so that the first answer does not pay for it.
@@ -616,12 +790,18 @@ async def run(
         ):
             if name in chosen_sections(args) and not ctx.stopped:
                 await section(ctx)
+        report(ctx, args.show_text)
+        done = True
     except LlmError as e:
         print(f"The key check failed ({e.kind}); nothing was measured.")
         return 1
     finally:
         await llm.aclose()
-    report(ctx, args.show_text)
+        if not done:
+            print(
+                f"Interrupted. Spent ${ctx.budget.spent:.4f} for {ctx.requests} "
+                "requests (at most for those that were cut short)."
+            )
     return 1 if ctx.errors or ctx.stopped else 0
 
 
