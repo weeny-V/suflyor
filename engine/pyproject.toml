@@ -38,6 +38,7 @@ packages = ["suflyor_engine"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 extend-exclude = ["suflyor_engine/server/protocol_models.py"]
@@ -46,5 +47,5 @@ extend-exclude = ["suflyor_engine/server/protocol_models.py"]
 select = ["E4", "E7", "E9", "F", "I", "B", "UP", "ASYNC"]
 
 [tool.pyright]
-include = ["suflyor_engine", "tests"]
+include = ["suflyor_engine", "tests", "scripts"]
 typeCheckingMode = "standard"

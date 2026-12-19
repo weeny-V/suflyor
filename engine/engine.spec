@@ -20,12 +20,22 @@ a = Analysis(  # noqa: F821
         "pypdfium2",
         "PIL.Image",
         "PIL.ImageOps",
+        # the Claude SDK is imported in a worker thread, after READY
+        "anthropic",
+        # its HTTP library is httpx2, not httpx; truststore gives it the Windows
+        # certificate store
+        "httpx2",
+        "httpcore2",
+        "truststore",
         # keyring picks its backend through entry points, invisible to the analysis
         "keyring.backends.Windows",
         "httpx",
     ],
     # CA bundle for wss:// (STT streams) and https:// (key checks, Gladia init)
-    datas=collect_data_files("certifi"),
+    datas=collect_data_files("certifi") + collect_data_files("anthropic"),
+    # Pillow's AVIF codec is 8 MB; files are opened as PNG or JPEG only
+    # (adapters/files/parse.py), and its plugin copes with the module missing.
+    excludes=["PIL._avif"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)  # noqa: F821
