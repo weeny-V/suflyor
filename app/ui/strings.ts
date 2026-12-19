@@ -98,10 +98,14 @@ export function keyCheckText(code: ErrorCode | undefined, provider: KeyProvider)
 }
 
 const NO_CONNECTION = "Нет связи с движком, попробуй ещё раз";
+const NO_ANSWER = "Движок не ответил. Попробуй ещё раз; подробности — в логе.";
 
 /** Why a command of the main window failed. */
-export function actionErrorText(error: { code: ErrorCode; details?: ErrorDetails } | "noConnection"): string {
+export function actionErrorText(
+  error: { code: ErrorCode; details?: ErrorDetails } | "noConnection" | "noAnswer",
+): string {
   if (error === "noConnection") return NO_CONNECTION;
+  if (error === "noAnswer") return NO_ANSWER;
   // the texts for the overlay speak of an answer and of the hotkey to open this window
   if (error.code.startsWith("LLM_")) return keyCheckText(error.code, "anthropic");
   return errorText[error.code](error.details);
@@ -111,6 +115,7 @@ export function actionErrorText(error: { code: ErrorCode; details?: ErrorDetails
 export const uploadProblemText = {
   folder: "Это папка. Открой её и перетащи сами файлы.",
   alreadyThere: "Файл с таким именем уже добавлен. Чтобы заменить его, сначала убери старый.",
+  onItsWay: "Другой файл с таким именем уже добавляется. Если нужны оба, переименуй этот.",
 } as const;
 
 /** What a line of models is good for, next to the model. */
@@ -177,6 +182,7 @@ export const strings = {
   wizardDone: "Готово",
   wizardNext: "Дальше",
   wizardSkip: "Пропустить",
+  wizardKeepKey: "Продолжить с сохранённым ключом",
   wizardClaude: "Добавь ключ Claude",
   wizardClaudeHint:
     "Ответы пишет Claude. Без ключа ты увидишь только расшифровку речи. Ключ можно добавить и позже, на вкладке «Настройки».",
@@ -259,6 +265,11 @@ export const strings = {
   unsavedAsk: "Есть несохранённые изменения. Выйти без сохранения?",
   unsavedLeave: "Выйти без сохранения",
   unsavedStay: "Остаться",
+  uploadingLeaveAsk:
+    "Файлы ещё добавляются. Они добавятся и без этого экрана, но если какой-то не подойдёт, причина будет видна только здесь. Уйти?",
+  uploadingLeave: "Уйти",
+  uploadingQuitAsk: "Файлы ещё добавляются. Если выйти сейчас, добавятся не все. Выйти?",
+  uploadingQuit: "Выйти",
   filesTitle: "Файлы",
   filesNeedProfile: "Сначала сохрани профиль — потом сюда можно будет добавить файлы.",
   filesDrop: "Перетащи файлы сюда или",

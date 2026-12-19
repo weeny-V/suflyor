@@ -12,9 +12,17 @@ export function ProviderPicker({ value, onChange }: { value: SttProvider; onChan
   return <RadioGroup label={strings.sttProviderLabel} options={options} value={value} onChange={onChange} />;
 }
 
-/** Password field that hands the key to `onSubmit` and forgets it at once. */
-export function useKeyInput(): { value: string; setValue: (v: string) => void; take: () => string } {
+type KeyText = { value: string; setValue: (v: string) => void; take: () => string };
+
+/** The text of the key field. `take` hands it over and forgets it at once; a key typed for
+ * one provider is forgotten when another one is chosen. */
+export function useKeyInput(provider: KeyProvider): KeyText {
   const [value, setValue] = useState("");
+  const [typedFor, setTypedFor] = useState(provider);
+  if (typedFor !== provider) {
+    setTypedFor(provider);
+    setValue("");
+  }
   return {
     value,
     setValue,
@@ -67,7 +75,7 @@ export function useKey(provider: KeyProvider) {
 export function KeyForm({ provider, send }: { provider: KeyProvider; send: Send }) {
   const { saved, saving, checking, result } = useKey(provider);
   const clearKeyCheck = useEngine((s) => s.clearKeyCheck);
-  const input = useKeyInput();
+  const input = useKeyInput(provider);
   const busy = saving || checking;
 
   const set = (key: string) => {

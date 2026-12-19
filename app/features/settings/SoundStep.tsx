@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { onMainWindowClosed } from "../../lib/tauri/engine";
 import { LevelMeter } from "../../ui/LevelMeter";
@@ -6,40 +6,29 @@ import { errorText, strings } from "../../ui/strings";
 import type { Send } from "../engine/request";
 import { isListening, useEngine } from "../engine/store";
 import { StepTitle } from "./StepTitle";
+import { startListening, stopListening } from "./wizardListening";
 
 /** Turns listening on for the check of the sound, and off again when the user leaves the
- * step or the window is hidden: recognition costs money, and nobody would see that it runs.
- * Listening that the user has turned on in another way is left alone. */
+ * step or the window is hidden: recognition costs money, and nobody would see that it runs. */
 function useListeningHere(send: Send): () => void {
-  const mine = useRef(false);
-
-  const stop = useCallback(() => {
-    if (mine.current) send({ type: "audio.stop" });
-    mine.current = false;
-  }, [send]);
-
   useEffect(() => {
+    const stop = () => stopListening(send);
     const onVisibility = () => {
       if (document.visibilityState === "hidden") stop();
     };
     document.addEventListener("visibilitychange", onVisibility);
     // the page of a window that was only hidden may still count as visible
     const offClosed = onMainWindowClosed(stop);
-    // turned off by somebody else: if it comes on again, it is theirs
-    const offStore = useEngine.subscribe((now, before) => {
-      if (isListening(before) && !isListening(now)) mine.current = false;
-    });
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       offClosed();
-      offStore();
       stop();
     };
-  }, [stop]);
+  }, [send]);
 
   return () => {
-    mine.current = send({ type: "audio.start" });
-    useEngine.getState().setActionError(mine.current ? null : "noConnection");
+    const started = startListening(send);
+    useEngine.getState().setActionError(started ? null : "noConnection");
   };
 }
 

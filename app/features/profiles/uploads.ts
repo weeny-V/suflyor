@@ -14,6 +14,9 @@ export type Upload = {
   id: number;
   profileId: string;
   name: string;
+  /** With the name they tell whether the same file is dropped again. */
+  size?: number;
+  modified?: number;
   state: "waiting" | "sending" | "failed";
   problem?: UploadProblem;
 };
@@ -31,6 +34,9 @@ const change = (f: (items: Upload[]) => Upload[]) => useUploads.setState((s) => 
 const update = (id: number, patch: Partial<Upload>) =>
   change((items) => items.map((u) => (u.id === id ? { ...u, ...patch } : u)));
 
+/** Some file is not in its profile yet. */
+export const isUploading = (items: Upload[]) => items.some((u) => u.state !== "failed");
+
 export function forgetUpload(id: number): void {
   change((items) => items.filter((u) => u.id !== id));
 }
@@ -40,37 +46,41 @@ export function addFiles(send: Send, profileId: string, files: File[], folders: 
   const profile = useEngine.getState().profiles.items.find((p) => p.id === profileId);
   const inProfile = new Set(profile?.files.map((f) => f.name));
   // half of a surrogate pair is allowed in a file name, but not in a message
-  for (const folder of folders) enqueue(profileId, folder.toWellFormed(), "folder");
+  for (const folder of folders) enqueue({ profileId, name: folder.toWellFormed() }, "folder");
   for (const file of files) {
     const name = file.name.toWellFormed();
     let problem: UploadProblem | undefined;
     if (inProfile.has(name)) problem = "alreadyThere";
     else if (file.size > MAX_FILE_BYTES) problem = { code: "FILE_TOO_BIG" };
     else if (file.size === 0) problem = { code: "FILE_EMPTY" };
-    const id = enqueue(profileId, name, problem);
-    if (id !== null && !problem) queue.push({ id, profileId, name, file, send });
+    const id = enqueue({ profileId, name, size: file.size, modified: file.lastModified }, problem);
+    if (id !== null) queue.push({ id, profileId, name, file, send });
   }
   void run();
 }
 
-/** The new row, or null if the same file is already on its way. */
-function enqueue(profileId: string, name: string, problem?: UploadProblem): number | null {
-  const same = (u: Upload) => u.profileId === profileId && u.name === name;
-  if (useUploads.getState().items.some((u) => same(u) && u.state !== "failed")) return null;
+/** Adds a row. Gives its id if the file is to be sent: not if something is wrong with it, or
+ * if this very file is on its way already. */
+function enqueue(file: Omit<Upload, "id" | "state" | "problem">, problem?: UploadProblem): number | null {
+  const same = (u: Upload) => u.profileId === file.profileId && u.name === file.name;
+  const going = useUploads.getState().items.find((u) => same(u) && u.state !== "failed");
+  if (going && going.size === file.size && going.modified === file.modified) return null;
+  const wrong = going ? "onItsWay" : problem;
   const id = ++lastId;
-  const row: Upload = problem
-    ? { id, profileId, name, state: "failed", problem }
-    : { id, profileId, name, state: "waiting" };
-  change((items) => [...items.filter((u) => !same(u)), row]);
-  return id;
+  const row: Upload = wrong ? { ...file, id, state: "failed", problem: wrong } : { ...file, id, state: "waiting" };
+  change((items) => [...items.filter((u) => !same(u) || u === going), row]);
+  return wrong ? null : id;
 }
 
 /** One file after another, so that only one is in memory. */
 async function run(): Promise<void> {
   if (running) return;
   running = true;
-  for (let job = queue.shift(); job; job = queue.shift()) await upload(job);
-  running = false;
+  try {
+    for (let job = queue.shift(); job; job = queue.shift()) await upload(job);
+  } finally {
+    running = false;
+  }
 }
 
 async function upload({ id, profileId, name, file, send }: Job): Promise<void> {

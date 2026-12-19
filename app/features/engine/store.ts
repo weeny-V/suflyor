@@ -20,6 +20,7 @@ import type {
 import {
   answeredBy,
   isActionError,
+  rejected,
   withoutContent,
   type ActionError,
   type Ended,
@@ -141,14 +142,14 @@ function withoutEnded(pending: Pending[], ended: Ended[]): Pending[] {
   return ended.length === 0 ? pending : pending.filter((p) => !ended.some((x) => x.id === p.id));
 }
 
-/** The commands that will get no answer any more: not sent, or the connection is gone. */
-function unanswered(s: EngineView, lost: Pending[]): EngineView {
+/** The commands that will get no answer any more. */
+function unanswered(s: EngineView, lost: Pending[], why: ActionError): EngineView {
   if (lost.length === 0) return s;
   const shown = lost.some((p) => p.cmd.type !== "profiles.add_file");
   return {
     ...s,
     pending: s.pending.filter((p) => !lost.includes(p)),
-    actionError: shown ? "noConnection" : s.actionError,
+    actionError: shown ? why : s.actionError,
   };
 }
 
@@ -209,7 +210,7 @@ function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
         // a file shows its own error; one that was not understood may be a file or not
         const ofFile =
           e.details?.file !== undefined ||
-          (e.code === "BAD_MESSAGE" && asked.every((p) => p.cmd.type === "profiles.add_file"));
+          (e.code === "BAD_MESSAGE" && rejected(asked).every((p) => p.cmd.type === "profiles.add_file"));
         return ofFile ? s : { ...s, actionError: error };
       }
       return { ...s, error };
@@ -339,7 +340,7 @@ type Actions = {
   setActionError: (e: ActionError | null) => void;
   /** Use `request` instead: these two are its halves. */
   begin: (cmd: Command) => { id: number; outcome: Promise<Outcome> };
-  notSent: (id: number) => void;
+  giveUp: (id: number, why: "noConnection" | "noAnswer") => void;
 };
 
 let lastId = 0;
@@ -352,12 +353,10 @@ function tell(ended: Ended[]): void {
   }
 }
 
-const NO_ANSWER: Outcome = { ok: false, error: "noConnection" };
-
 export const useEngine = create<EngineView & Actions>()((set, get) => {
-  const giveUp = (lost: Pending[]) => {
-    set((s) => unanswered(s, lost));
-    tell(lost.map(({ id }) => ({ id, outcome: NO_ANSWER })));
+  const giveUpAll = (lost: Pending[], why: ActionError) => {
+    set((s) => unanswered(s, lost, why));
+    tell(lost.map(({ id }) => ({ id, outcome: { ok: false, error: why } })));
   };
   return {
     ...initialView,
@@ -368,7 +367,7 @@ export const useEngine = create<EngineView & Actions>()((set, get) => {
     },
     setConn: (conn) => {
       set({ conn });
-      if (conn !== "open") giveUp(get().pending);
+      if (conn !== "open") giveUpAll(get().pending, "noConnection");
     },
     setEngine: (engine) => set({ engine }),
     clearNotice: () => set({ notice: null }),
@@ -384,6 +383,9 @@ export const useEngine = create<EngineView & Actions>()((set, get) => {
       }));
       return { id, outcome };
     },
-    notSent: (id) => giveUp(get().pending.filter((p) => p.id === id)),
+    giveUp: (id, why) => {
+      const lost = get().pending.filter((p) => p.id === id);
+      giveUpAll(lost, why);
+    },
   };
 });

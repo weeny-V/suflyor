@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Command, ErrorCode, ErrorDetails, Event, Profile, ProfilesSaveCommand } from "../../lib/ws/protocol";
-import { request } from "./request";
+import { LIMIT_MS, request } from "./request";
 import { initialView, useEngine } from "./store";
 
 beforeEach(() => useEngine.setState({ ...initialView, conn: "open" }));
@@ -140,6 +140,59 @@ describe("a command and the event that answers it", () => {
     expect(await reply).toEqual({ ok: true, profileId: "p2" });
   });
 
+  test("a new profile ends only the oldest command that can have made it", async () => {
+    apply(profiles([profile("p1")]));
+    const copied = request(sends(), { type: "profiles.duplicate", id: "p1" });
+    const saved = request(sends(), { ...save, id: null });
+    const copy = profile("p2", { name: "p1 — копия" });
+    apply(profiles([profile("p1"), copy]));
+    expect(await copied).toEqual({ ok: true, profileId: "p2" });
+    expect(view().pending.map((p) => p.cmd.type)).toEqual(["profiles.save"]);
+    apply(profiles([profile("p1"), copy, profile("p3", { name: "Новый" })]));
+    expect(await saved).toEqual({ ok: true, profileId: "p3" });
+  });
+
+  test("a save is not ended by a new profile with other fields", async () => {
+    const saved = request(sends(), { ...save, id: null });
+    const second = request(sends(), { ...save, id: null, name: "Второй" });
+    apply(profiles([profile("x", { name: "Второй" })]));
+    expect(await second).toEqual({ ok: true, profileId: "x" });
+    expect(view().pending).toHaveLength(1);
+    apply(profiles([profile("x", { name: "Второй" }), profile("y", { name: "Новый" })]));
+    expect(await saved).toEqual({ ok: true, profileId: "y" });
+  });
+
+  test("a command without an answer does not wait for ever", async () => {
+    vi.useFakeTimers();
+    try {
+      const reply = request(sends(), { type: "models.refresh" });
+      const file = request(sends(), { type: "profiles.add_file", id: "p", name: "a.pdf", data: "" });
+      const done = request(sends(), { type: "settings.set", overlay_size: "small" });
+      apply(settings(["ru"]));
+      vi.advanceTimersByTime(LIMIT_MS - 1);
+      expect(view().pending).toHaveLength(2);
+      vi.advanceTimersByTime(1);
+      expect(view().pending).toEqual([]);
+      expect(await reply).toEqual({ ok: false, error: "noAnswer" });
+      expect(await file).toEqual({ ok: false, error: "noAnswer" });
+      expect(await done).toEqual({ ok: true });
+      expect(view().actionError).toBe("noAnswer");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a send that throws is a command that was not sent", async () => {
+    const reply = request(
+      () => {
+        throw new Error("InvalidStateError");
+      },
+      { type: "models.refresh" },
+    );
+    expect(await reply).toEqual({ ok: false, error: "noConnection" });
+    expect(view().pending).toEqual([]);
+  });
+
   test("commands on profiles are recognised by what they change", async () => {
     const files = [file("f1", "a.txt")];
     apply(profiles([profile("p1", { files }), profile("p2")]));
@@ -188,15 +241,46 @@ describe("a command and the event that answers it", () => {
     expect(await reply).toMatchObject({ ok: false });
   });
 
-  test("a rejected message may be any of them: none is left waiting", async () => {
-    const replies = [
-      request(sends(), { type: "settings.set", answer_model: "x" }),
-      request(sends(), { type: "profiles.add_file", id: "p", name: "a.pdf", data: "" }),
-    ];
+  const addFile = { type: "profiles.add_file", id: "p", name: "a.pdf", data: "" } as const;
+
+  test("a rejected message ends the change of settings: the engine answers those in order", async () => {
+    const saved = request(sends(), { ...save, id: null });
+    void request(sends(), addFile);
+    void request(sends(), { type: "keys.check", provider: "gladia" });
+    const set = request(sends(), { type: "settings.set", answer_model: "gone" });
     apply(failure("BAD_MESSAGE"));
-    for (const r of await Promise.all(replies)) expect(r).toMatchObject({ ok: false, error: { code: "BAD_MESSAGE" } });
+    expect(await set).toMatchObject({ ok: false, error: { code: "BAD_MESSAGE" } });
+    expect(view().pending.map((p) => p.cmd.type)).toEqual(["profiles.save", "profiles.add_file", "keys.check"]);
     expect(view().actionError).toMatchObject({ code: "BAD_MESSAGE" });
     expect(view().error).toBeNull();
+    apply(profiles([profile("x", { name: "Новый" })]));
+    expect(await saved).toEqual({ ok: true, profileId: "x" });
+  });
+
+  test("otherwise it ends what has something of the user's in it, which may be too long", async () => {
+    const saved = request(sends(), { ...save, id: null });
+    const added = request(sends(), addFile);
+    void request(sends(), { type: "models.refresh" });
+    apply(failure("BAD_MESSAGE"));
+    for (const r of [await saved, await added]) expect(r).toMatchObject({ ok: false, error: { code: "BAD_MESSAGE" } });
+    expect(view().pending.map((p) => p.cmd.type)).toEqual(["models.refresh"]);
+  });
+
+  test("a rejected file ends the file only", async () => {
+    void request(sends(), { type: "settings.set", overlay_size: "small" });
+    const added = request(sends(), addFile);
+    apply(failure("BAD_MESSAGE", { file: "a.pdf" }));
+    expect(await added).toMatchObject({ ok: false });
+    expect(view().pending.map((p) => p.cmd.type)).toEqual(["settings.set"]);
+    expect(view().actionError).toBeNull();
+  });
+
+  test("a rejected message that none of them can have caused is an error of the overlay", () => {
+    void request(sends(), { type: "models.refresh" });
+    apply(failure("BAD_MESSAGE"));
+    expect(view().pending).toHaveLength(1);
+    expect(view().error?.code).toBe("BAD_MESSAGE");
+    expect(view().actionError).toBeNull();
   });
 
   test("without a command under way a rejected message stays an error of the overlay", () => {

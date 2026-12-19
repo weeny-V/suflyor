@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Profile, ProfileMode } from "../../lib/ws/protocol";
 import { Confirm } from "../../ui/Confirm";
@@ -9,8 +9,10 @@ import { WaitButton } from "../../ui/WaitButton";
 import { request, type Send } from "../engine/request";
 import { useEngine } from "../engine/store";
 import { modelOptions } from "../settings/modelOptions";
-import { findProblems, MAX_NAME, sameFields, toDraft, toFields, type Draft, type Problems } from "./draft";
+import { findProblems, MAX_NAME, type Draft, type Problems } from "./draft";
+import { edit, editingKey, isUnsaved, leaveEditing, originalOf, saveDraft, useEditingOf } from "./editing";
 import { FileDrop } from "./FileDrop";
+import { isUploading, useUploads } from "./uploads";
 import "./profiles.css";
 
 type Props = {
@@ -21,13 +23,14 @@ type Props = {
   /** The last step of the wizard: the profile is selected as soon as it is created. */
   wizard?: boolean;
   onLeave: (profileId: string | null) => void;
-  onDirty?: (dirty: boolean) => void;
 };
 
 const find = (items: Profile[], id: string | null) => items.find((p) => p.id === id) ?? null;
 
-export function ProfileEditor({ send, profileId, title, wizard = false, onLeave, onDirty }: Props) {
-  const [id, setId] = useState(profileId);
+export function ProfileEditor({ send, profileId, title, wizard = false, onLeave }: Props) {
+  const [key] = useState(() => editingKey(profileId));
+  const editing = useEditingOf(key, profileId);
+  const { id } = editing;
   const { profile, active, models, defaultModel, selecting } = useEngine(
     useShallow((s) => ({
       profile: find(s.profiles.items, id),
@@ -40,18 +43,16 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave,
   // the last state of the profile: it may be deleted while it is being edited
   const [known, setKnown] = useState(profile);
   if (profile && profile !== known) setKnown(profile);
-  // only what the user has changed: the rest follows the engine, and news never touches it
-  const [edits, setEdits] = useState<Partial<Draft>>({});
   const [tried, setTried] = useState(false);
   const [savedOnce, setSavedOnce] = useState(false);
   const [created, setCreated] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<"unsaved" | "uploading" | null>(null);
+  const uploading = useUploads((s) => isUploading(s.items.filter((u) => u.profileId === id)));
 
   const gone = id !== null && !profile;
-  const original = toDraft(known);
-  const draft = { ...original, ...edits };
-  const dirty = !sameFields(draft, original);
+  const saving = editing.sent !== null;
+  const draft = { ...originalOf(editing, known), ...editing.edits };
+  const dirty = isUnsaved(editing, known);
   const problems: Problems = tried ? findProblems(draft) : {};
 
   const fieldId = useId();
@@ -60,12 +61,7 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave,
   const namesField = useRef<HTMLInputElement>(null);
   const createdNote = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    onDirty?.(dirty);
-    return () => onDirty?.(false);
-  }, [dirty, onDirty]);
-
-  const edit = (change: Partial<Draft>) => setEdits((e) => ({ ...e, ...change }));
+  const change = (fields: Partial<Draft>) => edit(key, id, fields);
 
   const select = async (chosen: string) => {
     const outcome = await request(send, { type: "profiles.select", id: chosen });
@@ -81,32 +77,37 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave,
       return;
     }
     const isNew = id === null || gone;
-    setSaving(true);
-    const outcome = await request(send, { type: "profiles.save", id: isNew ? null : id, ...toFields(draft) });
-    setSaving(false);
-    if (!outcome.ok) return;
-    // what has been typed since stays
-    setEdits((now) => Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== edits[k as keyof Draft])));
+    const saved = await saveDraft(send, key, isNew ? null : id, draft);
+    if (saved === null) return;
     setSavedOnce(true);
-    if (isNew && outcome.profileId !== undefined) {
-      setId(outcome.profileId);
+    if (isNew) {
       setCreated(true);
-      if (wizard) void select(outcome.profileId);
+      if (wizard) void select(saved);
     }
+  };
+
+  const leave = () => {
+    leaveEditing(key);
+    onLeave(id);
+  };
+  const askOrLeave = () => {
+    if (dirty) setAsking("unsaved");
+    else if (uploading) setAsking("uploading");
+    else leave();
   };
 
   const leaveButton = (
     <div className="leave">
-      <button type="button" onClick={() => (dirty ? setAsking(true) : onLeave(id))}>
+      <button type="button" onClick={askOrLeave}>
         {!wizard ? strings.profileBack : id === null ? strings.wizardSkip : strings.wizardDone}
       </button>
       {asking && (
         <Confirm
-          question={strings.unsavedAsk}
-          yes={strings.unsavedLeave}
+          question={asking === "unsaved" ? strings.unsavedAsk : strings.uploadingLeaveAsk}
+          yes={asking === "unsaved" ? strings.unsavedLeave : strings.uploadingLeave}
           no={strings.unsavedStay}
-          onConfirm={() => onLeave(id)}
-          onCancel={() => setAsking(false)}
+          onConfirm={leave}
+          onCancel={() => setAsking(null)}
         />
       )}
     </div>
@@ -143,7 +144,7 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave,
           maxLength={MAX_NAME}
           placeholder={strings.profileNamePlaceholder}
           value={draft.name}
-          onChange={(e) => edit({ name: e.target.value })}
+          onChange={(e) => change({ name: e.target.value })}
           {...validity("name")}
         />
       </label>
@@ -158,7 +159,7 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave,
           spellCheck={false}
           placeholder={strings.profileNotePlaceholder}
           value={draft.note}
-          onChange={(e) => edit({ note: e.target.value })}
+          onChange={(e) => change({ note: e.target.value })}
           {...validity("note")}
         />
       </label>
@@ -169,7 +170,7 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave,
         label={strings.profileMode}
         options={Object.entries(profileModeNames) as [ProfileMode, string][]}
         value={draft.mode}
-        onChange={(mode) => edit({ mode })}
+        onChange={(mode) => change({ mode })}
       />
       {draft.mode === "only_me" && (
         <>
@@ -181,7 +182,7 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave,
               autoComplete="off"
               spellCheck={false}
               value={draft.names}
-              onChange={(e) => edit({ names: e.target.value })}
+              onChange={(e) => change({ names: e.target.value })}
               {...validity("names")}
             />
           </label>
@@ -201,7 +202,7 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave,
           ...modelOptions(models, draft.answerModel, modelHint),
         ]}
         value={draft.answerModel ?? ""}
-        onChange={(model) => edit({ answerModel: model === "" ? null : model })}
+        onChange={(model) => change({ answerModel: model === "" ? null : model })}
       />
 
       <div className="row">

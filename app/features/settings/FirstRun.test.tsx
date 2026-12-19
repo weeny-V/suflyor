@@ -183,6 +183,51 @@ describe("FirstRun", () => {
     expect(screen.queryByText("Включи любое видео")).toBeNull();
   });
 
+  test("a key typed for one provider is never sent for the other", () => {
+    const send = vi.fn((_cmd: Command) => true);
+    render(<FirstRun send={send} onDone={vi.fn()} />);
+    const input = () => screen.getByLabelText("Ключ API") as HTMLInputElement;
+    fireEvent.change(input(), { target: { value: "gladia-key" } });
+    const soniox = screen.getByRole("radio", { name: "Soniox" });
+    soniox.focus();
+    fireEvent.click(soniox);
+    expect(input().value).toBe("");
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Soniox" })); // the arrows go on
+    fireEvent.click(screen.getByRole("radio", { name: "Gladia" }));
+    expect(input().value).toBe("");
+  });
+
+  const submitted = (code: "STT_NETWORK" | "STT_NO_BALANCE" | "STT_BAD_KEY") => {
+    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    fireEvent.click(button("Проверить"));
+    apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false });
+    expect(screen.queryByRole("button", { name: "Продолжить с сохранённым ключом" })).toBeNull();
+    apply({ type: "keys.checked", provider: "gladia", ok: false, code });
+  };
+
+  test.each(["STT_NETWORK", "STT_NO_BALANCE"] as const)("a key that cannot be checked (%s) can be kept", (code) => {
+    submitted(code);
+    expect(button("Удалить ключ")).toBeTruthy(); // or changed
+    fireEvent.click(button("Продолжить с сохранённым ключом"));
+    expect(screen.getByText("Включи любое видео")).toBeTruthy();
+  });
+
+  test("a key that the service has refused cannot", () => {
+    submitted("STT_BAD_KEY");
+    expect(screen.queryByRole("button", { name: "Продолжить с сохранённым ключом" })).toBeNull();
+  });
+
+  test("a check cut off by a lost connection does not lock the step", async () => {
+    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    fireEvent.click(button("Проверить"));
+    apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false });
+    act(() => useEngine.getState().setConn("closed"));
+    fireEvent.click(button("Продолжить с сохранённым ключом"));
+    expect(screen.getByText("Включи любое видео")).toBeTruthy();
+  });
+
   test("step 2 tells why nothing is heard", () => {
     step2();
     apply({ type: "error", code: "AUDIO_NO_DEVICE", debug: "" });
@@ -229,6 +274,81 @@ describe("the sound step and a window that goes away", () => {
     apply({ type: "audio.state", running: true, device: "A" }); // Ctrl+Shift+L, twice
     fireEvent.click(button("Дальше"));
     expect(send).not.toHaveBeenCalled();
+  });
+
+  describe("when the connection is lost", () => {
+    const snapshot = (running: boolean, stream: "live" | "off" = "off") => {
+      apply({ type: "engine.ready", version: "0" });
+      apply({ type: "audio.state", running, device: running ? "A" : null });
+      apply({ type: "stt.state", source: "them", state: stream, provider: stream === "off" ? null : "gladia" });
+      apply({
+        type: "settings.state",
+        stt_provider: "gladia",
+        stt_languages: ["ru"],
+        answer_model: "a",
+        detector_model: "d",
+        overlay_size: "medium",
+      });
+    };
+    const stops = (send: ReturnType<typeof listen>["send"]) =>
+      send.mock.calls.filter(([c]) => c.type === "audio.stop").length;
+    const conn = (c: "open" | "closed") => act(() => useEngine.getState().setConn(c));
+    /** «Дальше» while nothing can be sent. */
+    const leaveOffline = () => {
+      const all = listen();
+      conn("closed");
+      all.send.mockReturnValue(false);
+      fireEvent.click(button("Дальше"));
+      all.send.mockClear();
+      all.send.mockReturnValue(true);
+      return all;
+    };
+
+    test("listening stops as soon as the engine can be told", () => {
+      const { send } = leaveOffline();
+      conn("open");
+      expect(stops(send)).toBe(0); // what the engine does now is not known yet
+      snapshot(true);
+      expect(stops(send)).toBe(1);
+      apply({ type: "audio.state", running: false, device: null });
+      apply({ type: "audio.state", running: true, device: "A" }); // now it is the user
+      snapshot(true);
+      expect(stops(send)).toBe(1);
+    });
+
+    test("a stream without a sound device is listening too", () => {
+      const { send } = leaveOffline();
+      conn("open");
+      snapshot(false, "live");
+      expect(stops(send)).toBe(1);
+    });
+
+    test("if it is off already, a later start is the user's", () => {
+      const { send } = leaveOffline();
+      conn("open");
+      snapshot(false);
+      apply({ type: "audio.state", running: true, device: "A" });
+      snapshot(true);
+      expect(stops(send)).toBe(0);
+    });
+
+    test("a new engine does not listen by itself: if it does, the user has started it", () => {
+      const { send } = leaveOffline();
+      act(() => useEngine.getState().setEngine("restarting")); // the overlay is back first
+      conn("open");
+      snapshot(true);
+      expect(stops(send)).toBe(0);
+    });
+
+    test("the same while the step is still open", () => {
+      const { send } = listen();
+      conn("closed");
+      act(() => useEngine.getState().setEngine("restarting"));
+      conn("open");
+      snapshot(true);
+      fireEvent.click(button("Дальше"));
+      expect(stops(send)).toBe(0);
+    });
   });
 
   test("the wizard taken away stops it", () => {

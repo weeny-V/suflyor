@@ -27,12 +27,15 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
   const { saved, saving, checking, result } = useKey(provider);
   const clearKeyCheck = useEngine((s) => s.clearKeyCheck);
   // then the check was made with the old key
-  const notSaved = useEngine((s) => s.actionError !== "noConnection" && s.actionError?.code === "KEY_SAVE_FAILED");
-  const input = useKeyInput();
+  const notSaved = useEngine((s) => typeof s.actionError === "object" && s.actionError?.code === "KEY_SAVE_FAILED");
+  const input = useKeyInput(provider);
   const [submitted, setSubmitted] = useState(false);
   const answered = submitted && !checking && !notSaved && result !== null;
   const works = answered && result.ok;
   const failed = answered && !result.ok;
+  // no network, no money or no answer: that says nothing about the key itself
+  const refused = /_(BAD|NO)_KEY$/.test(result?.code ?? "");
+  const unchecked = submitted && saved && !saving && !checking && !works && !refused;
 
   // only a result that answers a check made in this step moves on
   useEffect(() => {
@@ -73,6 +76,11 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
             {strings.sttKeyDelete}
           </button>
         )}
+        {unchecked && !onSkip && (
+          <button type="button" onClick={onWorks}>
+            {strings.wizardKeepKey}
+          </button>
+        )}
         {onSkip && (
           <button type="button" onClick={onSkip}>
             {strings.wizardSkip}
@@ -91,12 +99,11 @@ type Props = {
   onDone: () => void;
   /** Called when the user submits a key: from then on the wizard must outlive `keys.state`. */
   onPin?: () => void;
-  onDirty?: (dirty: boolean) => void;
 };
 
 /** Recognition, sound, the Claude key, the first profile. The last two can be skipped, and
  * are not asked for if they are there already. */
-export function FirstRun({ send, onDone, onPin, onDirty }: Props) {
+export function FirstRun({ send, onDone, onPin }: Props) {
   const [step, setStep] = useState<"stt" | "sound" | "claude" | "profile">("stt");
   const { hasClaude, hasProfile } = useEngine(
     useShallow((s) => ({ hasClaude: s.keys.anthropic, hasProfile: s.profiles.items.length > 0 })),
@@ -145,7 +152,6 @@ export function FirstRun({ send, onDone, onPin, onDirty }: Props) {
           profileId={null}
           title={<StepTitle focus>{strings.wizardProfile}</StepTitle>}
           onLeave={onDone}
-          onDirty={onDirty}
         />
       );
   }

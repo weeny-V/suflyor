@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Profile } from "../../lib/ws/protocol";
 import { actionErrorText, errorText, strings, uploadProblemText } from "../../ui/strings";
@@ -11,7 +11,7 @@ const BIG_PROFILE_TOKENS = 150_000;
 const ACCEPT = ".pdf,.docx,.txt,.md,.png,.jpg,.jpeg";
 
 function problemText(problem: UploadProblem): string {
-  if (problem === "folder" || problem === "alreadyThere") return uploadProblemText[problem];
+  if (problem === "folder" || problem === "alreadyThere" || problem === "onItsWay") return uploadProblemText[problem];
   return actionErrorText(problem);
 }
 
@@ -37,6 +37,12 @@ export function FileDrop({ send, profile }: { send: Send; profile: Profile | nul
   const uploads = useUploads(useShallow((s) => s.items.filter((u) => u.profileId === profile?.id)));
   const pending = useEngine((s) => s.pending);
   const removing = (id: string) => pending.some(({ cmd }) => cmd.type === "profiles.remove_file" && cmd.file_id === id);
+
+  // only the answer was lost: the file has got there
+  const arrived = uploads.filter(
+    (u) => (u.problem === "noConnection" || u.problem === "noAnswer") && profile?.files.some((f) => f.name === u.name),
+  );
+  useEffect(() => arrived.forEach((u) => forgetUpload(u.id)));
 
   const add = (files: File[], folders: string[] = []) => {
     if (profile) addFiles(send, profile.id, files, folders);

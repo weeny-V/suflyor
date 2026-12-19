@@ -25,8 +25,24 @@ test("a file dropped past the drop area does not open in place of the page", () 
   expect(fireEvent.dragOver(document.body, { dataTransfer: files })).toBe(false);
   expect(files.dropEffect).toBe("none"); // the pointer shows that it cannot be dropped here
   expect(fireEvent.drop(document.body, { dataTransfer: files })).toBe(false);
-  // text from another program may be dropped into a field
-  expect(fireEvent.drop(document.body, { dataTransfer: { types: ["text/plain"] } })).toBe(true);
+});
+
+test("a link dropped outside a text field does not replace the page; into a field it goes as text", () => {
+  blockStrayDrops();
+  const link = () => ({ types: ["text/uri-list", "text/plain"], dropEffect: "link" });
+  const add = (tag: string, type?: string) => {
+    const e = document.body.appendChild(document.createElement(tag));
+    if (type) e.setAttribute("type", type);
+    return e;
+  };
+  for (const target of [document.body, add("button"), add("input", "radio"), add("input", "checkbox")]) {
+    expect(fireEvent.dragOver(target, { dataTransfer: link() })).toBe(false);
+    expect(fireEvent.drop(target, { dataTransfer: link() })).toBe(false);
+  }
+  for (const target of [add("input", "text"), add("input", "password"), add("textarea")]) {
+    expect(fireEvent.drop(target, { dataTransfer: link() })).toBe(true);
+    expect(fireEvent.drop(target, { dataTransfer: { types: ["Files"], dropEffect: "copy" } })).toBe(false);
+  }
 });
 
 test("the drop area itself is left alone", () => {

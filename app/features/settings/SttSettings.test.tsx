@@ -27,6 +27,15 @@ describe("SttSettings", () => {
     expect(document.body.innerHTML).not.toContain("secret-123");
   });
 
+  test("a key typed for one provider is never sent for the other", () => {
+    const send = vi.fn(() => true);
+    render(<SttSettings send={send} />);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "soniox-key" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Gladia" }));
+    expect((screen.getByLabelText("Ключ API") as HTMLInputElement).value).toBe("");
+    expect((screen.getByRole("button", { name: "Сохранить ключ" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   test("save is disabled while the field is empty", () => {
     render(<SttSettings send={vi.fn(() => true)} />);
     expect((screen.getByRole("button", { name: "Сохранить ключ" }) as HTMLButtonElement).disabled).toBe(true);

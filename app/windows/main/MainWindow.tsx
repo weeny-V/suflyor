@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Send } from "../../features/engine/request";
 import { useEngine } from "../../features/engine/store";
+import { useUnsaved } from "../../features/profiles/editing";
 import { ProfilesSection } from "../../features/profiles/ProfilesSection";
+import { isUploading, useUploads } from "../../features/profiles/uploads";
 import { ClaudeSettings } from "../../features/settings/ClaudeSettings";
 import { FirstRun } from "../../features/settings/FirstRun";
 import { SttSettings } from "../../features/settings/SttSettings";
@@ -33,21 +35,28 @@ function Hotkeys() {
   );
 }
 
-/** «Выйти из Суфлёра»; asks first if something typed would be lost. */
-function Quit({ dirty }: { dirty: boolean }) {
-  const [asking, setAsking] = useState(false);
+/** «Выйти из Суфлёра»; asks first if something typed or some file would be lost. */
+function Quit() {
+  const unsaved = useUnsaved();
+  const uploading = useUploads((s) => isUploading(s.items));
+  const [asking, setAsking] = useState<"unsaved" | "uploading" | null>(null);
+  const askOrQuit = () => {
+    if (unsaved) setAsking("unsaved");
+    else if (uploading) setAsking("uploading");
+    else void quitApp();
+  };
   return (
     <footer>
       {asking && (
         <Confirm
-          question={strings.unsavedAsk}
-          yes={strings.unsavedLeave}
+          question={asking === "unsaved" ? strings.unsavedAsk : strings.uploadingQuitAsk}
+          yes={asking === "unsaved" ? strings.unsavedLeave : strings.uploadingQuit}
           no={strings.unsavedStay}
           onConfirm={() => void quitApp()}
-          onCancel={() => setAsking(false)}
+          onCancel={() => setAsking(null)}
         />
       )}
-      <button type="button" onClick={() => (dirty ? setAsking(true) : void quitApp())}>
+      <button type="button" onClick={askOrQuit}>
         {strings.quit}
       </button>
     </footer>
@@ -70,16 +79,13 @@ export function MainWindow({ send }: { send: Send }) {
   // "pinned": the user has submitted a key, and `keys.state` with it must not pull the
   // wizard away before the result of the check and the other steps
   const [wizard, setWizard] = useState<"undecided" | "open" | "pinned" | "closed">("undecided");
-  const [dirty, setDirty] = useState(false);
   if (loaded && wizard === "undecided") setWizard(hasKey ? "closed" : "open");
   if (wizard === "open" && hasKey) setWizard("closed");
 
   let content;
   if (!loaded) content = <p>{strings.connecting}</p>;
   else if (wizard !== "closed") {
-    content = (
-      <FirstRun send={send} onPin={() => setWizard("pinned")} onDone={() => setWizard("closed")} onDirty={setDirty} />
-    );
+    content = <FirstRun send={send} onPin={() => setWizard("pinned")} onDone={() => setWizard("closed")} />;
   } else {
     content = (
       <Tabs
@@ -90,7 +96,7 @@ export function MainWindow({ send }: { send: Send }) {
           {
             id: "profiles",
             title: strings.tabProfiles,
-            content: <ProfilesSection send={send} onDirty={setDirty} />,
+            content: <ProfilesSection send={send} />,
           },
           {
             id: "settings",
@@ -115,7 +121,7 @@ export function MainWindow({ send }: { send: Send }) {
         {actionError ? actionErrorText(actionError) : ""}
       </div>
       {content}
-      <Quit dirty={dirty} />
+      <Quit />
     </main>
   );
 }

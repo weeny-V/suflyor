@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Command, Event, SttProvider } from "../../lib/ws/protocol";
 import { initialView, useEngine } from "../../features/engine/store";
+import { useUploads } from "../../features/profiles/uploads";
+import { resetStores } from "../../features/profiles/testing";
 import { MainWindow } from "./MainWindow";
 
 const quitApp = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -9,6 +11,7 @@ vi.mock("../../lib/tauri/engine", () => ({ quitApp, onMainWindowClosed: () => ()
 
 beforeEach(() => {
   quitApp.mockClear();
+  resetStores();
   useEngine.setState({ ...initialView });
 });
 afterEach(cleanup);
@@ -150,6 +153,36 @@ describe("around them", () => {
     fireEvent.click(button("Выйти из Суфлёра"));
     fireEvent.click(button("Выйти без сохранения"));
     expect(quitApp).toHaveBeenCalledTimes(1);
+  });
+
+  test("a profile that is being saved is not unsaved, one whose save has failed is", async () => {
+    open();
+    fireEvent.click(button("Новый профиль"));
+    fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Экзамен" } });
+    fireEvent.click(button("Сохранить"));
+    fireEvent.click(button("Выйти из Суфлёра"));
+    expect(quitApp).toHaveBeenCalledTimes(1);
+    fireEvent.click(button("← К списку профилей"));
+    await act(async () => useEngine.getState().apply({ type: "error", code: "PROFILE_SAVE_FAILED", debug: "" }));
+    fireEvent.click(button("Выйти из Суфлёра")); // from the list, and still
+    expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");
+    expect(quitApp).toHaveBeenCalledTimes(1);
+  });
+
+  test("quitting while files are on their way asks first", () => {
+    open();
+    const row = { id: 1, profileId: "p", name: "a.pdf", size: 1, modified: 1 };
+    act(() => useUploads.setState({ items: [{ ...row, state: "failed", problem: "noConnection" }] }));
+    fireEvent.click(button("Выйти из Суфлёра"));
+    expect(quitApp).toHaveBeenCalledTimes(1);
+    act(() => useUploads.setState({ items: [{ ...row, state: "waiting" }] }));
+    fireEvent.click(button("Выйти из Суфлёра"));
+    expect(quitApp).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alertdialog").textContent).toContain("Файлы ещё добавляются");
+    act(() => useUploads.setState({ items: [] })); // the question does not go blank under the pointer
+    expect(screen.getByRole("alertdialog").textContent).toContain("Файлы ещё добавляются");
+    fireEvent.click(button("Выйти"));
+    expect(quitApp).toHaveBeenCalledTimes(2);
   });
 
   test("nothing here opens a window of its own", () => {

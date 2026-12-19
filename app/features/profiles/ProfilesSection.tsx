@@ -6,23 +6,17 @@ import { profileModeNames, strings } from "../../ui/strings";
 import { WaitButton } from "../../ui/WaitButton";
 import { request, type Send } from "../engine/request";
 import { useEngine } from "../engine/store";
+import { forgetEditing } from "./editing";
 import { ProfileEditor } from "./ProfileEditor";
 import "./profiles.css";
 
 /** The editor (null: of a new profile), or the list and whose editor was left for it. */
 type Place = { editing: string | null } | { editing?: undefined; cameFrom?: string | null };
 
-export function ProfilesSection({ send, onDirty }: { send: Send; onDirty?: (dirty: boolean) => void }) {
+export function ProfilesSection({ send }: { send: Send }) {
   const [place, setPlace] = useState<Place>({});
   if (place.editing !== undefined) {
-    return (
-      <ProfileEditor
-        send={send}
-        profileId={place.editing}
-        onLeave={(id) => setPlace({ cameFrom: id })}
-        onDirty={onDirty}
-      />
-    );
+    return <ProfileEditor send={send} profileId={place.editing} onLeave={(id) => setPlace({ cameFrom: id })} />;
   }
   return <ProfileList send={send} cameFrom={place.cameFrom} onEdit={(id) => setPlace({ editing: id })} />;
 }
@@ -48,10 +42,11 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
   const busy = (type: "profiles.duplicate" | "profiles.delete", id: string) =>
     pending.some(({ cmd }) => cmd.type === type && cmd.id === id);
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
     setAsking(null);
     newButton.current?.focus(); // the row is about to go
-    void request(send, { type: "profiles.delete", id });
+    const outcome = await request(send, { type: "profiles.delete", id });
+    if (outcome.ok) forgetEditing(id);
   };
 
   const selectButton = (id: string | null, name: string) => {
@@ -71,6 +66,9 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
   return (
     <section className="section profiles">
       <p className="hint">{strings.profilesHint}</p>
+      <button type="button" ref={newButton} autoFocus={returnTo === null} onClick={() => onEdit(null)}>
+        {strings.profileNew}
+      </button>
       <ul>
         <li className={activeId === null ? "chosen" : undefined}>
           <div className="about">{strings.profileNone}</div>
@@ -112,16 +110,13 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
                 question={strings.profileDeleteAsk(p.name)}
                 yes={strings.profileDelete}
                 no={strings.cancel}
-                onConfirm={() => remove(p.id)}
+                onConfirm={() => void remove(p.id)}
                 onCancel={() => setAsking(null)}
               />
             )}
           </li>
         ))}
       </ul>
-      <button type="button" ref={newButton} autoFocus={returnTo === null} onClick={() => onEdit(null)}>
-        {strings.profileNew}
-      </button>
     </section>
   );
 }

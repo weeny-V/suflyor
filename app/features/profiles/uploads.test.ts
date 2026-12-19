@@ -78,13 +78,43 @@ test("a file of exactly 20 MB is sent", async () => {
 test("the same file dropped again does not go twice", async () => {
   const send = mockSend();
   useEngine.setState({ profiles: { items: [profile("p", { files: [file("old.pdf")] })], activeId: null } });
-  addFiles(send, "p", [text("cv.txt"), text("old.pdf")], []);
-  addFiles(send, "p", [text("cv.txt")], []);
+  const cv = text("cv.txt");
+  addFiles(send, "p", [cv, text("old.pdf")], []);
+  addFiles(send, "p", [cv], []);
   expect(rows()).toEqual([
     ["cv.txt", "sending"],
     ["old.pdf", "failed"],
   ]);
   expect(useUploads.getState().items[1].problem).toBe("alreadyThere");
+});
+
+test("another file with the name of one on its way is refused with a message", async () => {
+  const send = mockSend();
+  const first = new File(["x"], "cv.pdf", { lastModified: 1 });
+  addFiles(send, "p", [first], []);
+  addFiles(send, "p", [new File(["other"], "cv.pdf", { lastModified: 1 })], []);
+  addFiles(send, "p", [new File(["y"], "cv.pdf", { lastModified: 2 })], []);
+  expect(useUploads.getState().items).toMatchObject([
+    { name: "cv.pdf", state: "sending" },
+    { name: "cv.pdf", state: "failed", problem: "onItsWay" }, // one message, not two
+  ]);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  await profilesState([profile("p", { files: [file("cv.pdf")] })]);
+  expect(rows()).toEqual([["cv.pdf", "failed"]]);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test("a send that throws fails the file and the queue goes on", async () => {
+  const send = vi.fn((c: Command): boolean => {
+    if (c.type === "profiles.add_file" && c.name === "1.txt") throw new Error("InvalidStateError");
+    return true;
+  });
+  addFiles(send, "p", [text("1.txt"), text("2.txt")], []);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(rows()).toEqual([
+    ["1.txt", "failed"],
+    ["2.txt", "sending"],
+  ]);
 });
 
 test("after a failure the same file can be dropped again, in place of the old message", async () => {

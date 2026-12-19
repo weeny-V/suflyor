@@ -2,6 +2,7 @@ import { act } from "@testing-library/react";
 import { vi } from "vitest";
 import type { Command, Event, Profile, ProfileFile } from "../../lib/ws/protocol";
 import { initialView, useEngine } from "../engine/store";
+import { useEditing } from "./editing";
 import { useUploads } from "./uploads";
 
 export const file = (name: string, more: Partial<ProfileFile> = {}): ProfileFile => ({
@@ -28,6 +29,7 @@ export const profile = (id: string, more: Partial<Profile> = {}): Profile => ({
 export function resetStores(items: Profile[] = [], activeId: string | null = null): void {
   useEngine.setState({ ...initialView, conn: "open", profiles: { items, activeId } });
   useUploads.setState({ items: [] });
+  useEditing.setState({ items: {} });
 }
 
 /** Ends what the test before has left under way: the queue of files lives as long as the page. */

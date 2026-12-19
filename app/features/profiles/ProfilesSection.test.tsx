@@ -16,8 +16,8 @@ const click = (b: HTMLElement) => {
   fireEvent.click(b);
 };
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
-const setup = (send = mockSend(), onDirty?: (dirty: boolean) => void) => {
-  render(<ProfilesSection send={send} onDirty={onDirty} />);
+const setup = (send = mockSend()) => {
+  render(<ProfilesSection send={send} />);
   return send;
 };
 const last = (send: ReturnType<typeof mockSend>) => send.mock.calls.at(-1)?.[0];
@@ -52,6 +52,13 @@ describe("the list", () => {
     const send = setup();
     fireEvent.click(button(/Выбрать: Без профиля/));
     expect(send.mock.calls).toEqual([[{ type: "profiles.select", id: null }]]);
+  });
+
+  test("«Новый профиль» stands above the list", () => {
+    resetStores(two);
+    setup();
+    const order = button("Новый профиль").compareDocumentPosition(screen.getByRole("list"));
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   test("selecting shows that it is under way; pressing the selected one sends nothing", async () => {
@@ -250,11 +257,9 @@ describe("the editor", () => {
 
   test("leaving with unsaved changes asks", async () => {
     resetStores([profile("a", { name: "Экзамен" })]);
-    const onDirty = vi.fn();
-    setup(undefined, onDirty);
+    setup();
     fireEvent.click(button("Изменить: Экзамен"));
     type("Название", "Другое");
-    expect(onDirty).toHaveBeenLastCalledWith(true);
     click(button(/К списку профилей/));
     expect(screen.getByRole("alertdialog")).toBeTruthy();
     fireEvent.click(button("Остаться"));
@@ -263,7 +268,6 @@ describe("the editor", () => {
     fireEvent.click(button(/К списку профилей/));
     fireEvent.click(button("Выйти без сохранения"));
     expect(screen.getByText("Экзамен")).toBeTruthy();
-    expect(onDirty).toHaveBeenLastCalledWith(false);
     expect(document.activeElement).toBe(button("Изменить: Экзамен"));
   });
 
@@ -290,6 +294,141 @@ describe("the editor", () => {
     await profilesState([profile("b", { name: "Экзамен", note: "важное" })]);
     expect(screen.queryByText(/уже удалён/)).toBeNull();
     expect(button("Добавить файлы").disabled).toBe(false);
+  });
+});
+
+describe("a save on its way", () => {
+  const A = profile("a", { name: "A", note: "старая" });
+  const back = () => fireEvent.click(button(/К списку профилей/));
+  const saves = (send: ReturnType<typeof mockSend>) =>
+    send.mock.calls.map(([c]) => c).filter((c) => c.type === "profiles.save");
+  const create = (name: string) => {
+    fireEvent.click(button("Новый профиль"));
+    type("Название", name);
+    fireEvent.click(button("Сохранить"));
+  };
+  const reconnect = async (items: Profile[]) => {
+    await act(async () => useEngine.getState().setConn("closed"));
+    await act(async () => useEngine.getState().setConn("open"));
+    await profilesState(items);
+  };
+
+  test("a copy that comes first is not taken for the new profile", async () => {
+    resetStores([A]);
+    const send = setup();
+    fireEvent.click(button("Дублировать: A"));
+    create("Новый");
+    const copy = profile("copy", { name: "A — копия", note: "старая" });
+    await profilesState([A, copy]);
+    expect(field("Название").value).toBe("Новый");
+    expect(button("Сохраняю…")).toBeTruthy();
+    await profilesState([A, copy, profile("new", { name: "Новый" })]);
+    type("Заметка для ответов", "моя");
+    fireEvent.click(button("Сохранить"));
+    expect(last(send)).toMatchObject({ id: "new", name: "Новый", note: "моя" });
+  });
+
+  test("two new profiles in a row stay two", async () => {
+    const send = setup();
+    create("Один");
+    back(); // it is being saved: nothing to ask
+    create("Два");
+    const one = profile("1", { name: "Один" });
+    await profilesState([one]);
+    expect(field("Название").value).toBe("Два");
+    await profilesState([one, profile("2", { name: "Два" })]);
+    type("Название", "Два!");
+    fireEvent.click(button("Сохранить"));
+    expect(last(send)).toMatchObject({ id: "2", name: "Два!" });
+  });
+
+  test("leaving does not ask, and the editor opened again shows what was sent", async () => {
+    resetStores([A]);
+    const send = setup();
+    fireEvent.click(button("Изменить: A"));
+    type("Заметка для ответов", "важная");
+    fireEvent.click(button("Сохранить"));
+    back();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(button("Изменить: A"));
+    expect(field("Заметка для ответов").value).toBe("важная");
+    type("Название", "A2");
+    await profilesState([{ ...A, note: "важная" }]);
+    fireEvent.click(button("Сохранить"));
+    expect(last(send)).toMatchObject({ id: "a", name: "A2", note: "важная" });
+  });
+
+  test("what was typed after it was sent is not saved: leaving asks", () => {
+    resetStores([A]);
+    setup();
+    fireEvent.click(button("Изменить: A"));
+    type("Заметка для ответов", "важная");
+    fireEvent.click(button("Сохранить"));
+    type("Заметка для ответов", "важная и длинная");
+    back();
+    fireEvent.click(button("Выйти без сохранения"));
+    fireEvent.click(button("Изменить: A"));
+    expect(field("Заметка для ответов").value).toBe("важная");
+  });
+
+  test("a save that fails leaves the text unsaved, also in the editor opened again", async () => {
+    resetStores([A]);
+    setup();
+    fireEvent.click(button("Изменить: A"));
+    type("Заметка для ответов", "важная");
+    fireEvent.click(button("Сохранить"));
+    back();
+    fireEvent.click(button("Изменить: A"));
+    await apply({ type: "error", code: "PROFILE_SAVE_FAILED", debug: "" });
+    expect(field("Заметка для ответов").value).toBe("важная");
+    back();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+  });
+
+  test("a save that fails after the user has left loses nothing", async () => {
+    resetStores([A]);
+    setup();
+    fireEvent.click(button("Изменить: A"));
+    type("Заметка для ответов", "важная");
+    fireEvent.click(button("Сохранить"));
+    back();
+    create("Новый");
+    back();
+    await apply({ type: "error", code: "PROFILE_SAVE_FAILED", debug: "" });
+    await apply({ type: "error", code: "PROFILE_SAVE_FAILED", debug: "" });
+    fireEvent.click(button("Изменить: A"));
+    expect(field("Заметка для ответов").value).toBe("важная");
+    back();
+    fireEvent.click(button("Выйти без сохранения"));
+    fireEvent.click(button("Новый профиль"));
+    expect(field("Название").value).toBe("Новый");
+    back();
+    fireEvent.click(button("Выйти без сохранения"));
+    fireEvent.click(button("Новый профиль")); // given up: empty again
+    expect(field("Название").value).toBe("");
+  });
+
+  test("created, but the connection was lost: the second «Сохранить» makes no duplicate", async () => {
+    resetStores([A]);
+    const send = setup();
+    create("Новый");
+    await reconnect([A, profile("new", { name: "Новый" })]);
+    type("Заметка для ответов", "дописал");
+    fireEvent.click(button("Сохранить"));
+    expect(last(send)).toMatchObject({ id: "new", name: "Новый", note: "дописал" });
+    await profilesState([A, profile("new", { name: "Новый", note: "дописал" })]);
+    expect(screen.getByText(/ещё не выбран/)).toBeTruthy();
+    expect(button("Добавить файлы").disabled).toBe(false);
+  });
+
+  test("not created before the connection was lost: the second «Сохранить» creates it", async () => {
+    const twin = profile("twin", { name: "Новый" }); // was there before
+    resetStores([twin]);
+    const send = setup();
+    create("Новый");
+    await reconnect([twin]);
+    fireEvent.click(button("Сохранить"));
+    expect(saves(send)).toMatchObject([{ id: null }, { id: null }]);
   });
 });
 
@@ -347,6 +486,37 @@ describe("the files", () => {
     expect(useEngine.getState().actionError).toBeNull();
     fireEvent.click(within(row("secret.pdf")).getByRole("button"));
     expect(screen.queryByText("secret.pdf")).toBeNull();
+  });
+
+  test("a file that got there although the connection was lost is not called failed", async () => {
+    const send = open();
+    await drop(new File(["1"], "cv.pdf"));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await act(async () => useEngine.getState().setConn("closed"));
+    expect(screen.getByText(/Нет связи с движком/)).toBeTruthy();
+    await act(async () => useEngine.getState().setConn("open"));
+    await profilesState([profile("a", { files: [file("cv.pdf")] })]);
+    expect(screen.getAllByText("cv.pdf")).toHaveLength(1);
+    expect(screen.queryByText(/Нет связи с движком/)).toBeNull();
+    // the row of a file refused because of its name stays: it is about another file
+    await drop(new File(["2"], "cv.pdf"));
+    expect(screen.getByText(/уже добавлен/)).toBeTruthy();
+  });
+
+  test("leaving while files are on their way asks, and they go on", async () => {
+    const send = open();
+    await drop(new File(["1"], "1.txt"), new File(["2"], "2.txt"));
+    await waitFor(() => expect(names(send)).toEqual(["1.txt"]));
+    fireEvent.click(button(/К списку профилей/));
+    expect(screen.getByRole("alertdialog").textContent).toContain("Файлы ещё добавляются");
+    fireEvent.click(button("Уйти"));
+    await profilesState([profile("a", { name: "Экзамен", files: [file("1.txt")] })]);
+    await waitFor(() => expect(names(send)).toEqual(["1.txt", "2.txt"]));
+    await apply({ type: "error", code: "FILE_EMPTY", details: { file: "2.txt" }, debug: "" });
+    fireEvent.click(button("Изменить: Экзамен"));
+    expect(screen.getByText("2.txt")).toBeTruthy();
+    fireEvent.click(button(/К списку профилей/)); // nothing is on its way any more
+    expect(button("Изменить: Экзамен")).toBeTruthy();
   });
 
   test("removing one", async () => {

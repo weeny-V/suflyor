@@ -2,8 +2,8 @@ import type { Command, ErrorCode, ErrorDetails, ErrorEvent, Event, Profile } fro
 
 export type EngineError = { code: ErrorCode; details?: ErrorDetails };
 /** Why a command of the main window failed. "noConnection": it did not reach the engine,
- * or the connection was lost before the answer. */
-export type ActionError = EngineError | "noConnection";
+ * or the connection was lost before the answer. "noAnswer": the engine has kept silent. */
+export type ActionError = EngineError | "noConnection" | "noAnswer";
 
 /** A command that was sent and is not answered yet, without the secrets and the file in it. */
 export type Pending = { id: number; cmd: Command };
@@ -22,7 +22,17 @@ const CLAIMED_BY_COMMANDS = /^(PROFILE|FILE|SETTINGS|KEY|LLM)_/;
 
 /** An `error` event about a command of the main window; the others are about the call. */
 export function isActionError(code: ErrorCode, pending: Pending[]): boolean {
-  return CLAIMED_BY_COMMANDS.test(code) || (code === "BAD_MESSAGE" && pending.length > 0);
+  return CLAIMED_BY_COMMANDS.test(code) || (code === "BAD_MESSAGE" && rejected(pending).length > 0);
+}
+
+/** The commands that a BAD_MESSAGE can be about. Settings and keys are answered before the
+ * engine reads the next message, so one that is waiting is the one: a model that cannot be
+ * used, say. Otherwise it is something with the user's own text in it, which may be too
+ * long. The rest is left to wait for its own answer. */
+export function rejected(pending: Pending[]): Pending[] {
+  const inOrder = pending.find(({ cmd }) => cmd.type === "settings.set" || cmd.type === "keys.set");
+  if (inOrder) return [inOrder];
+  return pending.filter(({ cmd }) => cmd.type === "profiles.save" || cmd.type === "profiles.add_file");
 }
 
 function toError(e: ErrorEvent): EngineError {
@@ -31,24 +41,43 @@ function toError(e: ErrorEvent): EngineError {
 
 const DONE: Outcome = { ok: true };
 
-/** The command has had its effect between the two lists. It is not enough that a list came:
- * one also comes when the engine has read the selected profile after its start. */
+type Save = Extract<Command, { type: "profiles.save" }>;
+
+function hasFields(p: Profile, cmd: Save): boolean {
+  return (
+    p.name === cmd.name &&
+    p.note === cmd.note &&
+    p.mode === cmd.mode &&
+    p.answer_model === cmd.answer_model &&
+    p.names.join("\n") === cmd.names.join("\n")
+  );
+}
+
+function canHaveMade({ cmd }: Pending, made: Profile): boolean {
+  return cmd.type === "profiles.duplicate" || (cmd.type === "profiles.save" && cmd.id === null && hasFields(made, cmd));
+}
+
+/** Each new profile ends one command: the oldest that can have made it, since the engine
+ * takes them in order. */
+function created(pending: Pending[], before: Profile[], after: Profile[]): Ended[] {
+  const ended: Ended[] = [];
+  for (const made of after.filter((p) => !before.some((old) => old.id === p.id))) {
+    const maker = pending.find((p) => canHaveMade(p, made) && !ended.some((x) => x.id === p.id));
+    if (maker) ended.push({ id: maker.id, outcome: { ok: true, profileId: made.id } });
+  }
+  return ended;
+}
+
+/** A command on an existing profile has had its effect between the two lists. It is not
+ * enough that a list came: one also comes when the engine has read the selected profile
+ * after its start. */
 function profileChange(cmd: Command, before: Profile[], after: Profile[], activeId: string | null): Outcome | null {
   const find = (list: Profile[], id: string) => list.find((p) => p.id === id);
   switch (cmd.type) {
     case "profiles.save": {
-      if (cmd.id === null) break;
-      const p = find(after, cmd.id);
-      const same =
-        p?.name === cmd.name &&
-        p.note === cmd.note &&
-        p.mode === cmd.mode &&
-        p.answer_model === cmd.answer_model &&
-        p.names.join("\n") === cmd.names.join("\n");
-      return same ? DONE : null;
+      const p = cmd.id === null ? undefined : find(after, cmd.id);
+      return p && hasFields(p, cmd) ? DONE : null;
     }
-    case "profiles.duplicate":
-      break;
     case "profiles.delete":
       return find(after, cmd.id) ? null : DONE;
     case "profiles.select":
@@ -62,8 +91,6 @@ function profileChange(cmd: Command, before: Profile[], after: Profile[], active
     default:
       return null;
   }
-  const created = after.find((p) => !find(before, p.id));
-  return created ? { ok: true, profileId: created.id } : null;
 }
 
 /** Which commands does this event answer? Commands have no numbers in the protocol, so an
@@ -88,10 +115,13 @@ export function answeredBy(pending: Pending[], e: Event, before: Profile[]): End
     case "models.state":
       return first("models.refresh", DONE);
     case "profiles.state":
-      return pending.flatMap((p) => {
-        const outcome = profileChange(p.cmd, before, e.items, e.active_id);
-        return outcome ? [{ id: p.id, outcome }] : [];
-      });
+      return [
+        ...created(pending, before, e.items),
+        ...pending.flatMap((p) => {
+          const outcome = profileChange(p.cmd, before, e.items, e.active_id);
+          return outcome ? [{ id: p.id, outcome }] : [];
+        }),
+      ];
     case "error": {
       if (!isActionError(e.code, pending)) return [];
       const failed: Outcome = { ok: false, error: toError(e) };
@@ -100,8 +130,7 @@ export function answeredBy(pending: Pending[], e: Event, before: Profile[]): End
       if (e.code.startsWith("LLM_")) return first("models.refresh", failed);
       // two commands may end so, and the event does not tell which: none must wait for ever
       if (e.code.startsWith("SETTINGS_")) return [...first("settings.set", failed), ...first("profiles.select", failed)];
-      // not understood, whichever it was
-      if (e.code === "BAD_MESSAGE") return pending.map((p) => ({ id: p.id, outcome: failed }));
+      if (e.code === "BAD_MESSAGE") return rejected(pending).map((p) => ({ id: p.id, outcome: failed }));
       const profileCommand = pending.find(
         (p) => p.cmd.type.startsWith("profiles.") && p.cmd.type !== "profiles.add_file",
       );
