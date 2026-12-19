@@ -4,7 +4,7 @@ import { onMainWindowClosed } from "../../lib/tauri/engine";
 import { LevelMeter } from "../../ui/LevelMeter";
 import { errorText, strings } from "../../ui/strings";
 import type { Send } from "../engine/request";
-import { isListening, useEngine } from "../engine/store";
+import { isHearing, useEngine } from "../engine/store";
 import { StepTitle } from "./StepTitle";
 import { startListening, stopListening } from "./wizardListening";
 
@@ -52,7 +52,7 @@ export function SoundStep({ send, last, onNext }: { send: Send; last: boolean; o
       <p className="hint">{strings.wizardStep2Hint}</p>
       <LevelMeter db={audio.db} />
       <div className="row">
-        {!isListening({ audio, stt }) && (
+        {!isHearing({ audio, stt }) && (
           <button type="button" onClick={listen}>
             {strings.listen}
           </button>

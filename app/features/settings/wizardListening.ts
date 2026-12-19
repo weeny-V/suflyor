@@ -1,5 +1,5 @@
 import type { Send } from "../engine/request";
-import { isListening, useEngine } from "../engine/store";
+import { isHearing, useEngine } from "../engine/store";
 
 // Outside the component: the engine may have to be told after the step has gone.
 /** The wizard has turned listening on, and nobody has turned it off since. */
@@ -23,7 +23,7 @@ export function stopListening(send: Send): void {
 
 useEngine.subscribe((now, before) => {
   // turned off by somebody else: if it comes on again, it is theirs
-  if (isListening(before) && !isListening(now)) mine = false;
+  if (isHearing(before) && !isHearing(now)) mine = false;
   // a new engine does not listen until the user tells it to
   if (now.engine === "restarting") {
     mine = false;
@@ -36,5 +36,5 @@ useEngine.subscribe((now, before) => {
   if (!soundIsOn && now.settings === before.settings) return;
   const send = owed;
   owed = null;
-  if (isListening(now) && !send({ type: "audio.stop" })) owed = send;
+  if (isHearing(now) && !send({ type: "audio.stop" })) owed = send;
 });

@@ -53,7 +53,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   const sttProblem = sttError.them;
   const reconnecting = them.state === "reconnecting";
   const sttDown = them.state === "off" || them.state === "stopped";
-  const listening = isListening({ audio, stt });
+  const listening = isListening({ answersState, stt });
   // the target is fixed when the event arrives: a new stt.state object restarts the countdown
   // oxlint-disable-next-line react/purity -- deliberate: the target time is fixed once per event
   const retryTarget = useMemo(() => Date.now() + (them.retryIn ?? 0) * 1000, [them]);

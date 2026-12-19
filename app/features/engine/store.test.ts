@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Event } from "../../lib/ws/protocol";
-import { initialView, isListening, reduce, type EngineView } from "./store";
+import { initialView, isHearing, isListening, reduce, type EngineView } from "./store";
 
 describe("reduce", () => {
   test("audio.state sets device and running", () => {
@@ -273,13 +273,19 @@ describe("reduce: transcript and stt", () => {
     });
   });
 
-  test("isListening: capture runs or any stream is not off", () => {
+  test("isListening: answers are on or any stream is not off; isHearing: capture counts as well", () => {
     expect(isListening(initialView)).toBe(false);
-    expect(isListening({ ...initialView, audio: { running: true, device: "A", db: -30 } })).toBe(true);
+    expect(isHearing(initialView)).toBe(false);
+    const capture = { ...initialView, audio: { running: true, device: "A", db: -30 } };
+    expect(isListening(capture)).toBe(false); // a recording alone does that too
+    expect(isHearing(capture)).toBe(true);
+    for (const state of ["ready", "blocked"] as const) {
+      expect(isListening({ ...initialView, answersState: { state, code: null } })).toBe(true);
+    }
     for (const state of ["connecting", "live", "reconnecting", "stopped"] as const) {
-      expect(isListening({ ...initialView, stt: { ...initialView.stt, them: { state, provider: "soniox" } } })).toBe(
-        true,
-      );
+      const view = { ...initialView, stt: { ...initialView.stt, them: { state, provider: "soniox" as const } } };
+      expect(isListening(view)).toBe(true);
+      expect(isHearing(view)).toBe(true);
     }
   });
 

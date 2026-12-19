@@ -89,6 +89,7 @@ describe("OverlayStatus", () => {
     render(<OverlayStatus send={send} />);
     fireEvent.click(screen.getByRole("button", { name: "Слушать" }));
     expect(send).toHaveBeenCalledWith({ type: "audio.start" });
+    act(() => useEngine.getState().apply({ type: "answers.state", state: "ready", code: null }));
     act(() => useEngine.getState().apply({ type: "audio.state", running: true, device: "Колонки" }));
     expect(screen.getByText("Колонки")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Стоп" }));
@@ -98,6 +99,7 @@ describe("OverlayStatus", () => {
   test("listening can be stopped during a recording (the engine saves it first)", () => {
     useEngine.setState({
       ...open,
+      answersState: { state: "ready", code: null },
       audio: { running: true, device: "A", db: -30 },
       record: { recording: true, seconds: 3, lastSaved: null },
     });
@@ -465,10 +467,48 @@ describe("OverlayStatus: answers", () => {
     act(() => {
       onPress?.("toggle-listening");
       onPress?.("toggle-listening"); // the engine has not answered yet: the same command, which it ignores
-      useEngine.getState().apply({ type: "audio.state", running: true, device: "A" });
+      useEngine.getState().apply({ type: "answers.state", state: "ready", code: null });
       onPress?.("toggle-listening"); // nothing is rendered in between
     });
     expect(send.mock.calls).toEqual([[{ type: "audio.start" }], [{ type: "audio.start" }], [{ type: "audio.stop" }]]);
+  });
+
+  test("during a recording alone the key and the button start listening, and then end it", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    apply({ type: "record.state", recording: true, seconds: 0 });
+    apply({ type: "audio.state", running: true, device: "A" }); // a recording needs the sound as well
+    press("toggle-listening");
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.start" });
+    fireEvent.click(screen.getByRole("button", { name: "Слушать" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.start" });
+    apply({ type: "answers.state", state: "ready", code: null });
+    expect(screen.getByRole("button", { name: "Стоп" })).toBeTruthy();
+    press("toggle-listening");
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.stop" });
+  });
+
+  test("the sound still running after a recording is not listening", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    apply({ type: "record.state", recording: true, seconds: 0 });
+    apply({ type: "audio.state", running: true, device: "A" });
+    apply({ type: "record.state", recording: false, seconds: 3 });
+    press("toggle-listening");
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.start" });
+  });
+
+  test("listening without any key can be turned off", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    apply({ type: "answers.state", state: "blocked", code: "LLM_NO_KEY" });
+    apply({ type: "audio.state", running: true, device: "A" });
+    apply({ type: "stt.state", source: "them", state: "off", provider: null });
+    press("toggle-listening");
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.stop" });
   });
 
   test("a hotkey without the engine sends nothing, now or later", () => {

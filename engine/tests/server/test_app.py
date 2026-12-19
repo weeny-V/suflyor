@@ -156,6 +156,18 @@ async def test_record_start_without_listening_starts_capture(client, tmp_path):
     assert saved["seconds"] > 0
 
 
+async def test_listening_can_start_during_a_recording(client, stt):
+    """Ctrl+Shift+L relies on it: the recording goes on, until listening stops."""
+    stt.keys.set("soniox", "s-key")
+    await client.send('{"type":"record.start"}')
+    await next_event(client, "audio.state", running=True)
+    await client.send('{"type":"audio.start"}')
+    await next_event(client, "stt.state", state="live")
+    await next_event(client, "record.state", recording=True)
+    await client.send('{"type":"audio.stop"}')
+    await next_event(client, "record.saved")
+
+
 async def test_audio_stop_saves_recording_before_stopping(client):
     await client.send('{"type":"audio.start"}')
     await client.send('{"type":"record.start"}')

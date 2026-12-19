@@ -117,9 +117,16 @@ function clearIf(error: EngineView["error"], code: ErrorCode): EngineView["error
 
 const NO_STT_ERRORS: EngineView["sttError"] = { them: null, me: null };
 
-/** Listening is on in the engine: capture runs, or a speech stream is not off
- * (a stream runs even while capture has no device and sends silence). */
-export function isListening(s: Pick<EngineView, "audio" | "stt">): boolean {
+/** «Слушать» is on. The state of the answers tells that: it is "off" exactly when the engine
+ * does not listen. A speech stream that is still closing counts too. Capture does not: it
+ * runs for a recording alone as well. */
+export function isListening(s: Pick<EngineView, "answersState" | "stt">): boolean {
+  return s.answersState.state !== "off" || SOURCES.some((source) => s.stt[source].state !== "off");
+}
+
+/** Sound is taken in or recognized, whether for listening or for a recording alone (a stream
+ * runs even while capture has no device, and then sends silence). */
+export function isHearing(s: Pick<EngineView, "audio" | "stt">): boolean {
   return s.audio.running || SOURCES.some((source) => s.stt[source].state !== "off");
 }
 
