@@ -8,8 +8,18 @@ older one could win. So a change of the settings or the keys runs in a task of i
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Coroutine
 from typing import Any
+
+log = logging.getLogger(__name__)
+
+
+def _log_failure(task: asyncio.Task[Any]) -> None:
+    """Nobody waits for the task any more. Otherwise asyncio logs the whole error, and the
+    text of a file error has the path, and that the user's name."""
+    if not task.cancelled() and (e := task.exception()) is not None:
+        log.error("work failed after its caller had left: %s", type(e).__name__)
 
 
 class Finishing:
@@ -24,7 +34,12 @@ class Finishing:
 
     async def run[T](self, work: Coroutine[Any, Any, T]) -> T:
         """Its result. If the caller is cancelled, the work is not."""
-        return await asyncio.shield(self.start(work))
+        task = self.start(work)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            task.add_done_callback(_log_failure)
+            raise
 
     async def aclose(self, timeout_s: float) -> None:
         """Wait for what is under way, then give up on it. Safe to call again."""

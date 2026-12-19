@@ -7,8 +7,9 @@ network, no money, limits and crashes say nothing about the key and change nothi
 A verdict names the key it is about, and counts only if that is still the saved one. So
 the result of a check, or of a request, that began before the key was replaced is dropped.
 
-The verdict is forgotten in the settings file before the key is replaced: whatever goes
-wrong between the two, a new key is never shown with the verdict of another.
+The verdict is forgotten in the settings file before the key is replaced, so that a new key
+is not shown with the verdict of another, whatever goes wrong between the two. Only a file
+that another program holds is not waited for: the key matters more than what is known of it.
 
 `_lock` keeps the key store, `verdicts` and the order of `keys.state` events in step.
 What runs under it goes on if the client that asked has left. Nothing on the way of an
@@ -37,6 +38,7 @@ CLAUDE = "anthropic"
 PROVIDERS = ("soniox", "gladia", CLAUDE)
 CHECK_TIMEOUT_S = 10.0
 CLOSE_TIMEOUT_S = 0.5  # for a verdict learned just before the exit
+FORGET_WAIT_S = 0.2  # well within CLOSE_TIMEOUT_S: the key must still be stored
 
 KeyCheck = Callable[[str], Awaitable[None]]
 
@@ -112,7 +114,9 @@ class KeysController:
     async def _replace(self, provider: str, key: str) -> None:
         async with self._lock:  # the last event tells the final state
             forgotten = self.verdicts.pop(provider, None)
-            await self._save()
+            # a held file must not keep the key from being stored before the exit
+            forgetting = self._work.start(self._save())
+            await asyncio.wait({forgetting}, timeout=FORGET_WAIT_S)
             try:
                 if key:
                     await asyncio.to_thread(self._store.set, provider, key)
@@ -182,11 +186,11 @@ class KeysController:
     async def _save(self) -> None:
         """Without the file the verdicts are known until the engine stops. Any later
         write brings the file up to date, the last chance is `aclose`."""
-        self._unsaved = False
+        self._unsaved = True  # also while it is under way: `aclose` may look then
         try:
             await self._save_verdicts()
+            self._unsaved = False
         except Exception as e:  # its text may have the path, and that the user's name
-            self._unsaved = True
             reason = e.strerror if isinstance(e, OSError) else ""
             log.warning(
                 "cannot save what is known about the keys: %s: %s",

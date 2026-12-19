@@ -641,3 +641,34 @@ async def test_a_file_that_stays_locked_is_tried_once_at_the_exit():
     await rig.keys.aclose()
     assert tries == 2
     assert rig.store.get("gladia") == "new"
+
+
+async def test_a_key_saved_just_before_the_exit_does_not_wait_for_a_held_file():
+    rig = Rig()
+
+    async def held() -> None:
+        await asyncio.sleep(1.2)
+
+    rig.keys = KeysController(rig.store, {}, lambda e: None, held)
+    saving = asyncio.create_task(rig.keys.save("gladia", "new"))
+    await asyncio.sleep(0)
+    await rig.keys.aclose()
+    await asyncio.gather(saving, return_exceptions=True)
+    assert rig.store.get("gladia") == "new"
+
+
+async def test_forgetting_that_fails_during_the_exit_is_repeated():
+    rig = Rig()
+    tries = 0
+
+    async def held_once() -> None:
+        nonlocal tries
+        tries += 1
+        if tries == 1:
+            await asyncio.sleep(0.3)
+            raise PermissionError(13, "Permission denied")
+
+    rig.keys = KeysController(rig.store, {}, lambda e: None, held_once)
+    await rig.keys.save("gladia", "new")  # goes on without the file
+    await rig.keys.aclose()
+    assert tries == 2
