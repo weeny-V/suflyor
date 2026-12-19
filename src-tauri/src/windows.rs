@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 
-use tauri::{App, AppHandle, Manager, Window, WindowEvent};
+use serde::Deserialize;
+use tauri::{App, AppHandle, LogicalSize, Manager, PhysicalPosition, Size, Window, WindowEvent};
 
 pub const OVERLAY: &str = "overlay";
 pub const MAIN: &str = "main";
@@ -208,6 +209,127 @@ pub fn toggle_overlay(app: &AppHandle) {
     }
 }
 
+/// Overlay sizes the user can choose in the main window (names as in the protocol).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlaySize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl OverlaySize {
+    /// Width and height in logical pixels.
+    pub fn logical(self) -> (f64, f64) {
+        match self {
+            Self::Small => (360.0, 420.0),
+            Self::Medium => (420.0, 600.0),
+            Self::Large => (520.0, 780.0),
+        }
+    }
+
+    /// The same in physical pixels on a screen with the given scale factor.
+    pub fn physical(self, scale: f64) -> (u32, u32) {
+        let (w, h) = self.logical();
+        ((w * scale).round() as u32, (h * scale).round() as u32)
+    }
+}
+
+/// A rectangle in physical pixels (a window or the work area of a monitor).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Where the top-left corner of `window` must be so that the window lies inside `area`.
+/// A window that already fits keeps its corner; one that is larger than the area keeps
+/// its top-left corner visible.
+pub fn fit_position(window: Rect, area: Rect) -> (i32, i32) {
+    let fit = |pos: i32, len: u32, start: i32, avail: u32| {
+        let end = i64::from(start) + i64::from(avail) - i64::from(len);
+        let pos = i64::from(pos).min(end).max(i64::from(start));
+        i32::try_from(pos).unwrap_or(start)
+    };
+    (
+        fit(window.x, window.width, area.x, area.width),
+        fit(window.y, window.height, area.y, area.height),
+    )
+}
+
+/// The overlay size chosen in the main window. The top-left corner stays where it is,
+/// unless the new size would push the window off its monitor.
+#[tauri::command]
+pub fn set_overlay_size(app: AppHandle, size: OverlaySize) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(OVERLAY) else {
+        return Err("overlay window is missing".into());
+    };
+    let fail = |what: &str, e: tauri::Error| {
+        log::warn!("could not {what}: {e}");
+        format!("could not {what}")
+    };
+    let scale = window
+        .scale_factor()
+        .map_err(|e| fail("read the overlay scale", e))?;
+    let (width, height) = size.physical(scale);
+    let corner = window
+        .outer_position()
+        .map_err(|e| fail("read the overlay position", e))?;
+    let monitor = window
+        .current_monitor()
+        .map_err(|e| fail("find the overlay monitor", e))?;
+    let (logical_w, logical_h) = size.logical();
+    window
+        .set_size(Size::Logical(LogicalSize::new(logical_w, logical_h)))
+        .map_err(|e| fail("resize the overlay", e))?;
+    let Some(monitor) = monitor else {
+        return Ok(());
+    };
+    let area = monitor.work_area();
+    let wanted = Rect {
+        x: corner.x,
+        y: corner.y,
+        width,
+        height,
+    };
+    let area = Rect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width,
+        height: area.size.height,
+    };
+    let (x, y) = fit_position(wanted, area);
+    if (x, y) != (corner.x, corner.y) {
+        window
+            .set_position(PhysicalPosition::new(x, y))
+            .map_err(|e| fail("move the overlay", e))?;
+    }
+    Ok(())
+}
+
+/// Shows the overlay without taking the focus from the call. tao activates a window it
+/// shows, except one that is not focusable, so it is made unfocusable for the moment of
+/// showing (the same flag as WS_EX_NOACTIVATE; the tool-window hook leaves it alone).
+pub fn show_overlay_without_focus(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(OVERLAY) else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) {
+        return;
+    }
+    if let Err(e) = window.set_focusable(false) {
+        log::warn!("could not make the overlay unfocusable: {e}");
+    }
+    if let Err(e) = window.show() {
+        log::warn!("could not show the overlay: {e}");
+    }
+    if let Err(e) = window.set_focusable(true) {
+        log::warn!("could not make the overlay focusable again: {e}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,5 +346,85 @@ mod tests {
     fn share_picker_style_is_idempotent() {
         let once = share_picker_hidden_exstyle(0);
         assert_eq!(share_picker_hidden_exstyle(once), once);
+    }
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn overlay_sizes() {
+        assert_eq!(OverlaySize::Small.logical(), (360.0, 420.0));
+        assert_eq!(OverlaySize::Medium.logical(), (420.0, 600.0));
+        assert_eq!(OverlaySize::Large.logical(), (520.0, 780.0));
+    }
+
+    #[test]
+    fn overlay_size_names_match_the_protocol() {
+        for (name, size) in [
+            ("small", OverlaySize::Small),
+            ("medium", OverlaySize::Medium),
+            ("large", OverlaySize::Large),
+        ] {
+            let parsed: OverlaySize = serde_json::from_str(&format!("\"{name}\"")).unwrap();
+            assert_eq!(parsed, size);
+        }
+        assert!(serde_json::from_str::<OverlaySize>("\"huge\"").is_err());
+    }
+
+    #[test]
+    fn fit_position_keeps_a_window_that_fits() {
+        let area = rect(0, 0, 1920, 1040);
+        assert_eq!(fit_position(rect(100, 50, 420, 600), area), (100, 50));
+    }
+
+    #[test]
+    fn fit_position_moves_window_back_on_screen() {
+        let area = rect(0, 0, 1920, 1040);
+        // bottom and right edges beyond the screen
+        assert_eq!(
+            fit_position(rect(1700, 800, 520, 780), area),
+            (1920 - 520, 1040 - 780)
+        );
+    }
+
+    #[test]
+    fn fit_position_handles_monitor_left_of_the_primary_one() {
+        let area = rect(-1920, -200, 1920, 1040);
+        assert_eq!(
+            fit_position(rect(-300, 500, 520, 780), area),
+            (-520, 840 - 780)
+        );
+        // already inside: untouched
+        assert_eq!(
+            fit_position(rect(-1900, -150, 360, 420), area),
+            (-1900, -150)
+        );
+    }
+
+    #[test]
+    fn fit_position_taller_than_the_area_keeps_the_top_visible() {
+        let area = rect(0, 0, 1280, 700);
+        assert_eq!(fit_position(rect(10, 40, 520, 780), area), (10, 0));
+        let area = rect(0, 30, 300, 700);
+        assert_eq!(fit_position(rect(10, 40, 520, 780), area), (0, 30));
+    }
+
+    #[test]
+    fn fit_position_pulls_in_a_window_that_starts_off_screen() {
+        let area = rect(0, 0, 1920, 1040);
+        assert_eq!(fit_position(rect(-50, -20, 420, 600), area), (0, 0));
+    }
+
+    #[test]
+    fn physical_size_follows_the_scale() {
+        assert_eq!(OverlaySize::Medium.physical(1.0), (420, 600));
+        assert_eq!(OverlaySize::Medium.physical(1.5), (630, 900));
+        assert_eq!(OverlaySize::Small.physical(1.25), (450, 525));
     }
 }

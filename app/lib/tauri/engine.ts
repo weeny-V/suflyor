@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { OverlaySize } from "../ws/protocol";
 
 export type EngineStatus = "starting" | "ready" | "restarting";
 
@@ -15,6 +16,18 @@ export function quitApp(): Promise<void> {
 /** Shows the main window, e.g. from the overlay's «Настроить». */
 export function openMainWindow(): Promise<void> {
   return invoke("open_main_window");
+}
+
+/** Resizes the overlay (360×420, 420×600 or 520×780); its top-left corner stays unless it would leave the screen. */
+export function setOverlaySize(size: OverlaySize): Promise<void> {
+  return invoke("set_overlay_size", { size });
+}
+
+export type HotkeyAction = "answer-last" | "toggle-listening";
+
+/** Subscribes to the hotkeys that the shell passes to the overlay only; returns an unsubscribe. */
+export async function onHotkey(cb: (action: HotkeyAction) => void): Promise<() => void> {
+  return listen<HotkeyAction>("hotkey", (e) => cb(e.payload));
 }
 
 /** Subscribes to `engine://status`; returns a synchronous unsubscribe. */

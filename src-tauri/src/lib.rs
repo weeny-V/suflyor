@@ -30,7 +30,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             engine_conn::engine_connection,
             windows::quit_app,
-            windows::open_main_window
+            windows::open_main_window,
+            windows::set_overlay_size
         ])
         .setup(move |app| {
             windows::hide_all_from_share_pickers(app.handle());
@@ -70,4 +71,93 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .timezone_strategy(TimezoneStrategy::UseLocal) // same clock as engine.log
         .max_file_size(1_000_000)
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use serde_json::Value;
+
+    const OVERLAY_CAPABILITY: &str = include_str!("../capabilities/overlay.json");
+    const MAIN_CAPABILITY: &str = include_str!("../capabilities/main.json");
+    const BUILD_RS: &str = include_str!("../build.rs");
+
+    /// (windows, permissions) of one capability file.
+    fn grants(json: &str) -> (Vec<String>, BTreeSet<String>) {
+        let value: Value = serde_json::from_str(json).expect("capability is JSON");
+        let strings = |key: &str| -> Vec<String> {
+            value[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("{key} is a list"))
+                .iter()
+                .map(|v| v.as_str().expect("a string").to_owned())
+                .collect()
+        };
+        (
+            strings("windows"),
+            strings("permissions").into_iter().collect(),
+        )
+    }
+
+    fn set(items: &[&str]) -> BTreeSet<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    // What each window really calls (app/lib/tauri/engine.ts, app/features/engine/start.ts,
+    // the drag strip of the overlay): update this list together with the code.
+    #[test]
+    fn overlay_may_only_call_what_it_uses() {
+        let (windows, permissions) = grants(OVERLAY_CAPABILITY);
+        assert_eq!(windows, ["overlay"]);
+        assert_eq!(
+            permissions,
+            set(&[
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "core:window:allow-start-dragging",
+                "allow-engine-connection",
+                "allow-open-main-window",
+                "allow-set-overlay-size",
+            ])
+        );
+    }
+
+    #[test]
+    fn main_window_may_only_call_what_it_uses() {
+        let (windows, permissions) = grants(MAIN_CAPABILITY);
+        assert_eq!(windows, ["main"]);
+        assert_eq!(
+            permissions,
+            set(&[
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "allow-engine-connection",
+                "allow-quit-app",
+            ])
+        );
+    }
+
+    /// Every command of the app is declared in build.rs, so that it needs a permission,
+    /// and every declared one is granted to some window.
+    #[test]
+    fn declared_commands_are_the_granted_ones() {
+        let list = BUILD_RS
+            .split("const COMMANDS: &[&str] = &[")
+            .nth(1)
+            .and_then(|rest| rest.split("];").next())
+            .expect("build.rs lists COMMANDS");
+        let declared: BTreeSet<String> = list
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(|name| format!("allow-{}", name.replace('_', "-")))
+            .collect();
+        let granted: BTreeSet<String> = [OVERLAY_CAPABILITY, MAIN_CAPABILITY]
+            .iter()
+            .flat_map(|json| grants(json).1)
+            .filter(|p| !p.starts_with("core:"))
+            .collect();
+        assert_eq!(declared, granted);
+    }
 }

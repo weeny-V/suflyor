@@ -120,6 +120,8 @@ export const strings = {
   // keep in step with src-tauri/src/hotkeys.rs
   hotkeys: [
     ["Ctrl+Shift+Space", "показать или скрыть подсказки"],
+    ["Ctrl+Shift+L", "включить или выключить «Слушать»"],
+    ["Ctrl+Shift+A", "ответить на последнюю фразу"],
     ["Ctrl+Shift+Alt+S", "показать или скрыть значок в трее"],
     ["Ctrl+Shift+Alt+O", "открыть это окно"],
   ],
