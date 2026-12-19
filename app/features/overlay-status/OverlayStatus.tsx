@@ -32,23 +32,37 @@ function useCountdown(active: boolean, target: number): number {
 
 export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   // not the answers: they change with every piece of text, and AnswerList follows them by itself
-  const { conn, engine, audio, record, error, notice, stt, sttError, transcript, settings, skipped, answersState } =
-    useEngine(
-      useShallow((s) => ({
-        conn: s.conn,
-        engine: s.engine,
-        audio: s.audio,
-        record: s.record,
-        error: s.error,
-        notice: s.notice,
-        stt: s.stt,
-        sttError: s.sttError,
-        transcript: s.transcript,
-        settings: s.settings,
-        skipped: s.skipped,
-        answersState: s.answersState,
-      })),
-    );
+  const {
+    conn,
+    engine,
+    audio,
+    record,
+    error,
+    notice,
+    stt,
+    sttError,
+    transcript,
+    settings,
+    skipped,
+    onlyMe,
+    answersState,
+  } = useEngine(
+    useShallow((s) => ({
+      conn: s.conn,
+      engine: s.engine,
+      audio: s.audio,
+      record: s.record,
+      error: s.error,
+      notice: s.notice,
+      stt: s.stt,
+      sttError: s.sttError,
+      transcript: s.transcript,
+      settings: s.settings,
+      skipped: s.skipped,
+      onlyMe: s.profiles.items.some((p) => p.id === s.profiles.activeId && p.mode === "only_me"),
+      answersState: s.answersState,
+    })),
+  );
   const them = stt.them;
   const sttProblem = sttError.them;
   const reconnecting = them.state === "reconnecting";
@@ -138,7 +152,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
       </div>
       <div className="heard">
         <TranscriptLine finals={transcript.them.finals} partial={transcript.them.partial} />
-        <SkipNote skipped={skipped} />
+        <SkipNote skipped={skipped} onlyMe={onlyMe} />
       </div>
       <AnswerList />
       <div className={isError ? "status error" : "status"} role="status">

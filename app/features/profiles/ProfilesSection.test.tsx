@@ -182,6 +182,7 @@ describe("the editor", () => {
     type("Название", "Экзамен");
     expect(screen.queryByRole("textbox", { name: "Как к тебе обращаются" })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Только мне" }));
+    expect(screen.getByText(/Для созвона один на один выбери «На все вопросы»/)).toBeTruthy();
     type("Как к тебе обращаются", " , ");
     fireEvent.click(button("Сохранить"));
     expect(send).not.toHaveBeenCalled();

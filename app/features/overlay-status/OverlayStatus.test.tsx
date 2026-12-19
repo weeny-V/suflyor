@@ -383,6 +383,21 @@ describe("OverlayStatus: answers", () => {
     expect(screen.getByRole("button", { name: /«Кто ты\?»/ })).toBeTruthy();
   });
 
+  test("the skip note names «Только мне» only while the selected profile has it", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    const profile = { id: "a", name: "Экзамен", note: "", names: ["Влад"], answer_model: null, files: [], tokens: 0 };
+    const items = [
+      { ...profile, mode: "only_me" as const },
+      { ...profile, id: "b", mode: "all" as const },
+    ];
+    apply({ type: "profiles.state", items, active_id: "a" });
+    apply({ type: "question.skipped", utterance_id: 1, reason: "not_question", addressee: null });
+    expect(screen.getByText(/^Режим „Только мне“/)).toBeTruthy();
+    apply({ type: "profiles.state", items, active_id: "b" });
+    expect(screen.getByText(/^Не похоже на вопрос/)).toBeTruthy();
+  });
+
   test.each(["LLM_NO_KEY", "LLM_BAD_KEY"] as const)("no key shows «Настроить»: %s", (code) => {
     useEngine.setState({ ...open });
     render(<OverlayStatus send={vi.fn(() => true)} />);

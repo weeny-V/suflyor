@@ -241,6 +241,7 @@ export const strings = {
         : "Вопрос адресован не тебе (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A",
     check_failed: () => "Не удалось понять, вопрос ли это. Ответить — Ctrl+Shift+A",
   } satisfies Record<SkipReason, (addressee: string | null) => string>,
+  skipNoteOnlyMe: "Режим „Только мне“: имя не прозвучало или это не вопрос. Ответить всё равно — Ctrl+Shift+A",
   engineRestarting: "Движок перезапускается…",
   connecting: "Подключаюсь к движку…",
   noDevice: "Устройство не определено",
@@ -286,7 +287,8 @@ export const strings = {
   profileNoteTooLong: (length: number) => `Заметка слишком длинная: ${length} знаков, а можно 4000. Сократи её.`,
   profileMode: "На какие вопросы отвечать",
   profileNames: "Как к тебе обращаются",
-  profileNamesHint: "Через запятую, например: Влад, Владислав, Vlad",
+  profileNamesHint:
+    "Через запятую, например: Влад, Владислав, Vlad. Ответ будет, только если прозвучит имя или вопрос зададут всем. Для созвона один на один выбери «На все вопросы».",
   profileNamesMissing: "Впиши, как к тебе обращаются",
   profileNamesTooMany: "Можно не больше 10 обращений, каждое — до 40 знаков",
   profileModel: "Модель ответов",

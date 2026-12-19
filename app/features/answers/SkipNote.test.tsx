@@ -19,6 +19,13 @@ test.each<[SkipReason, string | null, string]>([
   expect(screen.getByText(text)).toBeTruthy();
 });
 
+test("«Только мне»: the mode is named, it may be the reason", () => {
+  render(<SkipNote onlyMe skipped={{ utteranceId: 1, reason: "not_question", addressee: null }} />);
+  expect(
+    screen.getByText("Режим „Только мне“: имя не прозвучало или это не вопрос. Ответить всё равно — Ctrl+Shift+A"),
+  ).toBeTruthy();
+});
+
 test("a very long name is cut, the hotkey stays", () => {
   const addressee = "Александра Константиновна Верещагина-Преображенская из отдела сопровождения проектов";
   render(<SkipNote skipped={{ utteranceId: 1, reason: "other_person", addressee }} />);
