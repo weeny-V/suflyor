@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from suflyor_engine.core.llm_types import ContentPart, ImagePart, Prompt, TextPart
 from suflyor_engine.core.profile import ActiveProfile
-from suflyor_engine.core.prompt_text import escape_tags
+from suflyor_engine.core.prompt_text import escape_tags, one_line
 from suflyor_engine.core.transcript import Utterance
 
 CONTEXT_UTTERANCES = 12
@@ -60,9 +60,9 @@ def build_prompt(
     volatile: list[str] = []
     recent = context[-CONTEXT_UTTERANCES:]
     if recent:
-        lines = "\n".join(f"{u.source}: {escape_tags(u.text)}" for u in recent)
+        lines = "\n".join(f"{u.source}: {one_line(u.text)}" for u in recent)
         volatile.append(f"<conversation>\n{lines}\n</conversation>")
-    asked = "\n".join(escape_tags(u.text) for u in question)
+    asked = "\n".join(one_line(u.text) for u in question)
     volatile.append(f"<question>\n{asked}\n</question>")
     return Prompt(
         system=ANSWER_SYSTEM, stable=_stable(active), volatile="\n".join(volatile)

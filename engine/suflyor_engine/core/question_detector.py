@@ -8,10 +8,11 @@ from typing import Any, Literal
 
 from suflyor_engine.core.llm_types import LlmClient, LlmError, LlmModel
 from suflyor_engine.core.profile import Mode
-from suflyor_engine.core.prompt_text import escape_tags
+from suflyor_engine.core.prompt_text import one_line
 from suflyor_engine.core.transcript import Utterance
 
 MAX_QUESTION_CHARS = 120
+WORD_CUT_FROM = 80  # cut at a space only if it is later than this
 SPECULATE_MIN_WORDS = 3
 
 VerdictKind = Literal["question", "incomplete", "skip"]
@@ -103,7 +104,7 @@ def looks_like_question(text: str) -> bool:
 
 
 def _system(mode: Mode, names: Sequence[str]) -> str:
-    clean = [escape_tags(n.strip()) for n in names if n.strip()]
+    clean = [one_line(n) for n in names if n.strip()]
     if mode == "only_me" and clean:
         rules = _RULES_ONLY_ME.replace("{names}", ", ".join(clean))
     else:
@@ -112,7 +113,7 @@ def _system(mode: Mode, names: Sequence[str]) -> str:
 
 
 def _lines(utterances: Sequence[Utterance]) -> str:
-    return "\n".join(f"{u.source}: {escape_tags(u.text)}" for u in utterances)
+    return "\n".join(f"{u.source}: {one_line(u.text)}" for u in utterances)
 
 
 def _user_text(inp: DetectorInput) -> str:
@@ -121,7 +122,7 @@ def _user_text(inp: DetectorInput) -> str:
         blocks.append(f"<recent>\n{_lines(inp.recent)}\n</recent>")
     blocks.append(f"<new>\n{_lines(inp.open)}\n</new>")
     if inp.previous_question:
-        prev = escape_tags(inp.previous_question)
+        prev = one_line(inp.previous_question)
         blocks.append(f"<previous_question>{prev}</previous_question>")
     return "\n".join(blocks)
 
@@ -132,38 +133,55 @@ def _bad() -> LlmError:
 
 
 def _text(data: dict[str, Any], key: str) -> str:
+    """A missing or null field is empty; any other non-string is a broken reply."""
     value = data.get(key)
+    if value is None:
+        return ""
     if not isinstance(value, str):
         raise _bad()
-    return value.strip()
+    return value.strip().lower() if key in _LOWERED else value.strip()
 
 
-def _choice(data: dict[str, Any], key: str, allowed: tuple[str, ...]) -> str:
-    value = _text(data, key).lower()
-    if value not in allowed:
-        raise _bad()
-    return value
+_LOWERED = ("verdict", "reason", "lang")
+
+
+def _shorten(question: str) -> str:
+    """At most MAX_QUESTION_CHARS, cut at a word boundary when one is near the end."""
+    if len(question) <= MAX_QUESTION_CHARS:
+        return question
+    head = question[: MAX_QUESTION_CHARS + 1]
+    space = head.rfind(" ")
+    cut = space if space > WORD_CUT_FROM else MAX_QUESTION_CHARS
+    return question[:cut].strip()
 
 
 def _parse(data: dict[str, Any], inp: DetectorInput) -> Verdict:
-    kind = _choice(data, "verdict", ("question", "incomplete", "skip"))
-    reason = _choice(data, "reason", ("none", "not_question", "other_person"))
-    lang = _choice(data, "lang", ("ru", "uk", "en", "other"))
-    continues = data.get("continues_previous")
+    kind = _text(data, "verdict")
+    if kind not in ("question", "incomplete", "skip"):
+        raise _bad()
+    continues = data.get("continues_previous", False)
     if not isinstance(continues, bool):
         raise _bad()
+    lang = _text(data, "lang")
+    if lang not in ("ru", "uk", "en"):
+        lang = "other"
     question = _text(data, "question")
-    addressee = _text(data, "addressee")
     if not question and kind != "skip" and inp.open:
         question = inp.open[-1].text.strip()
+    reason: SkipReasonCode | None = None
+    if kind == "skip":
+        reason = (
+            "other_person"
+            if _text(data, "reason") == "other_person"
+            else "not_question"
+        )
+    addressee = _text(data, "addressee") if reason == "other_person" else ""
     return Verdict(
         kind=kind,  # type: ignore[arg-type]
-        question=question[:MAX_QUESTION_CHARS].strip(),
+        question=_shorten(question),
         lang=lang,  # type: ignore[arg-type]
         continues_previous=continues,
-        reason=None
-        if kind != "skip"
-        else ("other_person" if reason == "other_person" else "not_question"),
+        reason=reason,
         addressee=addressee or None,
     )
 
