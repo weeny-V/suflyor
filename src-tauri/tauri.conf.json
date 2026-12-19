@@ -16,13 +16,15 @@
         "title": "",
         "url": "windows/overlay/index.html",
         "width": 420,
-        "height": 320,
+        "height": 600,
         "decorations": false,
         "transparent": true,
         "shadow": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "contentProtected": true,
+        "generalAutofillEnabled": false,
+        "browserAcceleratorKeys": false,
         "resizable": false,
         "focus": false,
         "visible": true
@@ -35,7 +37,10 @@
         "height": 640,
         "visible": false,
         "skipTaskbar": true,
-        "contentProtected": true
+        "contentProtected": true,
+        "generalAutofillEnabled": false,
+        "browserAcceleratorKeys": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

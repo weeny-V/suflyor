@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 
-use tauri::{App, AppHandle, Manager, Window, WindowEvent};
+use serde::Deserialize;
+use tauri::{App, AppHandle, LogicalSize, Manager, PhysicalPosition, Size, Window, WindowEvent};
 
 pub const OVERLAY: &str = "overlay";
 pub const MAIN: &str = "main";
@@ -169,7 +170,9 @@ fn hide_from_share_pickers(_window: &tauri::WebviewWindow) {}
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
-        if let Err(e) = window.hide() {
+        if window.label() == OVERLAY {
+            hide_overlay(window.app_handle());
+        } else if let Err(e) = window.hide() {
             log::warn!("could not hide window {}: {e}", window.label());
         }
     }
@@ -194,18 +197,192 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-pub fn toggle_overlay(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(OVERLAY) else {
-        return;
-    };
-    let result = match window.is_visible() {
-        Ok(true) => window.hide(),
-        Ok(false) => window.show(),
-        Err(e) => Err(e),
-    };
-    if let Err(e) = result {
-        log::warn!("could not toggle the overlay: {e}");
+/// Overlay sizes the user can choose in the main window (names as in the protocol).
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlaySize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl OverlaySize {
+    /// Width and height in logical pixels.
+    pub fn logical(self) -> (f64, f64) {
+        match self {
+            Self::Small => (360.0, 420.0),
+            Self::Medium => (420.0, 600.0),
+            Self::Large => (520.0, 780.0),
+        }
     }
+
+    /// The same in physical pixels on a screen with the given scale factor.
+    pub fn physical(self, scale: f64) -> (u32, u32) {
+        let (w, h) = self.logical();
+        ((w * scale).round() as u32, (h * scale).round() as u32)
+    }
+}
+
+/// A rectangle in physical pixels (a window or the work area of a monitor).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Where the top-left corner of `window` must be so that the window lies inside `area`.
+/// A window that already fits keeps its corner; one that is larger than the area keeps
+/// its top-left corner visible.
+pub fn fit_position(window: Rect, area: Rect) -> (i32, i32) {
+    let fit = |pos: i32, len: u32, start: i32, avail: u32| {
+        let end = i64::from(start) + i64::from(avail) - i64::from(len);
+        let pos = i64::from(pos).min(end).max(i64::from(start));
+        i32::try_from(pos).unwrap_or(start)
+    };
+    (
+        fit(window.x, window.width, area.x, area.width),
+        fit(window.y, window.height, area.y, area.height),
+    )
+}
+
+/// The overlay size chosen in the main window. The top-left corner stays where it is,
+/// unless the new size would push the window off its monitor.
+#[tauri::command]
+pub fn set_overlay_size(app: AppHandle, size: OverlaySize) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(OVERLAY) else {
+        return Err("overlay window is missing".into());
+    };
+    let fail = |what: &str, e: tauri::Error| {
+        log::warn!("could not {what}: {e}");
+        format!("could not {what}")
+    };
+    let scale = window
+        .scale_factor()
+        .map_err(|e| fail("read the overlay scale", e))?;
+    let (width, height) = size.physical(scale);
+    let corner = window
+        .outer_position()
+        .map_err(|e| fail("read the overlay position", e))?;
+    let monitor = window
+        .current_monitor()
+        .map_err(|e| fail("find the overlay monitor", e))?;
+    let (logical_w, logical_h) = size.logical();
+    window
+        .set_size(Size::Logical(LogicalSize::new(logical_w, logical_h)))
+        .map_err(|e| fail("resize the overlay", e))?;
+    let Some(monitor) = monitor else {
+        log::warn!("the overlay's monitor was not found: the position is not checked");
+        return Ok(());
+    };
+    let area = monitor.work_area();
+    let wanted = Rect {
+        x: corner.x,
+        y: corner.y,
+        width,
+        height,
+    };
+    let area = Rect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width,
+        height: area.size.height,
+    };
+    let (x, y) = fit_position(wanted, area);
+    if (x, y) != (corner.x, corner.y) {
+        window
+            .set_position(PhysicalPosition::new(x, y))
+            .map_err(|e| fail("move the overlay", e))?;
+    }
+    Ok(())
+}
+
+// The overlay is shown and hidden only by the three functions below, never by tao's
+// `show()`/`hide()`. tao activates a window it shows (its "don't focus" marker is cleared once
+// the window exists), and the overlay must never take the focus from the call. So the window
+// is shown with `SW_SHOWNOACTIVATE`, which tao does not see: its cached VISIBLE flag stays
+// `true` from the window's creation (`visible: true` in tauri.conf.json) and nothing may
+// change it, because any later flag change makes tao call `ShowWindow(SW_SHOW)` and
+// activate the window. Hence: no `show()`, `hide()`, `set_focusable()`, `set_always_on_top()`
+// and the like on the overlay anywhere else; closing it goes through `hide_overlay` too.
+
+/// What a toggle of the overlay should do: show it when it is hidden or minimised.
+/// `IsWindowVisible` is true for a minimised window, which nobody can see.
+pub fn overlay_should_show(visible: bool, minimized: bool) -> bool {
+    !visible || minimized
+}
+
+#[cfg(windows)]
+fn overlay_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    let hwnd = window.hwnd().ok()?.0;
+    // SAFETY: hwnd is the live overlay window; both calls only read its state and are
+    // allowed from any thread.
+    Some(unsafe { (IsWindowVisible(hwnd) != 0, IsIconic(hwnd) != 0) })
+}
+
+#[cfg(windows)]
+fn show_overlay_window(window: &tauri::WebviewWindow, show: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+    let hwnd = match window.hwnd() {
+        Ok(hwnd) => hwnd.0,
+        Err(e) => {
+            log::warn!("no window handle for the overlay: {e}");
+            return;
+        }
+    };
+    // SAFETY: hwnd is the live overlay window and this runs on the thread that owns it
+    // (see `on_main_thread`). SW_SHOWNOACTIVATE shows the window in its last size and
+    // position, restores it when it is minimised, and does not activate it.
+    unsafe {
+        ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    }
+}
+
+#[cfg(not(windows))]
+fn overlay_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
+    Some((window.is_visible().ok()?, window.is_minimized().ok()?))
+}
+
+#[cfg(not(windows))]
+fn show_overlay_window(window: &tauri::WebviewWindow, show: bool) {
+    let result = if show { window.show() } else { window.hide() };
+    if let Err(e) = result {
+        log::warn!("could not change the overlay: {e}");
+    }
+}
+
+/// Runs `f` on the main thread, which owns the windows, and so in the order of the calls.
+fn on_main_thread(app: &AppHandle, f: impl FnOnce(&tauri::WebviewWindow) + Send + 'static) {
+    let handle = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(OVERLAY) {
+            f(&window);
+        }
+    }) {
+        log::warn!("could not reach the main thread: {e}");
+    }
+}
+
+/// Shows the overlay (restoring it when minimised) without taking the focus.
+pub fn show_overlay(app: &AppHandle) {
+    on_main_thread(app, |window| show_overlay_window(window, true));
+}
+
+pub fn hide_overlay(app: &AppHandle) {
+    on_main_thread(app, |window| show_overlay_window(window, false));
+}
+
+/// Ctrl+Shift+Space and the tray's «Показать/скрыть подсказки».
+pub fn toggle_overlay(app: &AppHandle) {
+    on_main_thread(app, |window| {
+        let Some((visible, minimized)) = overlay_state(window) else {
+            log::warn!("could not read the overlay state");
+            return;
+        };
+        show_overlay_window(window, overlay_should_show(visible, minimized));
+    });
 }
 
 #[cfg(test)]
@@ -224,5 +401,101 @@ mod tests {
     fn share_picker_style_is_idempotent() {
         let once = share_picker_hidden_exstyle(0);
         assert_eq!(share_picker_hidden_exstyle(once), once);
+    }
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn overlay_sizes() {
+        assert_eq!(OverlaySize::Small.logical(), (360.0, 420.0));
+        assert_eq!(OverlaySize::Medium.logical(), (420.0, 600.0));
+        assert_eq!(OverlaySize::Large.logical(), (520.0, 780.0));
+    }
+
+    #[test]
+    fn overlay_size_names_match_the_protocol() {
+        for (name, size) in [
+            ("small", OverlaySize::Small),
+            ("medium", OverlaySize::Medium),
+            ("large", OverlaySize::Large),
+        ] {
+            let parsed: OverlaySize = serde_json::from_str(&format!("\"{name}\"")).unwrap();
+            assert_eq!(parsed, size);
+        }
+        assert!(serde_json::from_str::<OverlaySize>("\"huge\"").is_err());
+    }
+
+    #[test]
+    fn fit_position_keeps_a_window_that_fits() {
+        let area = rect(0, 0, 1920, 1040);
+        assert_eq!(fit_position(rect(100, 50, 420, 600), area), (100, 50));
+    }
+
+    #[test]
+    fn fit_position_moves_window_back_on_screen() {
+        let area = rect(0, 0, 1920, 1040);
+        // bottom and right edges beyond the screen
+        assert_eq!(
+            fit_position(rect(1700, 800, 520, 780), area),
+            (1920 - 520, 1040 - 780)
+        );
+    }
+
+    #[test]
+    fn fit_position_handles_monitor_left_of_the_primary_one() {
+        let area = rect(-1920, -200, 1920, 1040);
+        assert_eq!(
+            fit_position(rect(-300, 500, 520, 780), area),
+            (-520, 840 - 780)
+        );
+        // already inside: untouched
+        assert_eq!(
+            fit_position(rect(-1900, -150, 360, 420), area),
+            (-1900, -150)
+        );
+    }
+
+    #[test]
+    fn fit_position_taller_than_the_area_keeps_the_top_visible() {
+        let area = rect(0, 0, 1280, 700);
+        assert_eq!(fit_position(rect(10, 40, 520, 780), area), (10, 0));
+        let area = rect(0, 30, 300, 700);
+        assert_eq!(fit_position(rect(10, 40, 520, 780), area), (0, 30));
+    }
+
+    #[test]
+    fn fit_position_pulls_in_a_window_that_starts_off_screen() {
+        let area = rect(0, 0, 1920, 1040);
+        assert_eq!(fit_position(rect(-50, -20, 420, 600), area), (0, 0));
+    }
+
+    #[test]
+    fn physical_size_follows_the_scale() {
+        assert_eq!(OverlaySize::Medium.physical(1.0), (420, 600));
+        assert_eq!(OverlaySize::Medium.physical(1.5), (630, 900));
+        assert_eq!(OverlaySize::Small.physical(1.25), (450, 525));
+    }
+
+    #[test]
+    fn toggling_a_hidden_overlay_shows_it() {
+        assert!(overlay_should_show(false, false));
+    }
+
+    #[test]
+    fn toggling_a_shown_overlay_hides_it() {
+        assert!(!overlay_should_show(true, false));
+    }
+
+    #[test]
+    fn toggling_a_minimised_overlay_brings_it_back() {
+        // IsWindowVisible is true for a minimised window, but nobody can see it
+        assert!(overlay_should_show(true, true));
     }
 }

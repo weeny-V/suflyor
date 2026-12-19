@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Main window: listens to engine events, may quit the app. Engine, hotkeys and window state are driven from Rust and need no webview grants.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-engine-connection",
+    "allow-quit-app"
+  ]
+}

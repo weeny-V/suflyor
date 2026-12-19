@@ -1,0 +1,77 @@
+/* Shared parts of the main window. */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid #00000030;
+  margin-bottom: 16px;
+}
+.tabs [role="tab"] {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 8px 12px;
+}
+.tabs [role="tab"]:hover {
+  background: #0000000d;
+}
+.tabs [role="tab"][aria-selected="true"] {
+  border-bottom-color: #16a34a;
+  font-weight: 600;
+}
+.radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 8px;
+}
+.confirm {
+  border: 1px solid #00000030;
+  border-radius: 6px;
+  background: #00000008;
+  padding: 8px 12px;
+}
+.confirm .row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.dropdown {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 12px 0;
+}
+.dropdown [role="combobox"] {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 240px;
+  text-align: left;
+}
+/* in the flow of the page, not over it: at the bottom of the window it would be cut off */
+.dropdown [role="listbox"] {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid #00000040;
+  border-radius: 4px;
+}
+.dropdown [role="option"] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding: 6px 8px;
+}
+.dropdown [role="option"] .hint {
+  margin: 0;
+}
+.dropdown [role="option"].active {
+  background: #16a34a26;
+}
+.dropdown [role="option"][aria-selected="true"] span:first-child {
+  font-weight: 600;
+}

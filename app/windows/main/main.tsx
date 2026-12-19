@@ -1,31 +1,12 @@
 import { createRoot } from "react-dom/client";
 import { startEngine } from "../../features/engine/start";
-import { SttSection } from "../../features/settings/SttSection";
-import { quitApp } from "../../lib/tauri/engine";
-import { strings } from "../../ui/strings";
+import type { Send } from "../../features/engine/request";
+import { blockStrayDrops, blockSystemWindows } from "../../ui/noSystemWindows";
+import { MainWindow } from "./MainWindow";
 
+blockSystemWindows();
+blockStrayDrops();
 const { client } = startEngine();
+const send: Send = (cmd) => client.send(cmd); // one for good: effects depend on it
 
-createRoot(document.getElementById("root")!).render(
-  <main style={{ fontFamily: "'Segoe UI', system-ui, sans-serif", padding: 24 }}>
-    <h1>{strings.mainTitle}</h1>
-    <SttSection send={(cmd) => client.send(cmd)} />
-    <h2>{strings.hotkeysTitle}</h2>
-    <table>
-      <tbody>
-        {strings.hotkeys.map(([keys, action]) => (
-          <tr key={keys}>
-            <td style={{ paddingRight: 16 }}>
-              <kbd>{keys}</kbd>
-            </td>
-            <td>{action}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-    <p>{strings.relaunchHint}</p>
-    <button type="button" onClick={() => void quitApp()}>
-      {strings.quit}
-    </button>
-  </main>,
-);
+createRoot(document.getElementById("root")!).render(<MainWindow send={send} />);

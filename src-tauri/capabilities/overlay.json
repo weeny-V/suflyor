@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "overlay",
+  "description": "Overlay: listens to engine and hotkey events, is dragged by its strip, asks for its own size and for the main window.",
+  "windows": ["overlay"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-engine-connection",
+    "allow-open-main-window",
+    "allow-set-overlay-size"
+  ]
+}

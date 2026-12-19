@@ -5,10 +5,10 @@
 ## Проверки (из корня репозитория)
 
 ```powershell
-npm run check:protocol; npm run typecheck; npm test; npm run build
+npm run check:protocol; npm run typecheck; npm run lint; npm run format:check; npm test; npm run build
 ```
 
-Все зелёные перед коммитом. Линтера и форматтера для TS пока нет (ESLint и Prettier запланированы после этапа 2) — следовать стилю соседних файлов.
+Все зелёные перед коммитом. Линтер — oxlint (`.oxlintrc.json`; не ESLint: typescript-eslint пока не поддерживает TypeScript 7), форматтер — Prettier (`.prettierrc.json`); `npm run format` форматирует всё. Правило линтера отключать только строкой `// oxlint-disable-next-line <правило> -- <причина>`, когда код сделан так намеренно.
 
 ## Устройство
 

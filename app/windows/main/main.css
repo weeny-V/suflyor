@@ -1,0 +1,62 @@
+/* what gets the focus must not hide under the two strips that stay in place */
+html {
+  scroll-padding: 56px 0 136px;
+}
+main {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  padding: 24px 24px 0;
+}
+main h1 {
+  margin-top: 0;
+}
+main td:first-child {
+  padding-right: 16px;
+}
+main .error {
+  color: #b91c1c;
+}
+main .warning {
+  color: #92400e;
+}
+main button[aria-disabled="true"] {
+  opacity: 0.6;
+}
+/* stays in sight: the button that failed may be far down the page */
+.action-error {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.action-error:not(:empty) {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+}
+/* «Выйти из Суфлёра» is always in sight */
+main footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: 24px;
+  padding: 12px 0;
+  background: Canvas;
+}
+/* the hint is beside the button, and under it only in a narrow window */
+main footer .quit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+main footer .quit p {
+  flex: 1 1 320px;
+  margin: 0;
+  font-size: 0.875em;
+  opacity: 0.8;
+}
+main footer .confirm {
+  max-width: 480px;
+  margin-bottom: 8px;
+}

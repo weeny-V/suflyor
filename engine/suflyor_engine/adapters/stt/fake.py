@@ -54,6 +54,10 @@ class FakeSttStream:
         """The provider ends the stream on its own."""
         self._queue.put_nowait(_END)
 
+    def last_words(self, *events: Event) -> None:
+        """What `finish()` will deliver."""
+        self._on_finish = list(events)
+
     # --- SttStream ----------------------------------------------------
 
     async def send(self, pcm: bytes) -> None:

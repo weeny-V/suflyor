@@ -59,6 +59,8 @@ class AudioService:
         self._no_device_retry_s = no_device_retry_s
         self._watchdog = SilenceWatchdog(timeout_s=SILENCE_TIMEOUT_S)
         self._task: asyncio.Task[None] | None = None
+        # starts and stops of the capture: a new one waits until the old one has closed
+        self._capture_lock = asyncio.Lock()
         self._device: str | None = None  # set while a source is active
         self._active = False
         self._announced = False
@@ -79,6 +81,11 @@ class AudioService:
         return self._recorder.recording
 
     @property
+    def capturing(self) -> bool:
+        """Capture is on, even if there is no device right now."""
+        return self._task is not None
+
+    @property
     def record_seconds(self) -> float:
         return self._recorder.seconds if self._recorder.recording else 0.0
 
@@ -87,9 +94,9 @@ class AudioService:
         self._listeners.append(cb)
 
     async def start(self) -> None:
-        if self._task is not None:
-            return
-        self._task = asyncio.create_task(self._run())
+        async with self._capture_lock:
+            if self._task is None or self._task.done():
+                self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
         """Stop listening. An active recording is finished and saved first."""
@@ -100,15 +107,18 @@ class AudioService:
             await self._stop_capture()
 
     async def _stop_capture(self) -> None:
-        task, self._task = self._task, None
-        if task is None:
-            return
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-        self._active = False
-        self._device = None
-        self._sink.state(False, None)
+        async with self._capture_lock:
+            if self._task is None:
+                return
+            self._task.cancel()
+            # its own CancelledError comes back as a result; ours propagates
+            (result,) = await asyncio.gather(self._task, return_exceptions=True)
+            if isinstance(result, Exception):
+                log.error("audio source did not close", exc_info=result)
+            self._task = None
+            self._active = False
+            self._device = None
+            self._sink.state(False, None)
 
     async def start_recording(self, label: str | None) -> None:
         """Open a new WAV and make sure capture runs: a recording needs audio."""

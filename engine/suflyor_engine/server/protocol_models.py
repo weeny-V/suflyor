@@ -25,6 +25,27 @@ class ErrorCode(
             'STT_RATE_LIMIT',
             'STT_NETWORK',
             'STT_FAILED',
+            'LLM_NO_KEY',
+            'LLM_BAD_KEY',
+            'LLM_NO_BALANCE',
+            'LLM_RATE_LIMIT',
+            'LLM_NETWORK',
+            'LLM_OVERLOADED',
+            'LLM_REFUSED',
+            'LLM_BAD_MODEL',
+            'LLM_REJECTED',
+            'LLM_FAILED',
+            'NOTHING_TO_ANSWER',
+            'PROFILE_NOT_FOUND',
+            'PROFILE_SAVE_FAILED',
+            'PROFILE_TOO_BIG',
+            'FILE_TOO_BIG',
+            'FILE_UNSUPPORTED',
+            'FILE_PASSWORD',
+            'FILE_BROKEN',
+            'FILE_EMPTY',
+            'SETTINGS_SAVE_FAILED',
+            'KEY_SAVE_FAILED',
         ]
     ]
 ):
@@ -39,6 +60,27 @@ class ErrorCode(
         'STT_RATE_LIMIT',
         'STT_NETWORK',
         'STT_FAILED',
+        'LLM_NO_KEY',
+        'LLM_BAD_KEY',
+        'LLM_NO_BALANCE',
+        'LLM_RATE_LIMIT',
+        'LLM_NETWORK',
+        'LLM_OVERLOADED',
+        'LLM_REFUSED',
+        'LLM_BAD_MODEL',
+        'LLM_REJECTED',
+        'LLM_FAILED',
+        'NOTHING_TO_ANSWER',
+        'PROFILE_NOT_FOUND',
+        'PROFILE_SAVE_FAILED',
+        'PROFILE_TOO_BIG',
+        'FILE_TOO_BIG',
+        'FILE_UNSUPPORTED',
+        'FILE_PASSWORD',
+        'FILE_BROKEN',
+        'FILE_EMPTY',
+        'SETTINGS_SAVE_FAILED',
+        'KEY_SAVE_FAILED',
     ]
 
 
@@ -136,6 +178,87 @@ class SttProvider(RootModel[Literal['soniox', 'gladia']]):
     root: Literal['soniox', 'gladia']
 
 
+class KeyProvider(RootModel[Literal['soniox', 'gladia', 'anthropic']]):
+    root: Literal['soniox', 'gladia', 'anthropic']
+
+
+class AnswerPart(RootModel[Literal['bullets', 'body']]):
+    root: Literal['bullets', 'body']
+
+
+class AnswerLang(RootModel[Literal['ru', 'uk', 'en', 'other']]):
+    root: Literal['ru', 'uk', 'en', 'other']
+
+
+class ProfileMode(RootModel[Literal['all', 'only_me']]):
+    root: Literal['all', 'only_me']
+
+
+class OverlaySize(RootModel[Literal['small', 'medium', 'large']]):
+    root: Literal['small', 'medium', 'large']
+
+
+class SkipReason(RootModel[Literal['not_question', 'other_person', 'check_failed']]):
+    root: Literal['not_question', 'other_person', 'check_failed']
+
+
+class AnswerSource(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: Literal['file', 'general', 'template']
+    name: str | None
+
+
+class ProfileFile(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: str
+    name: str
+    tokens: int
+    images: int
+    problem: ErrorCode | None
+
+
+class Profile(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: str
+    name: str
+    note: str
+    mode: ProfileMode
+    names: list[str]
+    answer_model: str | None
+    files: list[ProfileFile]
+    tokens: int
+
+
+class ModelInfo(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: str
+    name: str
+    line: str | None
+    can_detect: bool
+
+
+class AnswerHistoryItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: int
+    question: str
+    lang: AnswerLang
+    bullets: str
+    body: str
+    sources: list[AnswerSource]
+    state: Literal['writing', 'done', 'failed']
+    code: ErrorCode | None
+
+
 class SttLanguage(RootModel[Literal['ru', 'uk', 'en']]):
     root: Literal['ru', 'uk', 'en']
 
@@ -145,7 +268,7 @@ class KeysSetCommand(BaseModel):
         extra='forbid',
     )
     type: Literal['keys.set']
-    provider: SttProvider
+    provider: KeyProvider
     key: str
 
 
@@ -154,7 +277,7 @@ class KeysCheckCommand(BaseModel):
         extra='forbid',
     )
     type: Literal['keys.check']
-    provider: SttProvider
+    provider: KeyProvider
 
 
 class SettingsSetCommand(BaseModel):
@@ -164,6 +287,9 @@ class SettingsSetCommand(BaseModel):
     type: Literal['settings.set']
     stt_provider: SttProvider | None = None
     stt_languages: Annotated[list[SttLanguage] | None, Field(min_length=1)] = None
+    answer_model: str | None = None
+    detector_model: str | None = None
+    overlay_size: OverlaySize | None = None
 
 
 class TranscriptPartialEvent(BaseModel):
@@ -208,6 +334,15 @@ class SttStateEvent(BaseModel):
     retry_in_s: float | None = None
 
 
+class KeyVerdict(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    provider: KeyProvider
+    ok: bool
+    at: int
+
+
 class KeysStateEvent(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -215,6 +350,19 @@ class KeysStateEvent(BaseModel):
     type: Literal['keys.state']
     soniox: bool
     gladia: bool
+    anthropic: bool
+    verdicts: Annotated[
+        list[KeyVerdict],
+        Field(
+            description='At most one per provider, only for saved keys that a provider has accepted or refused'
+        ),
+    ]
+    changed: Annotated[
+        KeyProvider | None,
+        Field(
+            description='The key of this provider has just been saved or deleted. Absent in a snapshot and when only a verdict is new'
+        ),
+    ] = None
 
 
 class KeysCheckedEvent(BaseModel):
@@ -222,7 +370,7 @@ class KeysCheckedEvent(BaseModel):
         extra='forbid',
     )
     type: Literal['keys.checked']
-    provider: SttProvider
+    provider: KeyProvider
     ok: bool
     code: ErrorCode | None = None
 
@@ -234,6 +382,83 @@ class SettingsStateEvent(BaseModel):
     type: Literal['settings.state']
     stt_provider: SttProvider
     stt_languages: Annotated[list[SttLanguage], Field(min_length=1)]
+    answer_model: str
+    detector_model: str
+    overlay_size: OverlaySize
+
+
+class AnswerLastCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer.last']
+
+
+class Name(RootModel[str]):
+    root: Annotated[str, Field(max_length=40)]
+
+
+class ProfilesSaveCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['profiles.save']
+    id: str | None
+    name: Annotated[str, Field(max_length=80, min_length=1)]
+    note: Annotated[str, Field(max_length=4000)]
+    mode: ProfileMode
+    names: Annotated[list[Name], Field(max_length=10)]
+    answer_model: str | None
+
+
+class ProfilesDuplicateCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['profiles.duplicate']
+    id: str
+
+
+class ProfilesDeleteCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['profiles.delete']
+    id: str
+
+
+class ProfilesSelectCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['profiles.select']
+    id: str | None
+
+
+class ProfilesAddFileCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['profiles.add_file']
+    id: str
+    name: Annotated[str, Field(max_length=255)]
+    data: str
+
+
+class ProfilesRemoveFileCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['profiles.remove_file']
+    id: str
+    file_id: str
+
+
+class ModelsRefreshCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['models.refresh']
 
 
 class Command(
@@ -246,6 +471,14 @@ class Command(
         | KeysSetCommand
         | KeysCheckCommand
         | SettingsSetCommand
+        | AnswerLastCommand
+        | ProfilesSaveCommand
+        | ProfilesDuplicateCommand
+        | ProfilesDeleteCommand
+        | ProfilesSelectCommand
+        | ProfilesAddFileCommand
+        | ProfilesRemoveFileCommand
+        | ModelsRefreshCommand
     ]
 ):
     root: Annotated[
@@ -256,9 +489,117 @@ class Command(
         | PingCommand
         | KeysSetCommand
         | KeysCheckCommand
-        | SettingsSetCommand,
+        | SettingsSetCommand
+        | AnswerLastCommand
+        | ProfilesSaveCommand
+        | ProfilesDuplicateCommand
+        | ProfilesDeleteCommand
+        | ProfilesSelectCommand
+        | ProfilesAddFileCommand
+        | ProfilesRemoveFileCommand
+        | ModelsRefreshCommand,
         Field(discriminator='type'),
     ]
+
+
+class SessionStartedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['session.started']
+
+
+class AnswerStartedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer.started']
+    id: int
+    utterance_ids: list[int]
+    question: str
+    lang: AnswerLang
+    forced: bool
+    replaces: int | None
+
+
+class AnswerDeltaEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer.delta']
+    id: int
+    part: AnswerPart
+    text: str
+
+
+class AnswerSlowEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer.slow']
+    id: int
+
+
+class AnswerDoneEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer.done']
+    id: int
+    sources: list[AnswerSource]
+
+
+class AnswerFailedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer.failed']
+    id: int
+    code: ErrorCode
+
+
+class AnswerHistoryEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer.history']
+    items: list[AnswerHistoryItem]
+
+
+class QuestionSkippedEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['question.skipped']
+    utterance_id: int
+    reason: SkipReason
+    addressee: str | None
+
+
+class AnswersStateEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answers.state']
+    state: Literal['off', 'ready', 'blocked']
+    code: ErrorCode | None
+
+
+class ProfilesStateEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['profiles.state']
+    items: list[Profile]
+    active_id: str | None
+
+
+class ModelsStateEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['models.state']
+    items: list[ModelInfo]
 
 
 class ErrorDetails(BaseModel):
@@ -267,7 +608,8 @@ class ErrorDetails(BaseModel):
     )
     device: str | None = None
     seconds: float | None = None
-    provider: SttProvider | None = None
+    provider: KeyProvider | None = None
+    file: str | None = None
 
 
 class ErrorEvent(BaseModel):
@@ -296,6 +638,17 @@ class Event(
         | KeysStateEvent
         | KeysCheckedEvent
         | SettingsStateEvent
+        | SessionStartedEvent
+        | AnswerStartedEvent
+        | AnswerDeltaEvent
+        | AnswerSlowEvent
+        | AnswerDoneEvent
+        | AnswerFailedEvent
+        | AnswerHistoryEvent
+        | QuestionSkippedEvent
+        | AnswersStateEvent
+        | ProfilesStateEvent
+        | ModelsStateEvent
     ]
 ):
     root: Annotated[
@@ -312,6 +665,17 @@ class Event(
         | SttStateEvent
         | KeysStateEvent
         | KeysCheckedEvent
-        | SettingsStateEvent,
+        | SettingsStateEvent
+        | SessionStartedEvent
+        | AnswerStartedEvent
+        | AnswerDeltaEvent
+        | AnswerSlowEvent
+        | AnswerDoneEvent
+        | AnswerFailedEvent
+        | AnswerHistoryEvent
+        | QuestionSkippedEvent
+        | AnswersStateEvent
+        | ProfilesStateEvent
+        | ModelsStateEvent,
         Field(discriminator='type'),
     ]

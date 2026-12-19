@@ -47,6 +47,7 @@ FINISH_TIMEOUT_S = 1.5
 CLOSE_TIMEOUT_S = 0.4  # finish + close stay within the 2 s budget
 BACKOFF_S = (1.0, 2.0, 5.0, 10.0)
 HISTORY_SIZE = 20
+HEALTHY_AFTER_S = 60.0  # a stream this old counts as healthy even without an event
 
 ERROR_CODES: dict[SttErrorKind, str] = {
     "bad_key": "STT_BAD_KEY",
@@ -59,7 +60,7 @@ ERROR_CODES: dict[SttErrorKind, str] = {
 
 class TranscriptSink(Protocol):
     def partial(self, source: Source, text: str, lang: str | None) -> None: ...
-    def final(self, u: Utterance) -> None: ...
+    def final(self, u: Utterance, latency_ms: int) -> None: ...
     def stt_state(
         self,
         source: Source,
@@ -117,13 +118,18 @@ class TranscriptService:
         self._audio = asyncio.Event()
         self._t0 = 0.0  # session start
         self._audio_end = 0.0  # audio (real or padded) is buffered or sent up to here
-        self._offset_ms = 0  # session time of the current stream's first sample
+        # session time of the current stream's first sample; a float so that many tiny
+        # corrections add up exactly, rounded only where it is applied
+        self._offset_ms = 0.0
         self._partial: tuple[str, str | None] | None = None  # throttled, not yet sent
         self._last_partial = -math.inf
 
     @property
     def history(self) -> list[Utterance]:
         return list(self._history)
+
+    def clear_history(self) -> None:
+        self._history.clear()
 
     @property
     def state(self) -> SttState:
@@ -212,7 +218,18 @@ class TranscriptService:
         data = pcm16k.astype(np.int16, copy=False).tobytes()
         self._pad(now - len(data) / BYTES_PER_S)
         self._buf += data
-        self._audio_end = max(self._audio_end, now)
+        # the audio's length moves the clock, not `now`: a frame that arrives late must not
+        # stretch the provider's clock, and a short gap stays unfilled until a later pad
+        self._audio_end += len(data) / BYTES_PER_S
+        over = self._audio_end - now
+        if over > 0:
+            # The clock is ahead of the wall (frames that were held back came in a burst on
+            # top of the silence padded for them): the open stream's sample times are that
+            # much too late. Without a stream the offset is computed from `_audio_end` when
+            # it opens.
+            self._audio_end = now
+            if self._live:
+                self._offset_ms -= over * 1000
         self._trim()
         self._audio.set()
 
@@ -231,14 +248,23 @@ class TranscriptService:
         if gap <= NO_FRAMES_S:
             return
         self._audio_end = until
-        samples = round(min(gap, MAX_BUFFER_S) * RATE)
-        self._buf += bytes(samples * 2)
+        samples = round(gap * RATE)
+        kept = min(samples, int(MAX_BUFFER_S * RATE))
+        self._buf += bytes(kept * 2)
+        self._dropped((samples - kept) * 2)
         self._trim()
 
     def _trim(self) -> None:
         excess = len(self._buf) - int(MAX_BUFFER_S * BYTES_PER_S)
         if excess > 0:
             del self._buf[:excess]
+            self._dropped(excess)
+
+    def _dropped(self, nbytes: int) -> None:
+        """Audio that will never reach the open stream: its clock is that much behind.
+        (A stream not yet open takes its offset from what is left in the buffer.)"""
+        if self._live:
+            self._offset_ms += nbytes * 1000 / BYTES_PER_S
 
     # --- stream lifecycle ---------------------------------------------
 
@@ -266,10 +292,13 @@ class TranscriptService:
                 log.exception("stt %s connect failed unexpectedly", provider)
                 err = self._as_stt_error(e)
             else:
+                opened = self._clock()
                 failure = await self._serve(stream, provider)
                 if failure is None:
                     return  # stopped
-                if self._healthy:  # a stream that opens and dies at once is no recovery
+                # a stream that opens and dies at once is no recovery; one that lived
+                # long enough without an event (a quiet call) is
+                if self._healthy or self._clock() - opened >= HEALTHY_AFTER_S:
                     attempt, streak = 0, False
                 err = failure
             debug = self._describe(err)
@@ -316,9 +345,9 @@ class TranscriptService:
         self._healthy = False
         tasks: list[asyncio.Task[object]] = []
         try:
-            self._offset_ms = round(
-                (self._audio_end - len(self._buf) / BYTES_PER_S - self._t0) * 1000
-            )
+            self._offset_ms = (
+                self._audio_end - len(self._buf) / BYTES_PER_S - self._t0
+            ) * 1000
             self._set_state("live", provider)
             if self._buf:
                 self._audio.set()
@@ -411,10 +440,11 @@ class TranscriptService:
         lang = None
         if isinstance(ev, SttUpdate):
             lang = ev.lang
-            if ev.end_ms is not None:  # stream time -> session time
-                ev = replace(ev, end_ms=ev.end_ms + self._offset_ms)
+            # stream time -> session time (never before the session began)
+            if ev.end_ms is not None:
+                ev = replace(ev, end_ms=max(0, round(ev.end_ms + self._offset_ms)))
             if ev.start_ms is not None:
-                ev = replace(ev, start_ms=ev.start_ms + self._offset_ms)
+                ev = replace(ev, start_ms=max(0, round(ev.start_ms + self._offset_ms)))
         partial, done = self._assembler.feed(ev)
         if done is not None:
             self._emit_final(done)
@@ -436,8 +466,8 @@ class TranscriptService:
     def _emit_final(self, u: Utterance) -> None:
         self._partial = None  # the final replaces the partial
         self._history.append(u)
-        self._sink.final(u)
         latency_ms = round((self._clock() - self._t0) * 1000) - u.end_ms
+        self._sink.final(u, latency_ms)
         log.info("stt utterance id=%d lang=%s latency_ms=%d", u.id, u.lang, latency_ms)
 
     # --- helpers ------------------------------------------------------

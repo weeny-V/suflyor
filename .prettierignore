@@ -1,0 +1,10 @@
+app/dist
+app/lib/ws/protocol.ts
+src-tauri
+engine
+docs
+*.md
+package-lock.json
+protocol
+node_modules
+.superpowers

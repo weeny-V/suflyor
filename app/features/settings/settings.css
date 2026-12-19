@@ -1,11 +1,102 @@
-.stt { margin-bottom: 24px; max-width: 480px; }
-.stt .providers { display: flex; gap: 16px; margin-bottom: 8px; }
-.stt .languages { display: flex; flex-wrap: wrap; gap: 4px 16px; border: 0; padding: 0; margin: 12px 0 0; }
-.stt .languages legend { padding: 0; margin-bottom: 4px; }
-.stt .key-field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
-.stt .hint { opacity: 0.7; margin: 4px 0 8px; }
-.stt .row { display: flex; gap: 8px; }
-.stt .result { min-height: 1.4em; margin-top: 8px; }
-.stt .result.error { color: #b91c1c; }
-.stt .meter { background: #00000020; border-radius: 4px; height: 8px; overflow: hidden; margin: 12px 0; }
-.stt .meter-fill { background: #16a34a; height: 100%; transition: width 80ms linear; }
+.section {
+  margin-bottom: 24px;
+  max-width: 480px;
+}
+.section .languages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  border: 0;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.section .languages legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+.section .key-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+.section .hint {
+  opacity: 0.7;
+  margin: 4px 0 8px;
+}
+.section .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.section .result {
+  min-height: 1.4em;
+  margin-top: 8px;
+}
+.section .result.error {
+  color: #b91c1c;
+}
+.section .meter {
+  background: #00000020;
+  border-radius: 4px;
+  height: 8px;
+  overflow: hidden;
+  margin: 12px 0;
+}
+.section .meter-fill {
+  background: #16a34a;
+  height: 100%;
+  transition: width 80ms linear;
+}
+.key-state {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 0;
+}
+/* it has its place even when it is empty: the field below must not jump */
+.key-state + .result {
+  margin-top: 4px;
+}
+.key-dot {
+  flex: none;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.key-dot.works {
+  background: #16a34a;
+}
+.key-dot.refused {
+  background: #b91c1c;
+}
+.key-dot.unchecked {
+  background: #d97706;
+}
+/* a ring: there is nothing to judge */
+.key-dot.none {
+  border: 2px solid #6b7280;
+}
+.keys-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+}
+.keys-line button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 4px 8px 4px 0;
+}
+.keys-line button:hover {
+  text-decoration: underline;
+}

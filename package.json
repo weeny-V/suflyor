@@ -10,6 +10,9 @@
     "tauri": "tauri",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "gen:protocol": "node scripts/gen-protocol.mjs",
     "check:protocol": "node scripts/gen-protocol.mjs && git diff --exit-code -- app/lib/ws/protocol.ts engine/suflyor_engine/server/protocol_models.py"
   },
@@ -29,6 +32,8 @@
     "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.3.0",
     "json-schema-to-typescript": "^16.0.0",
+    "oxlint": "^1.98.0",
+    "prettier": "^3.10.3",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
