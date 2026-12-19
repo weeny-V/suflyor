@@ -108,6 +108,20 @@ describe("FirstRun", () => {
     expect(send.mock.calls.some(([c]) => c.type === "audio.stop")).toBe(false);
   });
 
+  test("step 2: Слушать is back when a recording made in the overlay ends", () => {
+    const { send } = step2();
+    act(() => useEngine.getState().apply({ type: "record.state", recording: true, seconds: 0 }));
+    act(() => useEngine.getState().apply({ type: "audio.state", running: true, device: "A" }));
+    expect(screen.queryByRole("button", { name: "Слушать" })).toBeNull();
+    act(() => useEngine.getState().apply({ type: "record.state", recording: false, seconds: 3 }));
+    act(() => useEngine.getState().apply({ type: "audio.state", running: false, device: null }));
+    fireEvent.click(screen.getByRole("button", { name: "Слушать" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.start" });
+    act(() => useEngine.getState().apply({ type: "audio.state", running: true, device: "A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Дальше" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.stop" });
+  });
+
   test("step 2: Дальше without listening sends nothing more", () => {
     const { send } = step2();
     const before = send.mock.calls.length;

@@ -326,6 +326,21 @@ class EngineServer(AudioSink):
             if isinstance(result, BaseException):
                 raise result
 
+    async def _stop_idle_capture(self) -> None:
+        """Capture runs for listening or a recording, and stops when neither needs it.
+        Called on every tick, not by `record.stop`: a recording also ends by itself when
+        it cannot be written, and one that is started anew at once loses no sound."""
+
+        def idle() -> bool:
+            service = self._service
+            return service.capturing and not service.recording and not self._listening
+
+        if self._listen_lock.locked() or not idle():
+            return  # being turned on or off just now: the next tick will see
+        async with self._listen_lock:
+            if idle():
+                await self._service.stop()
+
     async def _stop_transcripts(self, finish_timeout_s: float | None = None) -> None:
         results = await asyncio.gather(
             *(t.stop(finish_timeout_s) for t in self._transcripts.values()),
@@ -590,6 +605,7 @@ class EngineServer(AudioSink):
             await asyncio.sleep(TICK_INTERVAL_S)
             try:
                 await self._service.tick()
+                await self._stop_idle_capture()
             except Exception:
                 log.exception("tick failed")
             now = self._clock()

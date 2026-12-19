@@ -273,6 +273,17 @@ describe("reduce: transcript and stt", () => {
     });
   });
 
+  test("a crash after a recording alone does not claim that listening was cut off", () => {
+    let s = reduce(initialView, { type: "record.state", recording: true, seconds: 0 });
+    s = reduce(s, { type: "audio.state", running: true, device: "A" });
+    expect(reduce(s, { type: "engine.ready", version: "0" }).notice).toBe("recordingInterrupted");
+    s = reduce(s, { type: "record.state", recording: false, seconds: 3 });
+    s = reduce(s, { type: "record.saved", path: "C:\\r\\call.wav", seconds: 3 });
+    s = reduce(s, { type: "audio.state", running: false, device: null });
+    expect(reduce(s, { type: "engine.ready", version: "0" }).notice).toBeNull();
+    expect(s.record.lastSaved).toBe("C:\\r\\call.wav");
+  });
+
   test("isListening: answers are on or any stream is not off; isHearing: capture counts as well", () => {
     expect(isListening(initialView)).toBe(false);
     expect(isHearing(initialView)).toBe(false);

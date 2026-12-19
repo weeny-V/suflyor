@@ -489,7 +489,7 @@ describe("OverlayStatus: answers", () => {
     expect(send).toHaveBeenLastCalledWith({ type: "audio.stop" });
   });
 
-  test("the sound still running after a recording is not listening", () => {
+  test("the sound that still runs for a moment after a recording is not listening", () => {
     useEngine.setState({ ...open });
     const send = vi.fn(() => true);
     render(<OverlayStatus send={send} />);
@@ -498,6 +498,8 @@ describe("OverlayStatus: answers", () => {
     apply({ type: "record.state", recording: false, seconds: 3 });
     press("toggle-listening");
     expect(send).toHaveBeenLastCalledWith({ type: "audio.start" });
+    apply({ type: "audio.state", running: false, device: null });
+    expect(screen.getByRole("button", { name: "Слушать" })).toBeTruthy();
   });
 
   test("listening without any key can be turned off", () => {

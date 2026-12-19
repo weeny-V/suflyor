@@ -104,10 +104,11 @@ def make_server(
     stt: Stt,
     *,
     source: Callable[[], AudioSource] = speakers,
+    recorder: WavRecorder | None = None,
     **kw: object,
 ) -> EngineServer:
     def factory(sink: AudioSink) -> AudioService:
-        return AudioService(source, sink, WavRecorder(tmp_path))
+        return AudioService(source, sink, recorder or WavRecorder(tmp_path))
 
     given: dict[str, Any] = {
         "key_store": stt.keys,

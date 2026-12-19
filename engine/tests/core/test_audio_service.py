@@ -462,3 +462,54 @@ async def test_failing_pcm_listener_does_not_stop_capture(tmp_path: Path):
     await svc.stop()
     assert len(good) >= 4
     assert sink.states[0] == (True, "Колонки")
+
+
+class SlowlyClosing(FakeAudioSource):
+    def __init__(self, name: str) -> None:
+        super().__init__(name, [chunk()])
+        self.closing = asyncio.Event()
+        self.may_close = asyncio.Event()
+
+    async def close(self) -> None:
+        self.closing.set()
+        await self.may_close.wait()
+        await super().close()
+
+
+async def test_start_while_the_old_capture_closes_waits_for_it(tmp_path: Path):
+    """Two windows: one stops the capture, the other starts a recording."""
+    first = SlowlyClosing("A")
+    sources = iter([first, FakeAudioSource("B", [chunk()])])
+    svc, sink = make(tmp_path, lambda: next(sources), Clock())
+    await svc.start()
+    await until(lambda: sink.states == [(True, "A")])
+    stopping = asyncio.create_task(svc.stop())
+    await first.closing.wait()
+    recording = asyncio.create_task(svc.start_recording(None))
+    await asyncio.sleep(0.01)
+    assert (
+        svc.recording
+    )  # at once: the time until the sound is there is kept as silence
+    assert sink.states == [(True, "A")]
+    first.may_close.set()
+    await asyncio.gather(stopping, recording)
+    await until(lambda: len(sink.states) == 3)
+    assert sink.states == [(True, "A"), (False, None), (True, "B")]
+    assert svc.capturing
+    await svc.stop()
+    assert not svc.capturing
+
+
+async def test_cancelled_stop_does_not_go_on(tmp_path: Path):
+    """On exit the one who stops the capture may be cancelled while it closes."""
+    source = SlowlyClosing("A")
+    svc, sink = make(tmp_path, lambda: source, Clock())
+    await svc.start()
+    await until(lambda: sink.states == [(True, "A")])
+    stopping = asyncio.create_task(svc.stop())
+    await source.closing.wait()
+    stopping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(stopping, 2)
+    await asyncio.wait_for(svc.stop(), 2)
+    assert sink.states[-1] == (False, None)

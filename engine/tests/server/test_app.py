@@ -11,16 +11,20 @@ from websockets.asyncio.client import connect
 
 from suflyor_engine import paths
 from suflyor_engine.adapters.audio.base import AudioSource, NoDevice
+from suflyor_engine.adapters.audio.fake import FakeAudioSource
 from suflyor_engine.adapters.storage.settings import Settings, SettingsStore
 from suflyor_engine.adapters.stt.fake import FakeSttConnector
+from suflyor_engine.core.recorder import RecordError, WavRecorder
 from suflyor_engine.core.stt_types import SttEndpoint, SttError, SttUpdate
 from suflyor_engine.server import app
 from suflyor_engine.server.protocol_models import ErrorCode
 
 from .harness import (
     SNAPSHOT,
+    chunk,
     drain,
     free_port,
+    listen,
     make_server,
     next_event,
     open_client,
@@ -166,6 +170,116 @@ async def test_listening_can_start_during_a_recording(client, stt):
     await next_event(client, "record.state", recording=True)
     await client.send('{"type":"audio.stop"}')
     await next_event(client, "record.saved")
+
+
+async def until_capture_stops(c) -> list[dict]:
+    """The events up to the one that says so."""
+    got: list[dict] = []
+    async with asyncio.timeout(3):  # in all: the sound level never stops coming
+        while True:
+            got.append(json.loads(await c.recv()))
+            if got[-1]["type"] == "audio.state" and not got[-1]["running"]:
+                return got
+
+
+async def test_capture_stops_after_a_recording_alone(server, stt):
+    """Nothing else could stop it but to start the paid recognition first."""
+    stt.keys.set("soniox", "s-key")
+    stt.keys.set("anthropic", "a-key")
+    async with await open_client(server) as a, await open_client(server) as b:
+        await snapshot(a)
+        await snapshot(b)
+        await a.send('{"type":"record.start"}')
+        await next_event(a, "audio.state", running=True)
+        await a.send('{"type":"record.stop"}')
+        for c in (a, b):
+            kinds = [e["type"] for e in await until_capture_stops(c)]
+            assert "record.saved" in kinds
+            assert not {"session.started", "stt.state", "answers.state"} & set(kinds)
+        assert "audio.level" not in "".join(await drain(a, 0.6))
+    assert stt.connectors["soniox"].keys == []
+    assert stt.llm.calls == []
+
+
+async def test_capture_stops_after_a_recording_that_failed(tmp_path, stt):
+    class FullDisk(WavRecorder):
+        def write(self, pcm16k) -> None:
+            raise RecordError("no space left")
+
+    srv = make_server(tmp_path, stt, recorder=FullDisk(tmp_path))
+    async with running(srv), await open_client(srv) as c:
+        await snapshot(c)
+        await c.send('{"type":"record.start"}')
+        kinds = [e["type"] for e in await until_capture_stops(c)]
+        assert "error" in kinds and "record.saved" not in kinds
+
+
+async def test_recording_made_while_listening_leaves_it_on(client, stt):
+    stt.keys.set("soniox", "s-key")
+    await listen(client, stt)
+    await client.send('{"type":"record.start"}')
+    await next_event(client, "record.state", recording=True)
+    await client.send('{"type":"record.stop"}')
+    await next_event(client, "record.saved")
+    later = [json.loads(m) for m in await drain(client, 0.8)]
+    assert {e["type"] for e in later} == {"audio.level"}
+    assert len(stt.open_streams()) == 1
+
+
+async def test_listening_started_as_a_recording_ends_stays_on(server, stt):
+    stt.keys.set("soniox", "s-key")
+    async with await open_client(server) as a, await open_client(server) as b:
+        await a.send('{"type":"record.start"}')
+        await next_event(a, "audio.state", running=True)
+        await a.send('{"type":"record.stop"}')
+        await b.send('{"type":"audio.start"}')
+        await next_event(b, "stt.state", state="live")
+        await drain(b, 0.6)
+        states = [e for e in map(json.loads, b.frames) if e["type"] == "audio.state"]
+        assert states[-1]["running"] is True
+
+
+@pytest.mark.parametrize("pause", ["at once", "after the capture has stopped"])
+async def test_new_recording_after_a_recording_alone(client, pause):
+    await client.send('{"type":"record.start"}')
+    await next_event(client, "audio.state", running=True)
+    await client.send('{"type":"record.stop"}')
+    if pause != "at once":
+        await until_capture_stops(client)
+    await client.send('{"type":"record.start"}')
+    await drain(client, 0.8)
+    states = [e for e in map(json.loads, client.frames) if e["type"] == "audio.state"]
+    assert states[-1]["running"] is True
+    await client.send('{"type":"record.stop"}')
+    assert (await next_event(client, "record.saved"))["seconds"] >= 0.7
+    await until_capture_stops(client)
+
+
+@pytest.mark.parametrize("how", ["shutdown", "cancelled"])
+async def test_exit_while_the_capture_of_a_recording_closes(tmp_path, stt, how):
+    closing = asyncio.Event()
+
+    class SlowlyClosing(FakeAudioSource):
+        async def close(self) -> None:
+            closing.set()
+            await asyncio.sleep(0.5)
+
+    def source() -> AudioSource:
+        return SlowlyClosing("A", [chunk()] * 200, delay_s=0.02)
+
+    srv = make_server(tmp_path, stt, source=source)
+    task = await serving(srv)
+    async with await open_client(srv) as c:
+        await c.send('{"type":"record.start"}')
+        await next_event(c, "audio.state", running=True)
+        await c.send('{"type":"record.stop"}')
+        await asyncio.wait_for(closing.wait(), 5)
+        if how == "shutdown":
+            await asyncio.wait_for(srv.shutdown(), 1.9)
+            await next_event(c, "audio.state", running=False)
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=2)
+        assert done
 
 
 async def test_audio_stop_saves_recording_before_stopping(client):
