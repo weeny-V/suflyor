@@ -1,44 +1,52 @@
-/* The card of a task on the screen; the rest of the card (frame, header, failed, source)
-   comes from answers.css. */
-.screen-title {
-  color: #f4f4f5;
-}
-.screen-peek {
-  color: rgba(255, 255, 255, 0.6);
-}
+/* The card of a task on the screen. The station, the folded title, the text to read aloud, the
+   waiting text, the error and the source look like on a voice answer: answers.css. */
 .screen-part h3 {
-  margin: 6px 0 2px;
-  font-size: 12px;
+  margin: 12px 0 0;
+  font-size: 14px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.6);
+  line-height: 20px;
+  color: var(--key-word);
 }
 .screen-part:first-child h3 {
-  margin-top: 0;
+  margin-top: 5px;
 }
-.screen-part p {
-  margin: 0;
-  min-height: 0.7em;
+.screen-part .spoken {
+  margin-top: 2px;
 }
-/* the result is what is said first: larger than the rest */
+/* the result is looked for first: larger than the rest */
 .screen-result {
-  font-size: 17px;
+  margin-top: 2px;
+  font-size: 22px;
   font-weight: 600;
-  line-height: 1.3;
-  color: #fff;
+  line-height: 29px;
+  color: var(--white);
 }
-.answer .screen-steps {
-  margin: 6px 0 0;
+.screen-result p {
+  margin: 0;
+}
+/* the numbers hang in the padding: a wrapped line starts under the text, not under the number */
+.screen-steps {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  font-size: 16px;
+  line-height: 23px;
+}
+.screen-steps li + li {
+  margin-top: 4px;
+}
+.screen-steps li::marker {
+  color: var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.screen-steps strong {
+  color: var(--key-word);
 }
 .screen-code {
-  margin: 6px 0 0;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.35);
-  color: #f4f4f5;
-  font:
-    12px/1.35 Consolas,
-    "Cascadia Mono",
-    monospace;
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--r-box);
+  background: var(--deep);
+  font: 14px/20px var(--mono);
   /* indents stay, long lines wrap instead of widening the window */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -46,7 +54,4 @@
 }
 .screen-code code {
   font: inherit;
-}
-.screen-card .waiting {
-  margin-top: 6px;
 }

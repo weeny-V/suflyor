@@ -179,6 +179,15 @@ test("stops listening when it goes away", () => {
   expect(shell.stop).toHaveBeenCalledTimes(1);
 });
 
+test("the dimming, the frame and the hint take their colours from the tokens", () => {
+  const css = readFileSync(resolve(import.meta.dirname, "region.css"), "utf8");
+  expect(css).not.toMatch(/#[\da-f]{3,8}\b|rgba?\(|--dim:/i);
+  const tokens = readFileSync(resolve(import.meta.dirname, "../../ui/tokens.css"), "utf8");
+  const used = [...css.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]!);
+  expect(used).toContain("--dim");
+  for (const name of used) expect(tokens).toContain(`${name}:`);
+});
+
 // The cursor is seen in a screen share although the window is not.
 test("the cursor is the arrow, whatever is under it", () => {
   const css = readFileSync(resolve(import.meta.dirname, "region.css"), "utf8");

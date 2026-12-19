@@ -148,6 +148,55 @@ describe("a task on the screen: the parts and their order", () => {
   });
 });
 
+describe("a task on the screen: the look shared with the voice answers", () => {
+  const classes = () => [...(header().closest("article")?.classList ?? [])];
+
+  // the station on the line is drawn from these classes
+  test("the station: open, being written, folded", () => {
+    render(<AnswerList />);
+    apply(started(1));
+    expect(classes()).toEqual(["card", "screen-card", "open", "writing"]);
+    apply({ type: "answer.slow", id: 1 });
+    expect(classes()).toContain("writing");
+    fireEvent.click(header());
+    expect(classes()).toEqual(["card", "screen-card", "writing"]);
+    apply({ type: "answer.done", id: 1, sources: [] });
+    expect(classes()).toEqual(["card", "screen-card"]);
+    fireEvent.click(header());
+    expect(classes()).toEqual(["card", "screen-card", "open"]);
+  });
+
+  test("a card that failed is not being written", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "start", "Начну"), failed(1, "LLM_NETWORK"));
+    expect(classes()).toEqual(["card", "screen-card", "open"]);
+  });
+
+  test("what is read aloud has a sentence to a line, the result stays as it came", () => {
+    render(<AnswerList />);
+    apply(
+      started(1),
+      part(1, "start", "Так, тело падает. Начну с энергии."),
+      part(1, "result", "Вариант B. Это 10 м/с"),
+      part(1, "body", "Масса сокращается. Остаётся корень."),
+    );
+    expect([...document.querySelectorAll("p")].map((x) => x.textContent)).toEqual([
+      "Так, тело падает.",
+      "Начну с энергии.",
+      "Вариант B. Это 10 м/с",
+      "Масса сокращается.",
+      "Остаётся корень.",
+    ]);
+  });
+
+  test("the steps are a numbered list", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "bullets", "Один\nДва"));
+    expect(screen.getByRole("list").tagName).toBe("OL");
+    expect(screen.getAllByRole("listitem").map((x) => x.textContent)).toEqual(["Один", "Два"]);
+  });
+});
+
 describe("a task on the screen: waiting", () => {
   test("«Разбираюсь с задачей…» until the start, then «Решаю задачу…» below the start", () => {
     render(<AnswerList />);
