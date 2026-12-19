@@ -9,10 +9,12 @@ import threading
 import time
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 from websockets.asyncio.client import ClientConnection
 
+from suflyor_engine.adapters.llm.fake import FakeLlm
 from suflyor_engine.adapters.storage.keys import MemoryKeyStore
 from suflyor_engine.adapters.storage.settings import (
     KeyVerdict,
@@ -20,8 +22,9 @@ from suflyor_engine.adapters.storage.settings import (
     SettingsStore,
 )
 from suflyor_engine.adapters.stt.fake import FakeSttConnector, FakeSttStream
-from suflyor_engine.core.llm_types import LlmError
-from suflyor_engine.core.stt_types import SttError
+from suflyor_engine.core.llm_types import LlmError, LlmModel, Prompt
+from suflyor_engine.core.stt_types import SttError, SttUpdate
+from suflyor_engine.server.key_watch import WatchedLlm
 from suflyor_engine.server.keys import KeysController
 from suflyor_engine.server.protocol_models import KeysStateEvent
 
@@ -175,7 +178,9 @@ async def test_a_check_of_the_old_key_does_not_mark_the_new_one(server, keys, ou
         assert saved(keys) == {}
 
 
-async def test_a_key_that_could_not_be_saved_keeps_the_old_verdict(tmp_path, keys):
+async def test_a_key_that_could_not_be_saved_leaves_the_old_one_unchecked(
+    tmp_path, keys
+):
     class Full(MemoryKeyStore):
         def set(self, provider: str, key: str) -> None:
             raise RuntimeError("no room")
@@ -186,8 +191,70 @@ async def test_a_key_that_could_not_be_saved_keeps_the_old_verdict(tmp_path, key
     async with running(server) as srv, await open_client(srv) as c:
         await check(c, "gladia")
         await c.send('{"type":"keys.set","provider":"gladia","key":"another"}')
+        state = await next_event(c, "keys.state", gladia=True, verdicts=[])
+        assert "changed" not in state  # no key was saved
         await next_event(c, "error", code="KEY_SAVE_FAILED")
+        assert saved(keys) == {}
+
+
+async def test_the_verdict_is_forgotten_before_the_key_is_replaced(tmp_path, keys):
+    """The engine may be killed between the two."""
+    in_file: list[dict[str, bool]] = []
+
+    class Watched(MemoryKeyStore):
+        def set(self, provider: str, key: str) -> None:
+            in_file.append(saved(keys))
+            super().set(provider, key)
+
+        def delete(self, provider: str) -> None:
+            in_file.append(saved(keys))
+            super().delete(provider)
+
+    store = Watched()
+    store._keys["gladia"] = "gladia-key"
+    server = make_server(tmp_path, keys, key_store=store)
+    async with running(server) as srv, await open_client(srv) as c:
+        for new in ("another", ""):
+            await check(c, "gladia")
+            assert saved(keys) == {"gladia": True}
+            await set_key(c, "gladia", new)
+    assert in_file == [{}, {}]
+
+
+@pytest.mark.parametrize("then", ["a check", "a setting", "nothing"])
+async def test_a_new_key_is_never_shown_with_the_verdict_of_the_old_one(
+    tmp_path, keys, then
+):
+    """The file could not be written when the key was replaced."""
+
+    class Locked(SettingsStore):
+        locked = False
+
+        def _write(self, data: dict[str, Any]) -> None:
+            if self.locked:
+                raise PermissionError(13, "Permission denied")
+            super()._write(data)
+
+    store = Locked(keys.settings_path)
+    async with (
+        running(make_server(tmp_path, keys, settings_store=store)) as srv,
+        await open_client(srv) as c,
+    ):
+        await check(c, "gladia")
+        store.locked = True
+        event = await set_key(c, "gladia", "another")
+        assert event["gladia"] and event["verdicts"] == []
+        assert keys.keys.get("gladia") == "another"
         assert saved(keys) == {"gladia": True}
+        store.locked = False
+        if then == "a check":
+            await check(c, "soniox")
+            assert saved(keys) == {"soniox": True}
+        elif then == "a setting":
+            await c.send('{"type":"settings.set","overlay_size":"large"}')
+            await next_event(c, "settings.state", overlay_size="large")
+            assert saved(keys) == {}
+    assert "gladia" not in saved(keys)
 
 
 # --- real use -------------------------------------------------------------------
@@ -210,6 +277,63 @@ async def test_soniox_may_refuse_the_key_after_the_session_has_opened(server, ke
         stream.fail(BAD_STT)
         await next_verdicts(c, soniox=False)
         await wait_for(lambda: saved(keys)["soniox"] is False)
+
+
+@pytest.mark.parametrize("provider", ["gladia", "soniox"])
+async def test_an_open_session_does_not_undo_a_refusal(server, keys, provider):
+    """The key was revoked during the call: the check knows better."""
+    async with await open_client(server) as c:
+        await c.send(json.dumps({"type": "settings.set", "stt_provider": provider}))
+        stream = await listen(c, keys)
+        say(stream, "hello")
+        await next_verdicts(c, **{provider: True})
+        keys.check_outcome[provider] = BAD_STT
+        await check(c, provider)
+        say(stream, "are you there")
+        assert all('"keys.state"' not in m for m in await drain(c))
+        assert saved(keys)[provider] is False
+
+
+async def test_words_do_not_read_the_key_store(tmp_path, keys):
+    """Not even in a session that was opened with a key that is replaced by now."""
+    reads: list[str] = []
+
+    class Counting(MemoryKeyStore):
+        def get(self, provider: str) -> str | None:
+            reads.append(provider)
+            return super().get(provider)
+
+    store = Counting()
+    store._keys["soniox"] = "soniox-key"
+    server = make_server(tmp_path, keys, key_store=store)
+    async with running(server) as srv, await open_client(srv) as c:
+        stream = await listen(c, keys)
+        say(stream, "hello")
+        await next_verdicts(c, soniox=True)
+        await set_key(c, "soniox", "another")
+        await drain(c)
+        reads.clear()
+        for i in range(50):
+            stream.push(SttUpdate(final="", pending=f"w{i}", lang="en", end_ms=None))
+            await asyncio.sleep(0)
+        await next_event(c, "transcript.partial", text="w49")
+        await drain(c)
+        assert reads == []
+
+
+async def test_an_answer_is_one_proof_however_long_it_is():
+    told: list[tuple[str, str, bool]] = []
+
+    async def checked(provider: str, key: str, ok: bool) -> None:
+        raise AssertionError("nobody has asked for a check")
+
+    fake = FakeLlm()
+    fake.answers.append(["one ", "two ", "three"])
+    llm = WatchedLlm(fake, lambda *a: told.append(a), checked)
+    model = LlmModel("s", "S", "sonnet", None, True, True)
+    pieces = [x async for x in llm.answer(KEY, model, Prompt("system", (), "question"))]
+    assert "".join(x for x in pieces if isinstance(x, str)) == "one two three"
+    assert told == [("anthropic", KEY, True)]
 
 
 async def test_a_session_refused_because_of_the_key(server, keys):
@@ -344,6 +468,61 @@ async def test_settings_and_a_verdict_saved_at_once_keep_both(tmp_path, keys):
     assert loaded.key_verdicts.keys() == {"gladia"}
 
 
+class HeldStore(SettingsStore):
+    """The first write after `hold` is set ends only when the test lets it."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.hold = False
+        self.writing = threading.Event()
+        self.may_write = threading.Event()
+
+    def _write(self, data: dict[str, Any]) -> None:
+        if self.hold:
+            self.hold = False
+            self.writing.set()
+            self.may_write.wait(20)
+        super()._write(data)
+
+
+async def test_a_client_that_leaves_during_the_write_of_a_verdict(tmp_path, keys):
+    """The write it has caused must not end after a later one and undo it."""
+    store = HeldStore(keys.settings_path)
+    async with (
+        running(make_server(tmp_path, keys, settings_store=store)) as srv,
+        await open_client(srv) as a,
+    ):
+        try:
+            store.hold = True
+            async with await open_client(srv) as b:
+                await b.send('{"type":"keys.check","provider":"gladia"}')
+                await wait_for(store.writing.is_set)
+            await drain(a, 0.1)
+            await a.send('{"type":"settings.set","overlay_size":"large"}')
+            early = [m for m in await drain(a) if '"settings.state"' in m]
+        finally:
+            store.may_write.set()
+        assert early == []
+        await next_event(a, "settings.state", overlay_size="large")
+        async with await open_client(srv) as again:  # it was told, and it is true
+            assert verdicts((await snapshot(again))[4]) == {"gladia": True}
+    assert SettingsStore(keys.settings_path).load().overlay_size == "large"
+    assert saved(keys) == {"gladia": True}
+
+
+async def test_the_exit_waits_for_settings_that_are_being_written(tmp_path, keys):
+    store = HeldStore(keys.settings_path)
+    async with (
+        running(make_server(tmp_path, keys, settings_store=store)) as srv,
+        await open_client(srv) as c,
+    ):
+        store.hold = True
+        await c.send('{"type":"settings.set","overlay_size":"large"}')
+        await wait_for(store.writing.is_set)
+        asyncio.get_running_loop().call_later(0.2, store.may_write.set)
+    assert SettingsStore(keys.settings_path).load().overlay_size == "large"
+
+
 async def test_a_damaged_file_is_not_reset_by_a_verdict(tmp_path, keys, caplog):
     keys.settings_path.write_text('{"overlay_size": "large",', encoding="utf-8")
     async with running(make_server(tmp_path, keys)) as srv, await open_client(srv) as c:
@@ -444,3 +623,21 @@ async def test_a_hanging_file_does_not_hold_the_exit():
     rig.keys.used("gladia", "g-key", True)
     async with asyncio.timeout(2):
         await rig.keys.aclose()
+
+
+async def test_a_file_that_stays_locked_is_tried_once_at_the_exit():
+    rig = Rig()
+    tries = 0
+
+    async def locked() -> None:
+        nonlocal tries
+        tries += 1
+        raise PermissionError(13, "Permission denied")
+
+    rig.keys = KeysController(rig.store, {}, lambda e: None, locked)
+    await rig.keys.save("gladia", "new")
+    assert tries == 1
+    await rig.keys.aclose()
+    await rig.keys.aclose()
+    assert tries == 2
+    assert rig.store.get("gladia") == "new"

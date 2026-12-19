@@ -7,8 +7,12 @@ network, no money, limits and crashes say nothing about the key and change nothi
 A verdict names the key it is about, and counts only if that is still the saved one. So
 the result of a check, or of a request, that began before the key was replaced is dropped.
 
+The verdict is forgotten in the settings file before the key is replaced: whatever goes
+wrong between the two, a new key is never shown with the verdict of another.
+
 `_lock` keeps the key store, `verdicts` and the order of `keys.state` events in step.
-Nothing on the way of an answer waits for it: `used` only starts a task.
+What runs under it goes on if the client that asked has left. Nothing on the way of an
+answer waits for it: `used` only starts a task.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from suflyor_engine.adapters.storage.settings import KeyVerdict
 from suflyor_engine.core.stt_types import KeyStore, SttError
 from suflyor_engine.core.transcript_service import ERROR_CODES
 from suflyor_engine.server.events import Send, make_error
+from suflyor_engine.server.finishing import Finishing
 from suflyor_engine.server.protocol_models import KeysStateEvent
 
 log = logging.getLogger(__name__)
@@ -56,7 +61,9 @@ class KeysController:
         self._check_timeout_s = check_timeout_s
         self._clock = clock
         self._lock = asyncio.Lock()
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._work = Finishing()
+        self._unsaved = False  # the file does not have `verdicts` as they are
+        self._closing = False
 
     # --- state --------------------------------------------------------
 
@@ -99,14 +106,22 @@ class KeysController:
 
     async def save(self, provider: str, key: str) -> None:
         """Save the key, or delete it if it is empty. Raises what the key store raises;
-        then nothing has changed."""
+        then the old key is still there, as one that has not been checked."""
+        await self._work.run(self._replace(provider, key))
+
+    async def _replace(self, provider: str, key: str) -> None:
         async with self._lock:  # the last event tells the final state
-            if key:
-                await asyncio.to_thread(self._store.set, provider, key)
-            else:
-                await asyncio.to_thread(self._store.delete, provider)
-            self.verdicts.pop(provider, None)
+            forgotten = self.verdicts.pop(provider, None)
             await self._save()
+            try:
+                if key:
+                    await asyncio.to_thread(self._store.set, provider, key)
+                else:
+                    await asyncio.to_thread(self._store.delete, provider)
+            except Exception:
+                if forgotten is not None:
+                    self._broadcast(await self._state())
+                raise
             self._broadcast(await self._state(changed=provider))
 
     async def check_stt(self, provider: str) -> str | None:
@@ -137,16 +152,13 @@ class KeysController:
 
     async def checked(self, provider: str, key: str, ok: bool) -> None:
         """The answer to a check of `key`. Returns when the clients know it."""
-        await self._note(provider, key, ok, renew=True)
+        await self._work.run(self._note(provider, key, ok, renew=True))
 
     def used(self, provider: str, key: str, ok: bool) -> None:
         """`key` has worked, or was refused, in real use. Called for every request:
         costs nothing unless that is news."""
-        if self._is_known(provider, ok):
-            return
-        task = asyncio.create_task(self._note(provider, key, ok, renew=False))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        if not self._is_known(provider, ok):
+            self._work.start(self._note(provider, key, ok, renew=False))
 
     def _is_known(self, provider: str, ok: bool) -> bool:
         old = self.verdicts.get(provider)
@@ -168,10 +180,13 @@ class KeysController:
         log.info("%s key: %s", provider, "works" if ok else "refused")
 
     async def _save(self) -> None:
-        """Without the file the verdicts are known until the engine stops."""
+        """Without the file the verdicts are known until the engine stops. Any later
+        write brings the file up to date, the last chance is `aclose`."""
+        self._unsaved = False
         try:
             await self._save_verdicts()
         except Exception as e:  # its text may have the path, and that the user's name
+            self._unsaved = True
             reason = e.strerror if isinstance(e, OSError) else ""
             log.warning(
                 "cannot save what is known about the keys: %s: %s",
@@ -181,10 +196,12 @@ class KeysController:
 
     async def aclose(self) -> None:
         """Wait a moment for what was learned last. Safe to call again."""
-        tasks = list(self._tasks)
-        if not tasks:
-            return
-        _, late = await asyncio.wait(tasks, timeout=CLOSE_TIMEOUT_S)
-        for task in late:
-            task.cancel()
-        await asyncio.gather(*late, return_exceptions=True)
+        if not self._closing:
+            self._closing = True
+            self._work.start(self._save_again())
+        await self._work.aclose(CLOSE_TIMEOUT_S)
+
+    async def _save_again(self) -> None:
+        async with self._lock:  # after the changes under way
+            if self._unsaved:
+                await self._save()

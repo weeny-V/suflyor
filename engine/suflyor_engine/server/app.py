@@ -57,6 +57,7 @@ from suflyor_engine.server.events import (
     make_error,
     validation_debug,
 )
+from suflyor_engine.server.finishing import Finishing
 from suflyor_engine.server.key_watch import SttConnector, WatchedLlm, watched_connect
 from suflyor_engine.server.keys import (
     CHECK_TIMEOUT_S,
@@ -103,6 +104,7 @@ SHUTDOWN_BUDGET_S = 1.9
 # streams close in ~1.0 s + close timeout, leaving margin below the 2 s kill
 SHUTDOWN_FINISH_S = 1.0
 MIN_FLUSH_S = 0.1
+WRITE_FINISH_S = 0.5  # for the settings file
 CLIENT_CLOSE_TIMEOUT_S = 0.1  # for a client to answer the closing of its connection
 # a file of a profile comes as one message: 20 MB in base64
 MAX_MESSAGE_BYTES = 30 * 1024 * 1024
@@ -209,6 +211,7 @@ class EngineServer(AudioSink):
         self._settings_store = settings_store
         self._settings = Settings()  # loaded in serve()
         self._settings_lock = asyncio.Lock()
+        self._settings_writes = Finishing()
         self._connectors = dict(connectors)
         self._clock = clock
         self._send_timeout_s = send_timeout_s
@@ -457,6 +460,9 @@ class EngineServer(AudioSink):
     async def _change_settings(self, **wanted: Any) -> dict[str, Any]:
         """Save and apply. Returns what is different now. Raises SettingsNotSaved, and
         _UnusableModel."""
+        return await self._settings_writes.run(self._write_settings(wanted))
+
+    async def _write_settings(self, wanted: dict[str, Any]) -> dict[str, Any]:
         async with self._settings_lock:  # compare with what a change before this leaves
             # the verdicts as they are now: a save of them may be waiting for the lock
             new = replace(
@@ -479,6 +485,9 @@ class EngineServer(AudioSink):
             return changes
 
     async def _save_key_verdicts(self) -> None:
+        await self._settings_writes.run(self._write_key_verdicts())
+
+    async def _write_key_verdicts(self) -> None:
         async with self._settings_lock:
             verdicts = dict(self._keys.verdicts)
             await asyncio.to_thread(self._settings_store.save_key_verdicts, verdicts)
@@ -547,7 +556,7 @@ class EngineServer(AudioSink):
             except Exception:
                 log.exception("could not stop listening")
             await asyncio.gather(self.answers.aclose(), self._profiles.aclose())
-            await self._keys.aclose()
+            await self._finish_writes()
 
     async def shutdown(self, flush_s: float = SHUTDOWN_FLUSH_S) -> None:
         """Before closing: drop the answers, close the speech streams, finish changes of
@@ -564,7 +573,7 @@ class EngineServer(AudioSink):
             self._stop_transcripts(SHUTDOWN_FINISH_S),
             self._service.stop(),
             self._profiles.aclose(),
-            self._keys.aclose(),
+            self._finish_writes(),
             return_exceptions=True,
         )
         for result in results:
@@ -574,6 +583,10 @@ class EngineServer(AudioSink):
                 raise result
         left = SHUTDOWN_BUDGET_S - (time.monotonic() - started)
         await flush(self._clients, min(flush_s, max(MIN_FLUSH_S, left)))
+
+    async def _finish_writes(self) -> None:
+        await self._keys.aclose()  # it writes to the settings file
+        await self._settings_writes.aclose(WRITE_FINISH_S)
 
     async def _tick_loop(self) -> None:
         while True:

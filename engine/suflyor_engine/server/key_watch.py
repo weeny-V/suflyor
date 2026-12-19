@@ -2,6 +2,9 @@
 
 The wrappers change nothing in what passes through them. Only two outcomes count: the
 provider has accepted the key, or has refused it as a key (the kind "bad_key").
+
+A key is accepted once for a session or an answer, when it begins. What comes later in
+it proves nothing new: the key may have been revoked or replaced meanwhile.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ Used = Callable[[str, str, bool], None]  # provider, key, whether it works
 Checked = Callable[[str, str, bool], Awaitable[None]]
 
 # These may refuse the key in the first message after the connection has opened:
-# only an event proves that it works.
+# only the first event proves that it works.
 REFUSE_AFTER_OPENING = frozenset({"soniox"})
 
 
@@ -45,17 +48,21 @@ def watched_connect(provider: str, connect: SttConnect, used: Used) -> SttConnec
             if e.kind == "bad_key":
                 used(provider, key, False)
             raise
-        if provider not in REFUSE_AFTER_OPENING:
+        proven = provider not in REFUSE_AFTER_OPENING
+        if proven:
             used(provider, key, True)
-        return _WatchedStream(stream, lambda ok: used(provider, key, ok))
+        return _WatchedStream(stream, lambda ok: used(provider, key, ok), proven)
 
     return watched
 
 
 class _WatchedStream:
-    def __init__(self, stream: SttStream, used: Callable[[bool], None]) -> None:
+    def __init__(
+        self, stream: SttStream, used: Callable[[bool], None], proven: bool
+    ) -> None:
         self._stream = stream
         self._used = used
+        self._proven = proven  # it has been told that the key works
 
     async def send(self, pcm: bytes) -> None:
         await self._stream.send(pcm)
@@ -63,7 +70,9 @@ class _WatchedStream:
     async def events(self) -> AsyncIterator[SttUpdate | SttEndpoint]:
         try:
             async for event in self._stream.events():
-                self._used(True)
+                if not self._proven:
+                    self._proven = True
+                    self._used(True)
                 yield event
         except SttError as e:
             if e.kind == "bad_key":
@@ -91,10 +100,13 @@ class WatchedLlm:
     async def answer(
         self, key: str, model: LlmModel, prompt: Prompt
     ) -> AsyncGenerator[str | LlmUsage, None]:
+        proven = False
         try:
             async with aclosing(self._llm.answer(key, model, prompt)) as reply:
                 async for piece in reply:
-                    self._used(CLAUDE, key, True)
+                    if not proven:
+                        proven = True
+                        self._used(CLAUDE, key, True)
                     yield piece
         except LlmError as e:
             self._failed(key, e)
