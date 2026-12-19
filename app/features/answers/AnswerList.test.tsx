@@ -23,15 +23,15 @@ const done = (id: number, sources: AnswerSource[] = []): Event => ({ type: "answ
 const answer = (id: number): Event[] => [started(id), delta(id, "body", `Ответ ${id}`), done(id)];
 
 const header = (id: number) => screen.getByRole("button", { name: new RegExp(`«Вопрос ${id}\\?»`) });
-const isOpen = (id: number) => {
+const isOpen = (id: number, written = true) => {
   const open = header(id).getAttribute("aria-expanded") === "true";
-  expect(screen.queryByText(`Ответ ${id}`) !== null).toBe(open);
+  if (written) expect(screen.queryByText(`Ответ ${id}`) !== null).toBe(open);
   return open;
 };
+const list = () => screen.getByRole("region", { name: "Ответы" });
 const scrollTo = (top: number) => {
-  const list = screen.getByRole("region", { name: "Ответы" });
-  list.scrollTop = top;
-  fireEvent.scroll(list);
+  list().scrollTop = top;
+  fireEvent.scroll(list());
 };
 
 describe("AnswerList: which cards are open", () => {
@@ -64,16 +64,30 @@ describe("AnswerList: which cards are open", () => {
     expect([isOpen(3), isOpen(2), isOpen(1)]).toEqual([true, false, true]);
   });
 
-  test("a card being read below the top stays open until the user is back at the top", () => {
+  test("a new answer is in view at once, also when the user has scrolled down", () => {
     render(<AnswerList />);
     apply(...answer(1), ...answer(2));
     scrollTo(120);
-    apply(...answer(3), ...answer(4));
-    expect([isOpen(4), isOpen(3), isOpen(2), isOpen(1)]).toEqual([true, true, true, false]);
-    scrollTo(60);
-    expect(isOpen(2)).toBe(true);
-    scrollTo(0);
-    expect([isOpen(4), isOpen(3), isOpen(2), isOpen(1)]).toEqual([true, false, false, false]);
+    apply(started(3));
+    expect(list().scrollTop).toBe(0);
+    expect([isOpen(3, false), isOpen(2), isOpen(1)]).toEqual([true, false, false]);
+  });
+
+  test("text that comes to the answer being read does not move it", () => {
+    render(<AnswerList />);
+    apply(started(1), delta(1, "bullets", "Пункт"));
+    scrollTo(120);
+    apply(delta(1, "body", "Ответ 1"), done(1));
+    expect(list().scrollTop).toBe(120);
+    expect(isOpen(1)).toBe(true);
+  });
+
+  test("an answer that replaces the newest one is in view at once", () => {
+    render(<AnswerList />);
+    apply(...answer(1));
+    scrollTo(120);
+    apply(started(2, "ru", 1));
+    expect(list().scrollTop).toBe(0);
   });
 
   test("after a reconnect the cards opened by the user are still open, without duplicates", () => {

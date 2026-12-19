@@ -1,27 +1,22 @@
-import { memo, useState } from "react";
+import { memo, useLayoutEffect, useRef } from "react";
 import { strings } from "../../ui/strings";
 import { useEngine, type AnswerView } from "../engine/store";
 import { AnswerCard } from "./AnswerCard";
 import "./answers.css";
 
-/** The newest card is open, the older ones are closed. While the user has scrolled away
- * from the top, nothing closes: the cards that were open then, and those that came since,
- * stay open until the top is reached again. The browser keeps the text in place when
- * something is added above it (scroll anchoring; it works only below the very top). */
+/** The newest card is open, the older ones are closed. A new answer is in view at once, also
+ * when the user has scrolled down: in a call the question just asked is the one that counts.
+ * Text that comes to a card moves nothing. */
 function Cards({ answers }: { answers: AnswerView[] }) {
-  /** The newest card at the moment the user left the top; null at the top. */
-  const [awayFrom, setAwayFrom] = useState<number | null>(null);
+  const list = useRef<HTMLElement>(null);
+  const newest = answers[0].id;
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [newest]);
   return (
-    <section
-      className="answers"
-      aria-label={strings.answersLabel}
-      onScroll={(e) => {
-        const away = e.currentTarget.scrollTop > 0;
-        setAwayFrom((from) => (away ? (from ?? answers[0].id) : null));
-      }}
-    >
+    <section ref={list} className="answers" aria-label={strings.answersLabel}>
       {answers.map((a, i) => (
-        <AnswerCard key={a.id} answer={a} autoOpen={i === 0 || (awayFrom !== null && a.id >= awayFrom)} />
+        <AnswerCard key={a.id} answer={a} autoOpen={i === 0} />
       ))}
     </section>
   );
