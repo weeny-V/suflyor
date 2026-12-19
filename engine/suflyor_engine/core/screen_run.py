@@ -62,7 +62,7 @@ from suflyor_engine.core.llm_types import (
 )
 from suflyor_engine.core.profile import ActiveProfile
 from suflyor_engine.core.screen_check import read_verdict
-from suflyor_engine.core.screen_format import ScreenParser, ScreenPart
+from suflyor_engine.core.screen_format import ResultFirst, ScreenParser, ScreenPart
 from suflyor_engine.core.screen_prompt import (
     build_check_prompt,
     build_solve_prompt,
@@ -296,7 +296,8 @@ class ScreenRun(CardRun):
         self, llm: LlmClient, key: str, image: ImagePart, context: Sequence[Utterance]
     ) -> None:
         prompt = build_solve_prompt(self._active, image, context, self._start)
-        parser = ScreenParser()
+        parser, order = ScreenParser(), ResultFirst()
+        whole = False
         self._sent_at = self._clock()
         try:
             async with aclosing(
@@ -306,9 +307,13 @@ class ScreenRun(CardRun):
                     if isinstance(item, LlmUsage):
                         self._usage = item
                     else:
-                        self._parse(parser, item)
-        finally:  # of a solution that was cut, also what the parser has held back
-            origins = self._finish(parser)
+                        for part, text in order.take(parser.feed(item)):
+                            self._add(part, text)
+            whole = True
+        finally:  # of a solution that was cut, also what has been held back
+            pieces, origins = parser.finish()
+            for part, text in [*order.take(pieces), *order.finish(whole)]:
+                self._add(part, text)
         if not self._parts:
             raise LlmError("failed", "the solution has no text")
         self._sources = self._named(origins)

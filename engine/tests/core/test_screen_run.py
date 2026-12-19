@@ -128,6 +128,36 @@ async def test_picture_then_start_then_solution() -> None:
     assert card.last_event == ("done", 7, (("general", None),))
 
 
+STEPS = "- первый вызов: [1]\n- третий: [1, 3]\n"
+
+
+async def test_steps_written_first_are_shown_below_the_whole_result() -> None:
+    """The result must not push down what is being read."""
+    reply = [STEPS, "= 1 — B\n", "= 2 — А\n", "---\n", "Так."]
+    card = Card(["?"], reply)
+    await card.finish()
+    parts = [e[2] for e in card.sink.events if e[0] == "delta"]
+    assert list(dict.fromkeys(parts)) == ["result", "bullets", "body"]
+    assert parts.index("bullets") > max(
+        i for i, part in enumerate(parts) if part == "result"
+    )
+    assert card.text("result") == "1 — B\n2 — А"
+    assert card.text("bullets") == "первый вызов: [1]\nтретий: [1, 3]"
+
+
+async def test_steps_without_a_result_are_shown_at_the_end() -> None:
+    card = Card(["?"], [STEPS])
+    await card.finish()
+    assert card.text("bullets").startswith("первый")
+
+
+async def test_a_solution_cut_in_its_steps_is_asked_for_again() -> None:
+    card = Card(["?"], [STEPS, LlmError("network")], [SOLUTION])
+    await card.finish(5)
+    assert card.text("bullets") == "**энергия**"
+    assert card.last_event[0] == "done"
+
+
 async def test_start_is_quick_and_the_solution_thorough_with_the_same_model() -> None:
     card = Card([START], [SOLUTION], active=profile("cv.pdf"))
     await card.finish()

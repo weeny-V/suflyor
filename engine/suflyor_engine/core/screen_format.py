@@ -1,7 +1,8 @@
 """Streaming parser of the solution of a task on the screen. No external dependencies.
 
-The solution should be: "= result", step lines ("- text"), a fenced code block if the
-task is about code, a line "---", the spoken text, a line "@@ ...". The model may
+The solution should be: step lines ("- text"), "= result", a fenced code block if the
+task is about code, a line "---", the spoken text, a line "@@ ...". The steps come first
+because a result written before them is often wrong; `ResultFirst` turns them round. The model may
 deviate, so this parser takes out what a voice answer does not have and leaves the rest
 to AnswerParser, whose rules for steps, "---" and spoken text hold here too:
 - A line that starts with "=" (but not "==" or "=>") before "---" is the result. Another
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import io
 import re
+from collections.abc import Iterable
 from typing import Literal
 
 from suflyor_engine.core.answer_format import AnswerOrigin, AnswerParser, read_sources
@@ -51,6 +53,38 @@ _LANGUAGE_WITH_ATTRIBUTES = re.compile(
     (?:\s+(?:v?\d+(?:\.\w+)*|[\w-]+=(?:"[^"]*"|'[^']*'|[^\s"']+)))+""",
     re.IGNORECASE | re.VERBOSE,
 )
+
+
+class ResultFirst:
+    """Holds the steps back until the result is whole: on the card they stand below it,
+    and what the user reads must not be pushed down."""
+
+    def __init__(self) -> None:
+        self._steps = ""
+        self._open = False  # nothing is held back any more
+        self._has_result = False
+
+    def take(self, pieces: Iterable[ScreenPiece]) -> list[ScreenPiece]:
+        out: list[ScreenPiece] = []
+        for part, text in pieces:
+            if part == "bullets" and not self._open:
+                self._steps += text
+                continue
+            if part == "result":
+                self._has_result = True
+            else:
+                out += self._release()
+            out.append((part, text))
+        return out
+
+    def finish(self, whole: bool) -> list[ScreenPiece]:
+        """Steps of a reply that was cut before its result are dropped."""
+        return self._release() if whole or self._has_result else []
+
+    def _release(self) -> list[ScreenPiece]:
+        self._open = True
+        steps, self._steps = self._steps, ""
+        return [("bullets", steps)] if steps else []
 
 
 class ScreenParser:

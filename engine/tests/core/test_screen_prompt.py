@@ -180,13 +180,13 @@ def test_which_of_several_tasks_is_taken(system):
 def test_all_questions_of_a_test_are_answered():
     assert "all of them" in lines_with(SOLVE_SYSTEM, "several tasks")
     for system in (START_SYSTEM, SOLVE_SYSTEM, CHECK_SYSTEM):
-        assert 'one "=" line for each' in lines_with(system, "With several questions")
+        assert 'one "=" line for each' in lines_with(system, "With several questions:")
 
 
 def test_a_test_gets_no_long_explanation():
     assert "ONE short sentence" in SOLVE_SYSTEM
     for system in (START_SYSTEM, SOLVE_SYSTEM):
-        assert "Never say what kind of task it is" in system
+        assert "never say what kind of task it is" in system.lower()
 
 
 def form_after(system: str, words: str) -> str:
@@ -195,7 +195,10 @@ def form_after(system: str, words: str) -> str:
 
 @pytest.mark.parametrize(
     ("system", "words"),
-    [(START_SYSTEM, "at a glance. Reply exactly:"), (CHECK_SYSTEM, "reply exactly:")],
+    [
+        (START_SYSTEM, "at a glance. Reply exactly:"),
+        (CHECK_SYSTEM, "For example:\n===\n"),
+    ],
 )
 def test_the_parser_reads_a_short_answer(system, words):
     parser = ScreenParser()
@@ -215,5 +218,5 @@ def test_the_parser_reads_the_form_that_is_asked_for():
     pieces = parser.feed(form)
     tail, sources = parser.finish()
     parts = [part for part, _ in pieces + tail]
-    assert parts == ["result", "bullets", "code", "body"]
+    assert parts == ["bullets", "result", "code", "body"]
     assert sources == (("general", None),)
