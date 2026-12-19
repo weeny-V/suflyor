@@ -436,7 +436,7 @@ def test_lenient_addressee():
 
 
 def test_fixture_cases_are_all_understood():
-    """The script reads the real cases file as it is (92 cases, two tagged hard)."""
+    """The script reads the real cases file as it is (110 cases, two tagged hard)."""
     cases = eval_detector.load_cases(FIXTURE_CASES)
     assert len(cases) == 110
     assert sum(c.hard for c in cases) == 2

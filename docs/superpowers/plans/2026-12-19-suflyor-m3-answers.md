@@ -128,7 +128,7 @@
 | `SETTINGS_SAVE_FAILED` | Не удалось сохранить настройки. Проверь место на диске; подробности — в логе. |
 | `KEY_SAVE_FAILED` | Не удалось сохранить или удалить ключ в Windows. Попробуй ещё раз; подробности — в логе. |
 
-Пометки под расшифровкой (`question.skipped`): `not_question` → «Не похоже на вопрос. Ответить всё равно — Ctrl+Shift+A»; `other_person` с именем → «Вопрос адресован другому: {addressee} (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A», без имени → «Вопрос адресован не тебе (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A»; `check_failed` → «Не удалось понять, вопрос ли это. Ответить — Ctrl+Shift+A». Пока ответы заблокированы (`answers.state`), пометок нет: причину показывает строка состояния.
+Пометки под расшифровкой (`question.skipped`): `not_question` → «Не похоже на вопрос. Ответить всё равно — Ctrl+Shift+A»; `other_person` с именем → «Вопрос адресован другому: {addressee} (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A», без имени → «Вопрос адресован не тебе (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A»; `check_failed` → «Не удалось понять, вопрос ли это. Ответить — Ctrl+Shift+A». Пока ответы заблокированы (`answers.state`), пометок нет: причину показывает строка состояния. После приёмки: в профиле «Только мне» для `not_question` — `skipNoteOnlyMe`.
 
 ## Файлы
 
@@ -254,7 +254,7 @@ Rules:
 
 `stable`: `<document index="N" name="…">…</document>` на каждый файл без `problem` (имя экранируется; картинки — между открывающим и закрывающим текстом), затем `<note>…</note>`, если заметка не пуста. `volatile`: `<conversation>` — последние 12 реплик до вопроса, строками `them: …` / `me: …`, затем `<question>`. Теги внутри текста реплик и файлов экранируются (`<` → `&lt;`).
 
-Разбор: строки с `- ` до `---` → `bullets`; после → `body`; строка `@@ …` → источник, на экран не идёт. Кусок, который ещё может оказаться началом `---` или `@@`, придерживается до следующего.
+Разбор: строки с `- ` до `---` (или `- ---`, так иногда пишет Haiku) → `bullets`; после → `body`; строка `@@ …` → источник, на экран не идёт. Кусок, который ещё может оказаться началом `---` или `@@`, придерживается до следующего.
 
 - [ ] **Step 1: Тесты формата** — `test_bullets_then_body_then_file_source` (в конце `(("file", 1), ("file", 3))`); `test_same_result_for_any_chunking` (по одному символу = целиком); `test_markers_split_across_chunks_never_leak`; `test_text_without_markers_is_body` (нет ни пунктов, ни `---`, ни `@@` → весь текст в `body`, источников нет); `test_bullets_without_separator_then_text` (первая строка без `- ` после пунктов начинает `body`); `test_unknown_source_is_dropped` (`@@ 1,abc` → только 1); `test_dashes_inside_body_are_kept`; `test_text_after_source_line_is_dropped`.
 - [ ] **Step 2: Тесты промпта и профиля** — `test_documents_are_numbered_and_names_escaped`; `test_stable_is_identical_between_questions`; `test_no_profile_has_empty_stable`; `test_problem_files_are_skipped_but_numbering_is_dense`; `test_note_is_in_stable`; `test_me_utterances_are_labelled`; `test_speech_cannot_close_the_question_tag`; `test_token_estimate_cyrillic_vs_latin` (700 латинских → 200, 400 русских → 200); `test_image_tokens` (1109×1568 → 2240).
