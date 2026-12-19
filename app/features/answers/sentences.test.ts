@@ -51,16 +51,29 @@ test.each([
   expect(splitSentences(line)).toEqual(parts),
 );
 
+test.each([
+  ["Пишешь `x > 0 ? 1 : 0`, и всё. Дальше.", ["Пишешь `x > 0 ? 1 : 0`, и всё.", "Дальше."]],
+  ['Пиши `print("Готово. Дальше")`. Потом запусти.', ['Пиши `print("Готово. Дальше")`.', "Потом запусти."]],
+  ["Это `**kwargs`. Он собирает аргументы.", ["Это `**kwargs`.", "Он собирает аргументы."]],
+  ["Считаем `2 ** 10`. Это 1024.", ["Считаем `2 ** 10`.", "Это 1024."]],
+  ["Есть два метода. `append` добавляет.", ["Есть два метода.", "`append` добавляет."]],
+  ["Есть два. **`append`** добавляет.", ["Есть два.", "**`append`** добавляет."]],
+  ["Вызови `f()!` Потом жди.", ["Вызови `f()!`", "Потом жди."]],
+  ["Бери список, напр. `items`. Це об`єкт. Він один.", ["Бери список, напр. `items`.", "Це об`єкт.", "Він один."]],
+])("code is one piece and may start or end a sentence: %s", (line, parts) =>
+  expect(splitSentences(line)).toEqual(parts),
+);
+
 test("text that arrives later never changes the sentences before the last one", () => {
   const full =
     "Процесс — это программа. У неё своя память. **Потоки** легче, т. е. дешевле. Вот так. " +
     "Занимает ок. 100 мс. Это мало. Wait 5 sec. Then retry. " +
-    "Итого 2**10 = 1024. Пиши `a. B = **kw` так. **Важно. Очень** важно. Да.";
+    "Итого 2**10 = 1024. Пиши `a. B = **kw` так. **Важно. Очень** важно. Да. `append` добавляет.";
   let before: string[] = [];
   for (let n = 1; n <= full.length; n++) {
     const now = splitSentences(full.slice(0, n));
     expect(now.slice(0, before.length - 1)).toEqual(before.slice(0, -1));
     before = now;
   }
-  expect(before).toHaveLength(12);
+  expect(before).toHaveLength(13);
 });

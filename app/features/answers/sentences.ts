@@ -1,8 +1,9 @@
 import { hasOpenMark } from "../../ui/BoldText";
 
 /** The end of a sentence, the spaces, and what a new one starts with: an uppercase letter, a
- * digit, an opening quote or bracket. The stars are the markers of bold text. */
-const BREAK = /([.!?…]+)[»”"')\]*]*(\s+)(?=\*{0,3}[\p{Lu}\p{N}«“„"'([])/gu;
+ * digit, an opening quote or bracket, or code, whatever is in it. The stars and the backticks are
+ * the markers of bold text and code. */
+const BREAK = /([.!?…]+)[»”"')\]*`]*(\s+)(?=\*{0,3}(?:[\p{Lu}\p{N}«“„"'([]|`\S))/gu;
 /** What stands before a single dot that does not end a sentence. */
 const NOT_AN_END = [
   /(?:^|[^\p{L}\p{N}])\p{L}$/u, // an initial, a part of «т. е.» or "e.g."
@@ -22,7 +23,7 @@ function isAbbreviation(before: string, after: string): boolean {
 
 /** One line of an answer as sentences. A doubtful dot does not split: a sentence that is too long
  * is easier to read aloud than one broken in two. Only the text before a break and the first
- * character after it count, so text that arrives later changes only the last sentence. */
+ * characters after it count, so text that arrives later changes only the last sentence. */
 export function splitSentences(line: string): string[] {
   const sentences: string[] = [];
   let start = 0;
