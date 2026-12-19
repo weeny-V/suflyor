@@ -40,15 +40,27 @@ test.each([
   expect(splitSentences(line)).toEqual(parts),
 );
 
+test.each([
+  ["Это 2**10 = 1024. Потом ещё. И всё.", ["Это 2**10 = 1024.", "Потом ещё.", "И всё."]],
+  ["**O(2**n). Это** много. Да.", ["**O(2**n). Это** много.", "Да."]],
+  ["Бери **SELECT ***. Потом ещё.", ["Бери **SELECT ***.", "Потом ещё."]],
+  ["Пиши `a.b. C = **kw` так. Потом ещё.", ["Пиши `a.b. C = **kw` так.", "Потом ещё."]],
+  ["Це об`єкт. Потім ще.", ["Це об`єкт.", "Потім ще."]],
+  ["Это **важно. Очень", ["Это **важно. Очень"]],
+])("a power is not an open mark, a bold part and code are not cut: %s", (line, parts) =>
+  expect(splitSentences(line)).toEqual(parts),
+);
+
 test("text that arrives later never changes the sentences before the last one", () => {
   const full =
     "Процесс — это программа. У неё своя память. **Потоки** легче, т. е. дешевле. Вот так. " +
-    "Занимает ок. 100 мс. Это мало. Wait 5 sec. Then retry.";
+    "Занимает ок. 100 мс. Это мало. Wait 5 sec. Then retry. " +
+    "Итого 2**10 = 1024. Пиши `a. B = **kw` так. **Важно. Очень** важно. Да.";
   let before: string[] = [];
   for (let n = 1; n <= full.length; n++) {
     const now = splitSentences(full.slice(0, n));
     expect(now.slice(0, before.length - 1)).toEqual(before.slice(0, -1));
     before = now;
   }
-  expect(before).toHaveLength(8);
+  expect(before).toHaveLength(12);
 });

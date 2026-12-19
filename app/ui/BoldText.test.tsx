@@ -1,6 +1,6 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
-import { BoldText } from "./BoldText";
+import { BoldText, hasOpenMark } from "./BoldText";
 
 afterEach(cleanup);
 
@@ -154,6 +154,19 @@ describe("BoldText", () => {
       expect(whole.bold.join("|").startsWith(part.bold.join("|")), `bold: ${part.bold}`).toBe(true);
     }
   });
+
+  test.each([
+    ["2**10 = 1024.", false],
+    ["**важно.", true],
+    ["**важно.**", false],
+    ["**O(2**n)", true],
+    ["**O(2**n)**", false],
+    ["код `a.", true],
+    ["код `a. **b`", false],
+    ["об`єкт", false],
+    ["слово **", true],
+    ["", false],
+  ])("a part that is still open at the end: %s", (text, open) => expect(hasOpenMark(text)).toBe(open));
 
   test("everything else is plain text", () => {
     const { text, container } = show("<b>a</b> <img src=x onerror=alert(1)> # _x_ 2 * 3 &amp;");

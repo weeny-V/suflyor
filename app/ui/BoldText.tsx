@@ -23,7 +23,8 @@ const PUNCTUATION_END = /[:;!?.,…»”]$/;
 /** A backtick after this is an apostrophe or a prime: об`єкт, f(x)` */
 const IN_WORD = /[\p{L}\p{N})\]]$/u;
 
-function parse(text: string, unfinished: boolean): ReactNode[] {
+/** `open`: a bold part or code goes on to the very end of the text. */
+function parse(text: string, unfinished: boolean): { nodes: ReactNode[]; open: boolean } {
   const out: ReactNode[] = [];
   let plain = "";
   let bold = "";
@@ -65,10 +66,10 @@ function parse(text: string, unfinished: boolean): ReactNode[] {
       if (after || !unfinished) put(piece); // else it may be half of a mark
     } else if (!opened) {
       if (!BEFORE_WORD.test(before) || NOT_WORD.test(after)) put(piece);
-      else if (after) {
+      else {
         flush();
         opened = size;
-      } // else a mark with nothing to mark yet
+      }
     } else if (closes(size, before, after)) {
       if (size === opened + 1) put("*"); // "**SELECT ***": this star is text
       flush();
@@ -76,8 +77,15 @@ function parse(text: string, unfinished: boolean): ReactNode[] {
       put(piece);
     } // else "****": the end of one part and the start of the next
   }
+  const open = opened > 0 || ticks > 0;
   flush();
-  return out;
+  return { nodes: out, open };
+}
+
+/** Whether a bold part or code is still open at the end of this text: a cut here would leave its
+ * second half without the mark. */
+export function hasOpenMark(text: string): boolean {
+  return parse(text, false).open;
 }
 
 /** Text with **bold** parts and `code`. Nothing else is markup: the rest, HTML included, is
@@ -90,5 +98,5 @@ function parse(text: string, unfinished: boolean): ReactNode[] {
  * text will follow, so a lone star at the very end may be half of a mark and waits for the next
  * piece. */
 export const BoldText = memo(function BoldText({ text, unfinished = false }: { text: string; unfinished?: boolean }) {
-  return parse(text, unfinished);
+  return parse(text, unfinished).nodes;
 });
