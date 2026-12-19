@@ -23,6 +23,8 @@ from suflyor_engine.core.llm_types import ImagePart
 from suflyor_engine.core.screen_types import ScreenError, ScreenRect
 
 RECT = ScreenRect(10, 20, 64, 48)
+# Claude takes 10 MB of base64 per image: 7.5 MB of raw bytes
+MAX_RAW_BYTES = 7_500_000
 
 
 def tokens(w: int, h: int) -> int:
@@ -84,7 +86,7 @@ async def test_heavy_picture_becomes_jpeg() -> None:
     noise = Image.frombytes("RGB", (2000, 1500), os.urandom(2000 * 1500 * 3))
     part = await PillowGrabber(lambda r: noise).grab(ScreenRect(0, 0, 2000, 1500))
     assert part.media_type == "image/jpeg"
-    assert len(part.data) < MAX_PNG_BYTES * 2
+    assert len(part.data) <= MAX_RAW_BYTES
     with Image.open(io.BytesIO(part.data)) as out:
         assert out.format == "JPEG"
 
@@ -173,3 +175,40 @@ async def test_fake_grabber_records_and_fails_on_demand() -> None:
     assert ok.rects == [RECT]
     with pytest.raises(ScreenError):
         await FakeGrabber(ScreenError("SCREEN_BLACK")).grab(RECT)
+
+
+async def test_worst_case_noise_at_the_largest_size_fits_claudes_limit() -> None:
+    # the largest size fit_size allows, incompressible: JPEG q92 stays near 3.6 MB,
+    # so no second, lower-quality step is needed
+    w, h = fit_size(9000, 9000)
+    noise = Image.frombytes("RGB", (w, h), os.urandom(w * h * 3))
+    part = await PillowGrabber(lambda r: noise).grab(ScreenRect(0, 0, 9000, 9000))
+    assert len(part.data) <= MAX_RAW_BYTES
+
+
+async def test_failure_after_the_grab_becomes_screen_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def save(self: Image.Image, *args: object, **kwargs: object) -> None:
+        raise OSError("cannot write C:\\Users\\someone\\secret.png")
+
+    monkeypatch.setattr(Image.Image, "save", save)
+    with pytest.raises(ScreenError) as info:
+        await PillowGrabber(lambda r: colorful((64, 48))).grab(RECT)
+    assert "someone" not in str(info.value)
+    assert info.value.__cause__ is None
+    assert info.value.__suppress_context__
+
+
+async def test_resize_failure_becomes_screen_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resize(self: Image.Image, *args: object, **kwargs: object) -> Image.Image:
+        raise MemoryError("out of memory at C:\\secret")
+
+    monkeypatch.setattr(Image.Image, "resize", resize)
+    with pytest.raises(ScreenError) as info:
+        await PillowGrabber(lambda r: Image.new("RGB", (3840, 2160), (9, 9, 9))).grab(
+            ScreenRect(0, 0, 3840, 2160)
+        )
+    assert "secret" not in str(info.value)

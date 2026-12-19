@@ -34,7 +34,6 @@ _PNG_LEVEL = 3  # compression of the full screen must not take long
 def fit_size(width: int, height: int) -> tuple[int, int]:
     """The size to send: the picture shrunk, never enlarged, to fit both limits."""
     scale = min(1.0, MAX_EDGE / max(width, height))
-    new = (width, height)
     while True:
         new = (max(1, math.floor(width * scale)), max(1, math.floor(height * scale)))
         if max(new) <= MAX_EDGE and image_tokens(*new) <= MAX_TOKENS:
@@ -110,20 +109,20 @@ class PillowGrabber:
         try:
             with self._take(rect) as taken:
                 image = taken.convert("RGB")
+            with image:
+                # all pixels (0, 0, 0): protected content, or a screen that is off
+                if image.getextrema() == ((0, 0), (0, 0), (0, 0)):
+                    log.warning("the screen picture is entirely black")
+                    raise ScreenError("SCREEN_BLACK")
+                size = fit_size(*image.size)
+                if size != image.size:
+                    image = image.resize(size, Image.Resampling.LANCZOS)
+                return _encode(image)
         except ScreenError:
             raise
-        except Exception as e:  # OSError from the OS, or anything a driver raises
+        except Exception as e:  # OS, driver, memory or encoder: nothing of it is shown
             log.warning("cannot take a screen picture: %s", type(e).__name__)
             raise ScreenError("SCREEN_GRAB_FAILED") from None
-        with image:
-            # all pixels (0, 0, 0): protected content, or a screen that is off
-            if image.getextrema() == ((0, 0), (0, 0), (0, 0)):
-                log.warning("the screen picture is entirely black")
-                raise ScreenError("SCREEN_BLACK")
-            size = fit_size(*image.size)
-            if size != image.size:
-                image = image.resize(size, Image.Resampling.LANCZOS)
-            return _encode(image)
 
 
 def _encode(image: Image.Image) -> ImagePart:
