@@ -15,6 +15,7 @@ export default defineConfig({
       input: {
         overlay: resolve(root, "windows/overlay/index.html"),
         main: resolve(root, "windows/main/index.html"),
+        region: resolve(root, "windows/region/index.html"),
       },
     },
   },

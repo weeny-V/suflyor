@@ -4,7 +4,7 @@
 use tauri::{App, AppHandle, Emitter};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
-use crate::windows;
+use crate::{capture, windows};
 
 /// Ctrl+Shift+Space: show/hide the overlay.
 fn toggle_overlay() -> Shortcut {
@@ -37,6 +37,16 @@ fn toggle_listening() -> Shortcut {
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyL)
 }
 
+/// Ctrl+Shift+S: frame a task on the screen with the mouse; once more cancels.
+fn capture_region() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyS)
+}
+
+/// Ctrl+Shift+F: the whole monitor under the mouse.
+fn capture_screen() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyF)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     ToggleOverlay,
@@ -44,6 +54,8 @@ enum Action {
     OpenMain,
     AnswerLast,
     ToggleListening,
+    CaptureRegion,
+    CaptureScreen,
 }
 
 impl Action {
@@ -53,18 +65,24 @@ impl Action {
         match self {
             Self::AnswerLast => Some("answer-last"),
             Self::ToggleListening => Some("toggle-listening"),
-            Self::ToggleOverlay | Self::ToggleTray | Self::OpenMain => None,
+            Self::ToggleOverlay
+            | Self::ToggleTray
+            | Self::OpenMain
+            | Self::CaptureRegion
+            | Self::CaptureScreen => None,
         }
     }
 }
 
-fn bindings() -> [(Shortcut, Action); 5] {
+fn bindings() -> [(Shortcut, Action); 7] {
     [
         (toggle_overlay(), Action::ToggleOverlay),
         (toggle_tray(), Action::ToggleTray),
         (open_main(), Action::OpenMain),
         (answer_last(), Action::AnswerLast),
         (toggle_listening(), Action::ToggleListening),
+        (capture_region(), Action::CaptureRegion),
+        (capture_screen(), Action::CaptureScreen),
     ]
 }
 
@@ -95,6 +113,8 @@ fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
         Action::OpenMain => windows::show_main(app),
         Action::AnswerLast => windows::show_overlay(app),
         Action::ToggleListening => {}
+        Action::CaptureRegion => capture::toggle_region(app),
+        Action::CaptureScreen => capture::capture_screen(app),
     }
     // Only the overlay gets these: the main window has no use for them.
     if let Some(payload) = action.ui_payload() {
@@ -134,7 +154,7 @@ mod tests {
     #[test]
     fn hotkeys_are_distinct() {
         let all = bindings();
-        assert_eq!(all.len(), 5);
+        assert_eq!(all.len(), 7);
         for (i, (a, _)) in all.iter().enumerate() {
             for (b, _) in &all[i + 1..] {
                 assert_ne!(a, b);
@@ -157,6 +177,25 @@ mod tests {
     }
 
     #[test]
+    fn screen_hotkeys_are_ctrl_shift_s_and_f() {
+        let ctrl_shift = Some(Modifiers::CONTROL | Modifiers::SHIFT);
+        let with_alt = Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::ALT);
+        assert_eq!(
+            action_for(&Shortcut::new(ctrl_shift, Code::KeyS)),
+            Some(Action::CaptureRegion)
+        );
+        assert_eq!(
+            action_for(&Shortcut::new(ctrl_shift, Code::KeyF)),
+            Some(Action::CaptureScreen)
+        );
+        // one Alt apart from the tray icon
+        assert_ne!(
+            action_for(&Shortcut::new(with_alt, Code::KeyS)),
+            Some(Action::CaptureRegion)
+        );
+    }
+
+    #[test]
     fn old_hotkeys_keep_their_actions() {
         let ctrl_shift = Some(Modifiers::CONTROL | Modifiers::SHIFT);
         let with_alt = Some(Modifiers::CONTROL | Modifiers::SHIFT | Modifiers::ALT);
@@ -176,8 +215,8 @@ mod tests {
 
     #[test]
     fn the_log_tells_how_many_hotkeys_work() {
-        assert_eq!(registered_line(5), "hotkeys: 5 of 5 registered");
-        assert_eq!(registered_line(3), "hotkeys: 3 of 5 registered");
+        assert_eq!(registered_line(7), "hotkeys: 7 of 7 registered");
+        assert_eq!(registered_line(3), "hotkeys: 3 of 7 registered");
     }
 
     #[test]
@@ -191,12 +230,14 @@ mod tests {
                 "hotkey: OpenMain",
                 "hotkey: AnswerLast",
                 "hotkey: ToggleListening",
+                "hotkey: CaptureRegion",
+                "hotkey: CaptureScreen",
             ]
         );
     }
 
     #[test]
-    fn only_the_two_new_hotkeys_go_to_the_overlay() {
+    fn only_answering_and_listening_go_to_the_overlay_as_hotkeys() {
         assert_eq!(Action::AnswerLast.ui_payload(), Some("answer-last"));
         assert_eq!(
             Action::ToggleListening.ui_payload(),
@@ -205,5 +246,8 @@ mod tests {
         assert_eq!(Action::ToggleOverlay.ui_payload(), None);
         assert_eq!(Action::ToggleTray.ui_payload(), None);
         assert_eq!(Action::OpenMain.ui_payload(), None);
+        // the overlay hears of these by the `capture` event
+        assert_eq!(Action::CaptureRegion.ui_payload(), None);
+        assert_eq!(Action::CaptureScreen.ui_payload(), None);
     }
 }

@@ -329,6 +329,7 @@ export const strings = {
   profileTooBig: "Профиль большой: ответы будут медленнее и дороже",
   profileManyImages: "Сканы и фото сильно замедляют ответы. Лучше PDF или DOCX с текстом.",
   overlayTitle: "Суфлёр — оверлей",
+  regionHint: "Выдели задачу мышкой. Esc — отмена",
   hotkeysTitle: "Горячие клавиши",
   // keep in step with src-tauri/src/hotkeys.rs
   hotkeys: [

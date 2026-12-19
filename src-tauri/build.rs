@@ -6,6 +6,8 @@ const COMMANDS: &[&str] = &[
     "quit_app",
     "open_main_window",
     "set_overlay_size",
+    "finish_region",
+    "cancel_region",
 ];
 
 fn main() {

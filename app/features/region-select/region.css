@@ -1,0 +1,47 @@
+html,
+body {
+  margin: 0;
+  background: transparent;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+}
+/* The cursor is part of a screen share while this window is not: a crosshair over somebody's
+   desktop would show the other side that something is being selected. */
+html,
+body,
+.region,
+.region * {
+  cursor: default !important;
+}
+.region {
+  --dim: rgba(10, 10, 14, 0.45);
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  background: var(--dim);
+}
+/* The frame itself dims everything around it, and what is inside stays clear. */
+.region-dragging {
+  background: transparent;
+}
+.region-frame {
+  position: absolute;
+  pointer-events: none;
+  outline: 2px solid #4ade80;
+  box-shadow: 0 0 0 200vmax var(--dim);
+}
+.region-hint {
+  position: absolute;
+  top: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: rgba(20, 20, 24, 0.9);
+  color: #eee;
+  font-size: 15px;
+  white-space: nowrap;
+  pointer-events: none;
+}

@@ -30,6 +30,26 @@ export async function onHotkey(cb: (action: HotkeyAction) => void): Promise<() =
   return listen<HotkeyAction>("hotkey", (e) => cb(e.payload));
 }
 
+/** A part of the screen, or a whole monitor, in whole physical pixels of the virtual screen:
+ * on a monitor left of or above the primary one x and y are negative. */
+export type CaptureRect = { x: number; y: number; width: number; height: number };
+
+/** The user has picked what to solve (Ctrl+Shift+S, Ctrl+Shift+F); returns an unsubscribe. */
+export async function onCapture(cb: (r: CaptureRect) => void): Promise<() => void> {
+  return listen<CaptureRect>("capture", (e) => cb(e.payload));
+}
+
+/** The region window: the selected rectangle in CSS pixels of the page. The scale goes along
+ * because it is not always the monitor's: the text size set in Windows enlarges a page too. */
+export function finishRegion(r: CaptureRect): Promise<void> {
+  return invoke("finish_region", { rect: r, scale: window.devicePixelRatio });
+}
+
+/** The region window: the user has changed their mind. */
+export function cancelRegion(): Promise<void> {
+  return invoke("cancel_region");
+}
+
 /** An unsubscribe that can be called before the subscription is in place. */
 function later(subscription: Promise<() => void>): () => void {
   let stopped = false;
@@ -50,6 +70,11 @@ function later(subscription: Promise<() => void>): () => void {
 /** Subscribes to `engine://status`; returns a synchronous unsubscribe. */
 export function onEngineStatus(cb: (s: EngineStatus) => void): () => void {
   return later(listen<EngineStatus>("engine://status", (e) => cb(e.payload)));
+}
+
+/** The region window is about to be shown for a new selection. */
+export function onRegionStart(cb: () => void): () => void {
+  return later(listen("region-start", () => cb()));
 }
 
 /** The user has closed the main window; the shell only hides it, and the page goes on. */
