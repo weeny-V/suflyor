@@ -22,7 +22,7 @@ const active = (box: HTMLElement) =>
 
 test("shows the chosen option and its hint, the list is closed", () => {
   const { box } = setup();
-  expect(box.textContent).toContain("Бета");
+  expect(screen.getByRole("combobox", { name: "Модель Бета" })).toBe(box);
   expect(screen.getByText("вторая")).toBeTruthy();
   expect(box.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("listbox")).toBeNull();

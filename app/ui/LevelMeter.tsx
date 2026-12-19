@@ -1,4 +1,5 @@
 import { strings } from "./strings";
+import "./ui.css";
 
 export function levelFraction(db: number): number {
   return Math.min(1, Math.max(0, (db + 60) / 60));

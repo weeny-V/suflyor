@@ -18,6 +18,16 @@ body {
   font-size: 25px;
   line-height: 31px;
 }
+.app h2:has(+ .hint) {
+  margin-bottom: 4px;
+}
+/* a step that has just opened begins here: a mark for the keyboard, and not a ring, which
+   would look like a button */
+.app h2:focus-visible {
+  outline: none;
+  text-decoration: underline 2.5px var(--act);
+  text-underline-offset: 6px;
+}
 .app h3 {
   margin-bottom: 6px;
   font-size: 17px;
@@ -100,6 +110,8 @@ main {
 }
 .page .error {
   color: var(--bad);
+  font-size: 14px;
+  line-height: 20px;
 }
 .page .warning {
   color: var(--warn);

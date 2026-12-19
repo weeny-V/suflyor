@@ -44,20 +44,22 @@ export function SoundStep({ send, last, onNext }: { send: Send; last: boolean; o
     })),
   );
   const listen = useListeningHere(send);
+  const hearing = isHearing({ audio, stt });
   const problem = error?.code.startsWith("AUDIO_") ? error : sttProblem;
 
   return (
-    <section className="section">
+    <section className="form sound-step">
       <StepTitle focus>{strings.wizardStep2}</StepTitle>
       <p className="hint">{strings.wizardStep2Hint}</p>
       <LevelMeter db={audio.db} />
       <div className="row">
-        {!isHearing({ audio, stt }) && (
-          <button type="button" onClick={listen}>
+        {/* one main button: first to listen, then to go on */}
+        {!hearing && (
+          <button type="button" className="primary" onClick={listen}>
             {strings.listen}
           </button>
         )}
-        <button type="button" onClick={onNext}>
+        <button type="button" className={hearing ? "primary" : undefined} onClick={onNext}>
           {last ? strings.wizardDone : strings.wizardNext}
         </button>
       </div>

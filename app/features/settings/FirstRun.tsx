@@ -1,12 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { KeyProvider } from "../../lib/ws/protocol";
+import { Field } from "../../ui/Field";
 import { keyCheckText, strings } from "../../ui/strings";
 import { WaitButton } from "../../ui/WaitButton";
 import { request, type Send } from "../engine/request";
 import { useEngine } from "../engine/store";
 import { ProfileEditor } from "../profiles/ProfileEditor";
-import { KeyInput, ProviderPicker, useKey, useKeyInput } from "./KeyField";
+import { KeyHint, KeyInput, ProviderPicker, useKey, useKeyInput } from "./KeyField";
 import { SoundStep } from "./SoundStep";
 import { StepTitle } from "./StepTitle";
 import { useWantedSettings } from "./useWantedSettings";
@@ -30,6 +31,7 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
   // then the check was made with the old key
   const notSaved = useEngine((s) => typeof s.actionError === "object" && s.actionError?.code === "KEY_SAVE_FAILED");
   const input = useKeyInput(provider);
+  const inputId = useId();
   const [submitted, setSubmitted] = useState(false);
   const answered = submitted && !checking && !notSaved && result !== null;
   const works = answered && result.ok;
@@ -60,12 +62,17 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
   };
 
   return (
-    <section className="section">
+    <section className="form">
       {title}
       {children}
-      <KeyInput provider={provider} saved={saved} value={input.value} onChange={input.setValue} />
+      <Field label={strings.sttKeyLabel} htmlFor={inputId}>
+        <KeyInput id={inputId} saved={saved} value={input.value} onChange={input.setValue} />
+        <p className="hint">{strings.sttKeyConsole(provider)}</p>
+        <KeyHint saved={saved} />
+      </Field>
       <div className="row">
         <WaitButton
+          className="primary"
           waiting={saving || checking}
           disabled={input.value.trim() === "" && !saved && !checking}
           onClick={check}
@@ -126,10 +133,12 @@ export function FirstRun({ send, step, onStep, onDone, onPin }: Props) {
           onSubmit={onPin}
           onWorks={() => onStep("sound")}
         >
-          <ProviderPicker
-            value={sttProvider}
-            onChange={(p) => void request(send, { type: "settings.set", stt_provider: p })}
-          />
+          <Field label={strings.sttProviderLabel}>
+            <ProviderPicker
+              value={sttProvider}
+              onChange={(p) => void request(send, { type: "settings.set", stt_provider: p })}
+            />
+          </Field>
         </KeyStep>
       );
     case "sound":

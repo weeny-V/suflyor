@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Profile } from "../../lib/ws/protocol";
+import { Icon } from "../../ui/Icon";
 import { actionErrorText, errorText, strings, uploadProblemText } from "../../ui/strings";
 import { WaitButton } from "../../ui/WaitButton";
 import { request, type Send } from "../engine/request";
@@ -29,6 +30,13 @@ function readDrop(data: DataTransfer): { files: File[]; folders: string[] } {
   }
   return { files, folders };
 }
+
+const FileName = ({ name }: { name: string }) => (
+  <span className="file-name">
+    <Icon name="file" />
+    <span>{name}</span>
+  </span>
+);
 
 /** The files of a profile and the place to drop more. `profile` is null until it is saved. */
 export function FileDrop({ send, profile }: { send: Send; profile: Profile | null }) {
@@ -71,19 +79,20 @@ export function FileDrop({ send, profile }: { send: Send; profile: Profile | nul
   };
 
   return (
-    <section className="files">
+    <section className="section files">
       <h3>{strings.filesTitle}</h3>
       {profile && profile.files.length + uploads.length > 0 && (
         <ul aria-live="polite">
           {profile.files.map((f) => (
             <li key={f.id}>
-              <span className="file-name">{f.name}</span>
+              <FileName name={f.name} />
               {f.problem ? (
                 <span className="error">{errorText[f.problem]()}</span>
               ) : (
                 <span className="hint">{strings.tokens(f.tokens)}</span>
               )}
               <WaitButton
+                className="quiet"
                 waiting={removing(f.id)}
                 aria-label={`${strings.fileRemove}: ${f.name}`}
                 onClick={() => void remove(f.id)}
@@ -94,7 +103,7 @@ export function FileDrop({ send, profile }: { send: Send; profile: Profile | nul
           ))}
           {uploads.map((u) => (
             <li key={u.id}>
-              <span className="file-name">{u.name}</span>
+              <FileName name={u.name} />
               {u.problem ? (
                 <span className="error">{problemText(u.problem)}</span>
               ) : (
@@ -103,6 +112,7 @@ export function FileDrop({ send, profile }: { send: Send; profile: Profile | nul
               {u.state === "failed" && (
                 <button
                   type="button"
+                  className="quiet"
                   aria-label={`${strings.fileRemove}: ${u.name}`}
                   onClick={() => {
                     forgetUpload(u.id);

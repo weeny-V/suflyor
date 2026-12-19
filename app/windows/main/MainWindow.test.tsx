@@ -302,7 +302,7 @@ describe("around them", () => {
       expect(quitApp).not.toHaveBeenCalled();
       expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");
       fireEvent.click(button("Остаться"));
-      fireEvent.click(button("← К списку профилей"));
+      fireEvent.click(button("К списку профилей"));
       fireEvent.click(button("Остаться"));
       expect(button("Выйти из Суфлёра")).toBeTruthy();
     });
@@ -312,7 +312,7 @@ describe("around them", () => {
       fireEvent.click(button("Новый профиль"));
       fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Экзамен" } });
       fireEvent.click(button("Сохранить"));
-      fireEvent.click(button("← К списку профилей"));
+      fireEvent.click(button("К списку профилей"));
       await error("PROFILE_SAVE_FAILED");
       fireEvent.click(button("Выйти из Суфлёра"));
       expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");

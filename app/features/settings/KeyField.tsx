@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { KeyProvider, SttProvider } from "../../lib/ws/protocol";
 import { RadioGroup } from "../../ui/RadioGroup";
@@ -7,6 +7,7 @@ import { WaitButton } from "../../ui/WaitButton";
 import { request, type Send } from "../engine/request";
 import { useEngine } from "../engine/store";
 import { KeyDot, useKeyState, useToday } from "./keyState";
+import { SettingRow } from "./SettingRow";
 
 export function ProviderPicker({ value, onChange }: { value: SttProvider; onChange: (p: SttProvider) => void }) {
   const options = Object.entries(providerNames) as [SttProvider, string][];
@@ -35,26 +36,29 @@ export function useKeyInput(provider: KeyProvider): KeyText {
   };
 }
 
-type KeyInputProps = { provider: KeyProvider; saved: boolean; value: string; onChange: (v: string) => void };
+type KeyInputProps = { id: string; saved: boolean; value: string; onChange: (v: string) => void };
 
-export function KeyInput({ provider, saved, value, onChange }: KeyInputProps) {
+/** The field alone: its label and where to get the key are up to the place it stands in. */
+export function KeyInput({ id, saved, value, onChange }: KeyInputProps) {
   return (
-    <>
-      <label className="key-field">
-        {strings.sttKeyLabel}
-        <input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={saved ? strings.keyHidden : undefined}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      </label>
-      {saved && <p className="hint">{strings.keyHiddenHint}</p>}
-      <p className="hint">{strings.sttKeyConsole(provider)}</p>
-      <p className="hint">{strings.keyPasteHint}</p>
-    </>
+    <input
+      id={id}
+      type="password"
+      autoComplete="off"
+      spellCheck={false}
+      placeholder={saved ? strings.keyHidden : undefined}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+export function KeyHint({ saved }: { saved: boolean }) {
+  return (
+    <p className="hint">
+      {saved && <span>{strings.keyHiddenHint} </span>}
+      <span>{strings.keyPasteHint}</span>
+    </p>
   );
 }
 
@@ -82,6 +86,7 @@ export function KeyForm({ provider, send }: { provider: KeyProvider; send: Send 
   const today = useToday();
   const clearKeyCheck = useEngine((s) => s.clearKeyCheck);
   const input = useKeyInput(provider);
+  const inputId = useId();
   const busy = saving || checking;
 
   const check = () => {
@@ -106,26 +111,27 @@ export function KeyForm({ provider, send }: { provider: KeyProvider; send: Send 
   else if (checking) status = strings.keyChecking;
 
   return (
-    <>
-      <p className="key-state" aria-live="polite">
+    <SettingRow label={strings.sttKeyLabel} hint={strings.sttKeyConsole(provider)} htmlFor={inputId}>
+      <p className={`key-state ${state.state}`} aria-live="polite">
         <KeyDot state={state.state} />
         {keyStateText(state, today)}
       </p>
       <div role="status" className={!busy && problem ? "result error" : "result"}>
         {status}
       </div>
-      <KeyInput saved={saved} provider={provider} value={input.value} onChange={input.setValue} />
+      <KeyInput id={inputId} saved={saved} value={input.value} onChange={input.setValue} />
+      <KeyHint saved={saved} />
       <div className="row">
-        <WaitButton waiting={busy} disabled={input.value.trim() === ""} onClick={() => void save()}>
+        <WaitButton className="primary" waiting={busy} disabled={input.value.trim() === ""} onClick={() => void save()}>
           {strings.sttKeySave}
         </WaitButton>
         <WaitButton waiting={busy} disabled={!saved} onClick={check}>
           {strings.sttKeyCheck}
         </WaitButton>
-        <WaitButton waiting={busy} disabled={!saved} onClick={remove}>
+        <WaitButton className="quiet" waiting={busy} disabled={!saved} onClick={remove}>
           {strings.sttKeyDelete}
         </WaitButton>
       </div>
-    </>
+    </SettingRow>
   );
 }

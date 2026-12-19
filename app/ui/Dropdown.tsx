@@ -3,7 +3,13 @@ import { Icon } from "./Icon";
 import "./ui.css";
 
 export type Option = { value: string; label: string; hint?: string };
-type Props = { label: string; options: Option[]; value: string; onChange: (value: string) => void };
+type Props = {
+  /** For a screen reader; in sight it is the place around that says it. */
+  label: string;
+  options: Option[];
+  value: string;
+  onChange: (value: string) => void;
+};
 
 /** Instead of <select>, whose list is a window of its own and can be seen in a screen share.
  * This list opens inside the page. Nothing is chosen until Enter: each choice is sent on. */
@@ -45,14 +51,15 @@ export function Dropdown({ label, options, value, onChange }: Props) {
 
   return (
     <div className="dropdown">
-      <span id={`${id}-label`}>{label}</span>
       <button
         type="button"
         role="combobox"
+        id={`${id}-button`}
+        aria-label={label}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={`${id}-list`}
-        aria-labelledby={`${id}-label ${id}-value`}
+        aria-labelledby={`${id}-button ${id}-value`}
         aria-activedescendant={open ? `${id}-${active}` : undefined}
         onClick={() => setActive(open ? null : chosen)}
         onKeyDown={onKeyDown}
@@ -63,7 +70,7 @@ export function Dropdown({ label, options, value, onChange }: Props) {
       </button>
       {open ? (
         // the focus stays on the button, so a click in the list must not take it
-        <div role="listbox" id={`${id}-list`} aria-labelledby={`${id}-label`} onMouseDown={(e) => e.preventDefault()}>
+        <div role="listbox" id={`${id}-list`} aria-label={label} onMouseDown={(e) => e.preventDefault()}>
           {options.map((o, i) => (
             <div
               key={o.value}

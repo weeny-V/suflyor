@@ -288,7 +288,7 @@ export const strings = {
   profileDelete: "Удалить",
   profileDeleting: "Удаляю…",
   profileDeleteAsk: (name: string) => `Удалить профиль «${name}» и его файлы?`,
-  profileBack: "← К списку профилей",
+  profileBack: "К списку профилей",
   profileEditTitle: "Профиль",
   profileName: "Название",
   profileNamePlaceholder: "Собеседование — Компания X",

@@ -1,61 +1,79 @@
-.section {
-  margin-bottom: 24px;
-  max-width: 480px;
+.setting {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 20px;
+  padding: 8px 0;
 }
-.section .languages {
+/* on the line of the text in the control */
+.app .setting > div:first-child > :is(label, .label) {
+  display: block;
+  padding-top: 6px;
+  font-weight: 500;
+}
+.setting .hint {
+  overflow-wrap: anywhere;
+}
+.setting .control > .hint {
+  margin-top: 6px;
+}
+.setting .refresh {
+  margin-top: 10px;
+}
+/* the three buttons of a key fit side by side */
+.setting .row {
+  gap: 6px;
+}
+.app .setting .row button:not(.quiet) {
+  padding-inline: 10px;
+}
+@media (max-width: 720px) {
+  .setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
+.languages {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  border: 0;
-  padding: 0;
-  margin: 12px 0 0;
+  gap: 6px 20px;
+  padding-top: 6px;
 }
-.section .languages legend {
-  padding: 0;
-  margin-bottom: 4px;
-}
-.section .key-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 8px 0;
-}
-.section .hint {
-  margin: 4px 0 8px;
-}
-.section .row {
-  display: flex;
-  flex-wrap: wrap;
+.languages label {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
 }
-.section .result {
-  min-height: 1.4em;
+.languages input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--act);
+}
+
+.sound-step .meter {
+  margin: 18px 0;
+}
+.result {
+  min-height: 20px;
   margin-top: 8px;
-}
-.section .result.error {
-  color: #b91c1c;
-}
-.section .meter {
-  background: #00000020;
-  border-radius: 4px;
-  height: 8px;
-  overflow: hidden;
-  margin: 12px 0;
-}
-.section .meter-fill {
-  background: #16a34a;
-  height: 100%;
-  transition: width 80ms linear;
+  color: var(--mute);
+  font-size: 14px;
+  line-height: 20px;
 }
 .key-state {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 0;
+  padding-top: 6px;
 }
-/* it has its place even when it is empty: the field below must not jump */
+.key-state.refused {
+  color: var(--bad);
+}
+/* under the words of the state; it has its place even when it is empty: the field below must
+   not jump */
 .key-state + .result {
-  margin-top: 4px;
+  margin: 0 0 4px 17px;
 }
 .key-dot {
   flex: none;

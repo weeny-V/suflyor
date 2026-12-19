@@ -3,6 +3,8 @@ import { useShallow } from "zustand/react/shallow";
 import type { Profile, ProfileMode } from "../../lib/ws/protocol";
 import { Confirm } from "../../ui/Confirm";
 import { Dropdown } from "../../ui/Dropdown";
+import { Field } from "../../ui/Field";
+import { Icon } from "../../ui/Icon";
 import { RadioGroup } from "../../ui/RadioGroup";
 import { modelHint, profileModeNames, strings } from "../../ui/strings";
 import { WaitButton } from "../../ui/WaitButton";
@@ -107,7 +109,8 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave 
 
   const leaveButton = (
     <div className="leave">
-      <button type="button" onClick={askOrLeave}>
+      <button type="button" className={wizard ? undefined : "quiet"} onClick={askOrLeave}>
+        {!wizard && <Icon name="back" />}
         {!wizard ? strings.profileBack : id === null ? strings.wizardSkip : strings.wizardDone}
       </button>
       {asking && (
@@ -123,16 +126,16 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave 
   );
 
   const validity = (f: keyof Problems) =>
-    problems[f] === undefined ? {} : { "aria-invalid": true, "aria-describedby": `${fieldId}-${f}` };
+    problems[f] === undefined ? {} : { "aria-invalid": true, "aria-describedby": `${fieldId}-${f}-problem` };
   const problemOf = (f: keyof Problems) =>
     problems[f] !== undefined && (
-      <p className="error" id={`${fieldId}-${f}`}>
+      <p className="error" id={`${fieldId}-${f}-problem`}>
         {problems[f]}
       </p>
     );
 
   return (
-    <div className="section editor">
+    <div className="editor">
       {!wizard && leaveButton}
       {title ?? <h2>{id === null ? strings.profileNew : strings.profileEditTitle}</h2>}
       {wizard && <p className="hint">{strings.wizardProfileHint}</p>}
@@ -142,50 +145,49 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave 
         </p>
       )}
 
-      <label className="field">
-        {strings.profileName}
-        <input
-          ref={nameField}
-          type="text"
-          autoFocus={!wizard}
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={MAX_NAME}
-          placeholder={strings.profileNamePlaceholder}
-          value={draft.name}
-          onChange={(e) => change({ name: e.target.value })}
-          {...validity("name")}
-        />
-      </label>
-      {problemOf("name")}
-
-      <label className="field">
-        {strings.profileNote}
-        <textarea
-          ref={noteField}
-          rows={3}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={strings.profileNotePlaceholder}
-          value={draft.note}
-          onChange={(e) => change({ note: e.target.value })}
-          {...validity("note")}
-        />
-      </label>
-      {problemOf("note")}
-
-      <p className="label">{strings.profileMode}</p>
-      <RadioGroup
-        label={strings.profileMode}
-        options={Object.entries(profileModeNames) as [ProfileMode, string][]}
-        value={draft.mode}
-        onChange={(mode) => change({ mode })}
-      />
-      {draft.mode === "only_me" && (
-        <>
-          <label className="field">
-            {strings.profileNames}
+      <div className="form">
+        <Field label={strings.profileName} htmlFor={`${fieldId}-name`}>
+          <input
+            id={`${fieldId}-name`}
+            ref={nameField}
+            type="text"
+            autoFocus={!wizard}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={MAX_NAME}
+            placeholder={strings.profileNamePlaceholder}
+            value={draft.name}
+            onChange={(e) => change({ name: e.target.value })}
+            {...validity("name")}
+          />
+          {problemOf("name")}
+        </Field>
+        <Field label={strings.profileNote} htmlFor={`${fieldId}-note`}>
+          <textarea
+            id={`${fieldId}-note`}
+            ref={noteField}
+            rows={3}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={strings.profileNotePlaceholder}
+            value={draft.note}
+            onChange={(e) => change({ note: e.target.value })}
+            {...validity("note")}
+          />
+          {problemOf("note")}
+        </Field>
+        <Field label={strings.profileMode}>
+          <RadioGroup
+            label={strings.profileMode}
+            options={Object.entries(profileModeNames) as [ProfileMode, string][]}
+            value={draft.mode}
+            onChange={(mode) => change({ mode })}
+          />
+        </Field>
+        {draft.mode === "only_me" && (
+          <Field label={strings.profileNames} htmlFor={`${fieldId}-names`}>
             <input
+              id={`${fieldId}-names`}
               ref={namesField}
               type="text"
               autoComplete="off"
@@ -194,31 +196,32 @@ export function ProfileEditor({ send, profileId, title, wizard = false, onLeave 
               onChange={(e) => change({ names: e.target.value })}
               {...validity("names")}
             />
-          </label>
-          {problemOf("names")}
-          <p className="hint">{strings.profileNamesHint}</p>
-        </>
-      )}
+            {problemOf("names")}
+            <p className="hint">{strings.profileNamesHint}</p>
+          </Field>
+        )}
+        <Field label={strings.profileModel}>
+          <Dropdown
+            label={strings.profileModel}
+            options={[
+              {
+                value: "",
+                label: strings.profileModelDefault,
+                hint: models.find((m) => m.id === defaultModel)?.name ?? defaultModel ?? undefined,
+              },
+              ...modelOptions(models, draft.answerModel, modelHint),
+            ]}
+            value={draft.answerModel ?? ""}
+            onChange={(model) => change({ answerModel: model === "" ? null : model })}
+          />
+        </Field>
 
-      <Dropdown
-        label={strings.profileModel}
-        options={[
-          {
-            value: "",
-            label: strings.profileModelDefault,
-            hint: models.find((m) => m.id === defaultModel)?.name ?? defaultModel ?? undefined,
-          },
-          ...modelOptions(models, draft.answerModel, modelHint),
-        ]}
-        value={draft.answerModel ?? ""}
-        onChange={(model) => change({ answerModel: model === "" ? null : model })}
-      />
-
-      <div className="row">
-        <WaitButton waiting={saving} onClick={() => void save()}>
-          {saving ? strings.profileSaving : strings.profileSave}
-        </WaitButton>
-        <span role="status">{savedOnce && !dirty && !saving && !gone ? strings.profileSaved : ""}</span>
+        <div className="row">
+          <WaitButton className="primary" waiting={saving} onClick={() => void save()}>
+            {saving ? strings.profileSaving : strings.profileSave}
+          </WaitButton>
+          <span role="status">{savedOnce && !dirty && !saving && !gone ? strings.profileSaved : ""}</span>
+        </div>
       </div>
       {created && !gone && !(wizard && selecting) && (
         <div className="created" ref={createdNote} tabIndex={-1} role="status">

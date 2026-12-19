@@ -22,6 +22,9 @@
   outline-offset: 2px;
 }
 
+.app p {
+  margin: 0;
+}
 .app .hint {
   color: var(--mute);
   font-size: 14px;
@@ -111,10 +114,50 @@
   background: var(--white);
   padding: 8px 10px;
 }
+/* one px more of border, one less of padding: the text stays where it is */
+.app input[aria-invalid="true"]:not([type="radio"]):not([type="checkbox"]),
+.app textarea[aria-invalid="true"] {
+  border: 2px solid var(--bad);
+  padding: 7px 9px;
+}
 .app input:disabled,
 .app textarea:disabled {
   background: var(--disabled-bg);
   color: var(--disabled-ink);
+}
+
+/* a white block of a page */
+.section {
+  margin-top: 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-box);
+  background: var(--white);
+  padding: 14px 18px 16px;
+}
+/* fields under each other, what each is about above it */
+.form {
+  max-width: 520px;
+}
+.app .field {
+  margin-top: 14px;
+}
+.app .field > label,
+.app .field > .label {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 500;
+}
+.app .field > .hint,
+.app .field > .error {
+  margin-top: 5px;
+}
+/* buttons side by side */
+.app .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 /* Sections or steps on navy: stations of one line. The line and the ring have the sizes of
@@ -182,10 +225,10 @@
 
 /* segments of one frame; the input is hidden but still takes the arrows and the focus */
 .radios {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
+  width: fit-content;
   max-width: 100%;
-  margin-bottom: 8px;
   border: 1px solid var(--edge);
   border-radius: var(--r-control);
   background: var(--white);
@@ -224,25 +267,25 @@
 .confirm > span {
   overflow-wrap: anywhere;
 }
-.confirm .row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
 
 .dropdown {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  margin: 12px 0;
+  gap: 6px;
 }
 .app .dropdown [role="combobox"] {
   justify-content: space-between;
   gap: 12px;
-  min-width: min(240px, 100%);
+  min-width: min(300px, 100%);
+  max-width: 100%;
   text-align: left;
+  white-space: normal;
+}
+/* a model that is not in the list is shown by its id, one long word */
+.dropdown :is([role="combobox"], [role="option"]) > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* in the flow of the page, not over it: at the bottom of the window it would be cut off */
 .dropdown [role="listbox"] {
@@ -259,9 +302,6 @@
   gap: 0 16px;
   padding: 8px 12px;
 }
-.dropdown [role="option"] .hint {
-  margin: 0;
-}
 .dropdown [role="option"].active {
   background: var(--act-tint);
 }
@@ -269,7 +309,18 @@
   font-weight: 600;
 }
 
-/* the small level meter of the overlay strip; the overlay itself is restyled in its own files */
+/* the level of the sound: wide in the wizard, five small bars in the strip of the overlay */
+.meter {
+  height: 12px;
+  overflow: hidden;
+  border-radius: var(--r-box);
+  background: var(--rule);
+}
+.meter-fill {
+  height: 100%;
+  background: var(--go-on-light);
+  transition: width 80ms linear;
+}
 .level-bars {
   display: inline-flex;
   align-items: flex-end;

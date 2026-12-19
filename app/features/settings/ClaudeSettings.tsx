@@ -8,6 +8,7 @@ import { request, type Send } from "../engine/request";
 import { useEngine } from "../engine/store";
 import { KeyForm } from "./KeyField";
 import { modelOptions } from "./modelOptions";
+import { SettingRow } from "./SettingRow";
 import { useWantedSettings } from "./useWantedSettings";
 import "./settings.css";
 
@@ -28,39 +29,46 @@ export function ClaudeSettings({ send }: { send: Send }) {
       <section className="section">
         <h3>{strings.claudeTitle}</h3>
         <KeyForm provider="anthropic" send={send} />
-        <Dropdown
-          label={strings.answerModelLabel}
-          options={modelOptions(models, answerModel, modelHint)}
-          value={answerModel ?? ""}
-          onChange={(answer_model) => set({ answer_model })}
-        />
-        <Dropdown
-          label={strings.detectorModelLabel}
-          options={modelOptions(
-            models.filter((m) => m.can_detect),
-            detectorModel,
-            detectorHint,
-          )}
-          value={detectorModel ?? ""}
-          onChange={(detector_model) => set({ detector_model })}
-        />
-        <WaitButton
-          waiting={refreshing}
-          disabled={!hasKey}
-          onClick={() => void request(send, { type: "models.refresh" })}
-        >
-          {refreshing ? strings.modelsRefreshing : strings.modelsRefresh}
-        </WaitButton>
-        {!hasKey && <p className="hint">{strings.modelsNeedKey}</p>}
+        <SettingRow label={strings.answerModelLabel}>
+          <Dropdown
+            label={strings.answerModelLabel}
+            options={modelOptions(models, answerModel, modelHint)}
+            value={answerModel ?? ""}
+            onChange={(answer_model) => set({ answer_model })}
+          />
+        </SettingRow>
+        <SettingRow label={strings.detectorModelLabel}>
+          <Dropdown
+            label={strings.detectorModelLabel}
+            options={modelOptions(
+              models.filter((m) => m.can_detect),
+              detectorModel,
+              detectorHint,
+            )}
+            value={detectorModel ?? ""}
+            onChange={(detector_model) => set({ detector_model })}
+          />
+          <WaitButton
+            className="refresh"
+            waiting={refreshing}
+            disabled={!hasKey}
+            onClick={() => void request(send, { type: "models.refresh" })}
+          >
+            {refreshing ? strings.modelsRefreshing : strings.modelsRefresh}
+          </WaitButton>
+          {!hasKey && <p className="hint">{strings.modelsNeedKey}</p>}
+        </SettingRow>
       </section>
       <section className="section">
         <h3>{strings.overlayWindowTitle}</h3>
-        <RadioGroup
-          label={strings.overlaySizeLabel}
-          options={Object.entries(overlaySizeNames) as [OverlaySize, string][]}
-          value={overlaySize}
-          onChange={(overlay_size) => set({ overlay_size })}
-        />
+        <SettingRow label={strings.overlaySizeLabel}>
+          <RadioGroup
+            label={strings.overlaySizeLabel}
+            options={Object.entries(overlaySizeNames) as [OverlaySize, string][]}
+            value={overlaySize}
+            onChange={(overlay_size) => set({ overlay_size })}
+          />
+        </SettingRow>
       </section>
     </>
   );
