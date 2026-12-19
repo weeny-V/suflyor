@@ -5,12 +5,15 @@ import type { AnswerView } from "../engine/store";
 import { Sources } from "./AnswerCard";
 import "./screen-card.css";
 
-/** Plain text, a paragraph to a line. */
-function Lines({ text, className }: { text: string; className?: string }) {
+/** A paragraph to a line. `unfinished`: the last one is still being written. */
+function Lines({ text, className, unfinished }: { text: string; className?: string; unfinished: boolean }) {
+  const lines = text.split("\n");
   return (
     <div className={className}>
-      {text.split("\n").map((line, i) => (
-        <p key={i}>{line}</p>
+      {lines.map((line, i) => (
+        <p key={i}>
+          <BoldText text={line} unfinished={unfinished && i === lines.length - 1} />
+        </p>
       ))}
     </div>
   );
@@ -27,7 +30,7 @@ export const ScreenCard = memo(function ScreenCard({ answer, autoOpen }: { answe
   const writing = state === "writing" || state === "slow";
   const stepLines = bullets ? bullets.split("\n") : [];
   const solved = result || bullets || code_text || body;
-  const looking = writing && !start && !solved;
+  const waiting = writing && !start && !solved;
   const solving = writing && start !== "" && !solved;
 
   return (
@@ -35,7 +38,12 @@ export const ScreenCard = memo(function ScreenCard({ answer, autoOpen }: { answe
       <button type="button" className="question" aria-expanded={open} onClick={() => setChoice(!open)}>
         <span className="question-text">
           <span className="screen-title">{strings.screenCardTitle}</span>
-          {!open && result && <span className="screen-peek"> — {result.split("\n")[0]}</span>}
+          {!open && result && (
+            <span className="screen-peek">
+              {" "}
+              — <BoldText text={result.split("\n")[0]!} />
+            </span>
+          )}
         </span>
       </button>
       {open && (
@@ -43,15 +51,15 @@ export const ScreenCard = memo(function ScreenCard({ answer, autoOpen }: { answe
           {start && (
             <section className="screen-part">
               <h3>{strings.screenStart}</h3>
-              <Lines text={start} />
+              <Lines text={start} unfinished={writing && !solved} />
             </section>
           )}
-          {looking && <div className="waiting">{state === "slow" ? strings.answerSlow : strings.screenLooking}</div>}
+          {waiting && <div className="waiting">{state === "slow" ? strings.answerSlow : strings.screenWaiting}</div>}
           {solving && <div className="waiting">{strings.screenSolving}</div>}
           {result && (
             <section className="screen-part">
               <h3>{strings.screenResult}</h3>
-              <Lines text={result} className="screen-result" />
+              <Lines text={result} className="screen-result" unfinished={writing && !bullets && !code_text && !body} />
             </section>
           )}
           {stepLines.length > 0 && (
@@ -72,7 +80,7 @@ export const ScreenCard = memo(function ScreenCard({ answer, autoOpen }: { answe
           {body && (
             <section className="screen-part">
               <h3>{strings.screenSpoken}</h3>
-              <Lines text={body} className="spoken" />
+              <Lines text={body} className="spoken" unfinished={writing} />
             </section>
           )}
           {state === "failed" && <div className="failed">{errorText[code ?? "LLM_FAILED"]({ onScreen: true })}</div>}

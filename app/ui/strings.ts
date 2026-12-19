@@ -13,7 +13,8 @@ type ErrorDetails = {
   seconds?: number;
   provider?: KeyProvider;
   file?: string;
-  /** The error is shown on the card of a task on the screen: it is retried with another key. */
+  /** The error is shown on the card of a task on the screen: it is about a task, not a question,
+   * and is retried with another key. */
   onScreen?: boolean;
 };
 
@@ -60,7 +61,8 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
     `Нет связи с Claude. Проверь интернет и ${retry(d, "нажми Ctrl+Shift+A", "сними задачу ещё раз (Ctrl+Shift+S)")}.`,
   LLM_OVERLOADED: (d) =>
     `Claude сейчас перегружен. ${retry(d, "Нажми Ctrl+Shift+A, чтобы попробовать ещё раз", "Сними задачу ещё раз (Ctrl+Shift+S)")}.`,
-  LLM_REFUSED: () => "Claude отказался отвечать на этот вопрос.",
+  LLM_REFUSED: (d) =>
+    d?.onScreen ? "Claude отказался решать эту задачу." : "Claude отказался отвечать на этот вопрос.",
   LLM_BAD_MODEL: () => "Выбранная модель недоступна. Выбери другую в главном окне (Ctrl+Shift+Alt+O).",
   LLM_REJECTED: () =>
     "Claude не принял запрос. Чаще всего это лимит трат — проверь Billing в консоли platform.claude.com. Если там всё в порядке, уменьши файлы профиля.",
@@ -249,7 +251,8 @@ export const strings = {
   answerWriting: "Пишу ответ…",
   answerSlow: "Claude отвечает медленно…",
   screenCardTitle: "Задача с экрана",
-  screenLooking: "Смотрю на экран…",
+  // until the first words: during the start, and during the solution if the start has failed
+  screenWaiting: "Разбираюсь с задачей…",
   screenSolving: "Решаю задачу…",
   screenStart: "С чего начать",
   screenResult: "Ответ",

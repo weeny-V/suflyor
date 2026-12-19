@@ -43,9 +43,80 @@ describe("BoldText", () => {
     expect(show("SELECT *").text).toBe("SELECT *");
   });
 
+  test.each([
+    "k = 2**10 = 1024",
+    "x**2 + y**2",
+    "a ** b",
+    "(a + b)**2 = c**(n + 1)",
+    "10**-3",
+    "f'**2 + g\"**2",
+    "степень (**), а не ^",
+    "пишем **, а не ^",
+    "2**",
+  ])("stars of a power are text: %s", (text) => {
+    expect(show(text)).toMatchObject({ text, bold: [] });
+  });
+
+  test.each([
+    ["**O(2**n)** time", "O(2**n) time", ["O(2**n)"]],
+    ["**2**10 = 1024** вариантов", "2**10 = 1024 вариантов", ["2**10 = 1024"]],
+    ["**x**2 + y**2** и всё", "x**2 + y**2 и всё", ["x**2 + y**2"]],
+    ["**10**-3** и **2**-n**", "10**-3 и 2**-n", ["10**-3", "2**-n"]],
+    ["**f**(n+1)**, **x**.5**", "f**(n+1), x**.5", ["f**(n+1)", "x**.5"]],
+    ["**a ** b** c", "a ** b c", ["a ** b"]],
+  ])("a power inside a bold part: %s", (text, shown, bold) => {
+    expect(show(text)).toMatchObject({ text: shown, bold });
+  });
+
+  test("bold next to brackets, quotes, dashes and punctuation", () => {
+    expect(show('(**а**) «**б**» "**в**" —**г**— **д**, **е**: **ж**.')).toMatchObject({
+      text: '(а) «б» "в" —г— д, е: ж.',
+      bold: ["а", "б", "в", "г", "д", "е", "ж"],
+    });
+    expect(show("**TCP**-соединение, **TCP**/**UDP**, **«да»**")).toMatchObject({
+      text: "TCP-соединение, TCP/UDP, «да»",
+      bold: ["TCP", "TCP", "UDP", "«да»"],
+    });
+  });
+
+  test("text between backticks is shown as it is, without the backticks", () => {
+    expect(show("Берём `2**10`, `**kwargs` и `a * b`")).toMatchObject({
+      text: "Берём 2**10, **kwargs и a * b",
+      bold: [],
+    });
+    expect(show("`**не жирно**`, **жирно**")).toMatchObject({ text: "**не жирно**, жирно", bold: ["жирно"] });
+    expect(show("``a`b`` дальше")).toMatchObject({ text: "a`b дальше", bold: [] });
+    // the part as a whole may be bold; the marks inside the backticks are still text
+    expect(show("**`x ** y`** тут")).toMatchObject({ text: "x ** y тут", bold: ["x ** y"] });
+    expect(show("`x`**2 и `y`")).toMatchObject({ text: "x**2 и y", bold: [] });
+  });
+
+  test("a backtick that is not closed yet is not shown; one inside a word is text", () => {
+    for (const unfinished of [true, false]) {
+      expect(show("Берём `", unfinished).text).toBe("Берём ");
+      expect(show("Берём `**a** b", unfinished)).toMatchObject({ text: "Берём **a** b", bold: [] });
+    }
+    expect(show("об`єкт **важливий**")).toMatchObject({ text: "об`єкт важливий", bold: ["важливий"] });
+    expect(show("символ ` и **ключ**")).toMatchObject({ text: "символ ` и ключ", bold: ["ключ"] });
+  });
+
+  test.each([
+    "k = 2**10 = 1024",
+    "**Процесс** — `x**2`, **O(2**n)** и `**kwargs` (**да**)",
+    "***важно*** и **SELECT ***, дальше",
+    "**TCP**-соединение",
+  ])("what is already read does not change while the text grows: %s", (text) => {
+    const whole = show(text);
+    for (let n = 1; n <= text.length; n++) {
+      const part = show(text.slice(0, n), true);
+      expect(whole.text?.startsWith(part.text ?? "?"), `${part.text}`).toBe(true);
+      expect(whole.bold.join("|").startsWith(part.bold.join("|")), `bold: ${part.bold}`).toBe(true);
+    }
+  });
+
   test("everything else is plain text", () => {
-    const { text, container } = show("<b>a</b> <img src=x onerror=alert(1)> `code` # _x_ 2 * 3 &amp;");
-    expect(text).toBe("<b>a</b> <img src=x onerror=alert(1)> `code` # _x_ 2 * 3 &amp;");
+    const { text, container } = show("<b>a</b> <img src=x onerror=alert(1)> # _x_ 2 * 3 &amp;");
+    expect(text).toBe("<b>a</b> <img src=x onerror=alert(1)> # _x_ 2 * 3 &amp;");
     expect(container.querySelector("b, img, code")).toBeNull();
   });
 });

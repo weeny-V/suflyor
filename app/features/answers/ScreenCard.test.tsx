@@ -70,18 +70,51 @@ describe("a task on the screen: the parts and their order", () => {
     expect(screen.getByText("Один", { selector: ".screen-result p" })).toBeTruthy();
   });
 
-  test("the steps have bold, the result and the spoken part are plain text", () => {
+  test("every part but the code has bold without its marks, and powers with their stars", () => {
     render(<AnswerList />);
     apply(
       started(1),
-      part(1, "result", "**ответ** 5"),
+      part(1, "start", "Начну с **условия**"),
+      part(1, "result", "**B**\nk = 2**10 = 1024"),
       part(1, "bullets", "Берём **закон Ома**\nПодставляем"),
-      part(1, "body", "Ну, **вот**"),
+      part(1, "body", "Ну, **вот**, это `x**2`"),
     );
-    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Берём закон Ома", "Подставляем"]);
-    expect(document.querySelector("li strong")?.textContent).toBe("закон Ома");
-    expect(screen.getByText("**ответ** 5")).toBeTruthy();
-    expect(screen.getByText("Ну, **вот**")).toBeTruthy();
+    expect([...document.querySelectorAll("p, li")].map((x) => x.textContent)).toEqual([
+      "Начну с условия",
+      "B",
+      "k = 2**10 = 1024",
+      "Берём закон Ома",
+      "Подставляем",
+      "Ну, вот, это x**2",
+    ]);
+    expect([...document.querySelectorAll("strong")].map((x) => x.textContent)).toEqual([
+      "условия",
+      "B",
+      "закон Ома",
+      "вот",
+    ]);
+  });
+
+  test("half a mark at the end of the part being written waits; in a finished part it is a star", () => {
+    render(<AnswerList />);
+    const last = () => [...document.querySelectorAll("p, li")].at(-1)?.textContent;
+    apply(started(1), part(1, "start", "Начну *"));
+    expect(last()).toBe("Начну ");
+    apply(part(1, "result", "SELECT *"));
+    expect(screen.getByText("Начну *")).toBeTruthy();
+    expect(last()).toBe("SELECT ");
+    apply(part(1, "body", "Вот *"));
+    expect(screen.getByText("SELECT *")).toBeTruthy();
+    expect(last()).toBe("Вот ");
+    apply({ type: "answer.done", id: 1, sources: [] });
+    expect(last()).toBe("Вот *");
+  });
+
+  test("the result in the header of a collapsed card has no marks either", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "**B**, 2**10"));
+    fireEvent.click(header());
+    expect(header().textContent).toBe("Задача с экрана — B, 2**10");
   });
 
   test("the code is shown as it came: tabs, indents, markers, html and stars", () => {
@@ -116,13 +149,13 @@ describe("a task on the screen: the parts and their order", () => {
 });
 
 describe("a task on the screen: waiting", () => {
-  test("«Смотрю на экран…» until the start, then «Решаю задачу…» below the start", () => {
+  test("«Разбираюсь с задачей…» until the start, then «Решаю задачу…» below the start", () => {
     render(<AnswerList />);
     apply(started(1));
-    expect(screen.getByText("Смотрю на экран…")).toBeTruthy();
+    expect(screen.getByText("Разбираюсь с задачей…")).toBeTruthy();
     expect(screen.queryByText("Решаю задачу…")).toBeNull();
     apply(part(1, "start", "Начну с условия"));
-    expect(screen.queryByText("Смотрю на экран…")).toBeNull();
+    expect(screen.queryByText("Разбираюсь с задачей…")).toBeNull();
     // under the start: what is being read does not move when the placeholder goes
     expect(before(screen.getByText("Начну с условия"), screen.getByText("Решаю задачу…"))).toBe(true);
     apply(part(1, "start", ", потом считаем"));
@@ -181,12 +214,13 @@ describe("a task on the screen: errors", () => {
     expect(screen.queryByText("Решаю задачу…")).toBeNull();
   });
 
-  test("the retry hint is about the screen, not about the last phrase", () => {
+  test("the texts are about the screen, not about the last phrase", () => {
     render(<AnswerList />);
     const wanted: Partial<Record<ErrorCode, string>> = {
       LLM_NETWORK: "Нет связи с Claude. Проверь интернет и сними задачу ещё раз (Ctrl+Shift+S).",
       LLM_OVERLOADED: "Claude сейчас перегружен. Сними задачу ещё раз (Ctrl+Shift+S).",
       LLM_RATE_LIMIT: "Слишком много запросов к Claude. Подожди минуту и сними задачу ещё раз (Ctrl+Shift+S).",
+      LLM_REFUSED: "Claude отказался решать эту задачу.",
       LLM_FAILED:
         "Ответ не получился из-за внутренней ошибки. Сними задачу ещё раз (Ctrl+Shift+S); подробности — в логе.",
     };
@@ -200,6 +234,7 @@ describe("a task on the screen: errors", () => {
 
   test("voice answers keep their texts", () => {
     expect(errorText.LLM_NETWORK()).toBe("Нет связи с Claude. Проверь интернет и нажми Ctrl+Shift+A.");
+    expect(errorText.LLM_REFUSED()).toBe("Claude отказался отвечать на этот вопрос.");
     expect(errorText.LLM_OVERLOADED()).toBe("Claude сейчас перегружен. Нажми Ctrl+Shift+A, чтобы попробовать ещё раз.");
   });
 
@@ -207,7 +242,7 @@ describe("a task on the screen: errors", () => {
     render(<AnswerList />);
     apply(started(1), failed(1, "SCREEN_FAILED"));
     expect(screen.getByText(errorText.SCREEN_FAILED())).toBeTruthy();
-    expect(screen.queryByText("Смотрю на экран…")).toBeNull();
+    expect(screen.queryByText("Разбираюсь с задачей…")).toBeNull();
   });
 });
 
