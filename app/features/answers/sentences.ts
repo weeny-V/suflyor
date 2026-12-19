@@ -14,7 +14,7 @@ const NOT_AN_END = [
 ];
 /** These are words of their own too («всё ок», "5 sec", "No."): only before a number. */
 const NOT_AN_END_BEFORE_NUMBER = /(?:^|[^\p{L}\p{N}])(?:[Оо]к|[Ss]ec|No)$/u;
-const NUMBER = /^\*{0,3}\p{N}/u;
+const NUMBER = /^\*{0,3}`?\p{N}/u;
 
 function isAbbreviation(before: string, after: string): boolean {
   if (NOT_AN_END.some((re) => re.test(before))) return true;
