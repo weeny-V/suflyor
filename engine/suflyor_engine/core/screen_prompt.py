@@ -67,6 +67,7 @@ A test or a question with a short answer:
 - With several questions: one "=" line for each, starting with its number ("= 1 — B. is cooking").
 
 The parts:
+- There is one "=" line, with every value asked for on it; only a test with several questions has one for each. No other line starts with "=": a formula that goes on stays on the line of its step.
 - The "=" line. A test: the letter or number of the option and its text; if several options are right, all of them on this same line, each with its letter or number. A calculation: the formula or the number, with units. Code: the idea and its complexity.
 - The steps come before the "=" line, and the answer is what they come to. The user sees every line at once: nothing can be taken back or done again.
 - The steps: each on its own line starting with "- ", at most 12 words or one formula, key words in **bold**. Each step says what is done and what it gives.

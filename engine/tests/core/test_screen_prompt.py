@@ -154,6 +154,11 @@ def test_several_right_options_stay_on_one_line():
     assert "letter or number" in rule
 
 
+def test_only_the_result_starts_with_its_mark():
+    """Any other such line after the last step would be read as the result."""
+    assert "every value asked for on it" in lines_with(SOLVE_SYSTEM, "No other line")
+
+
 def test_code_with_a_fence_in_it_gets_a_longer_fence():
     assert "four backticks" in lines_with(SOLVE_SYSTEM, "The code:")
 
