@@ -32,6 +32,7 @@ from scripts._common import (
     get_key,
     known_models,
     margined,
+    maybe_billed,
     median,
     percent,
     read_anthropic_key,
@@ -198,6 +199,7 @@ async def ask(
         state.requests += 1
         started = clock()
         kind: str | None = None
+        billed = True  # a detector reply carries no usage: counted at its worst
         try:
             verdict = await detect(llm, key, model, detector_input(case))
             outcome = Outcome(case, verdict, None, clock() - started)
@@ -208,15 +210,19 @@ async def ask(
                 ("timeout", e.kind) if timed_out else ("error", e.kind)
             )
             outcome = Outcome(case, None, failure, clock() - started)
+            billed = maybe_billed(e)
             if e.blocks_answers:
                 state.stopped = e.kind
         except Exception as e:  # a script's boundary: report it, go on
             kind = type(e).__name__
             outcome = Outcome(case, None, ("error", kind), clock() - started)
-        # classify tells no usage: every request is counted at its worst
-        state.budget.settle(worst, worst)
-        if state.stopped is None and state.streak.note(kind):
-            state.stopped = f"{Streak.LIMIT} requests in a row were rejected"
+        except BaseException:  # Ctrl+C, a cancel: the request may be billed
+            state.budget.settle(worst, worst)
+            raise
+        state.budget.settle(worst, worst if billed else 0.0)
+        why = state.streak.note(kind)
+        if state.stopped is None and why:
+            state.stopped = why
         return outcome
 
 
@@ -498,6 +504,7 @@ async def run(
             await llm.check_key(key)
         except LlmError as e:
             print(f"The key check failed ({e.kind}); nothing was measured.")
+            done = True
             return 1
         gate = asyncio.Semaphore(max(1, args.concurrency))
         started = clock()
@@ -517,7 +524,9 @@ async def run(
         await llm.aclose()
         print(
             f"{'' if done else 'Interrupted. '}Spent (at most): "
-            f"${state.budget.spent:.4f} for {state.requests} requests "
+            f"${state.budget.spent:.4f}"
+            f"{'' if done else f' (plus ${state.budget.reserved:.4f} reserved)'} "
+            f"for {state.requests} requests "
             "(a detector reply carries no usage, so each is counted at its worst)."
         )
 

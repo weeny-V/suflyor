@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from suflyor_engine.adapters.storage.keys import KeyringKeyStore
-from suflyor_engine.core.llm_types import DEFAULT_MODELS, LlmModel, LlmUsage
+from suflyor_engine.core.llm_types import DEFAULT_MODELS, LlmError, LlmModel, LlmUsage
 
 # The one place with prices. Update both the numbers and the date together.
 PRICES_DATE = "2026-12-19"
@@ -117,19 +117,50 @@ class Budget:
         self.spent += actual
 
 
-class Streak:
-    """Stops a run after this many rejected requests in a row: the same request
-    would be rejected again and again, at the user's cost."""
+# Errors that mean the provider did not start the request: nothing is billed. For any
+# other outcome (a timeout, a reset, an unexpected error, a cancel) the provider may
+# have billed the cache write and the thinking, so the worst case is counted.
+UNBILLED_KINDS = frozenset(
+    {
+        "no_key",
+        "bad_key",
+        "no_balance",
+        "rate_limit",
+        "overloaded",
+        "bad_model",
+        "rejected",
+    }
+)
 
-    LIMIT = 3
+
+def maybe_billed(error: BaseException) -> bool:
+    return not (isinstance(error, LlmError) and error.kind in UNBILLED_KINDS)
+
+
+class Streak:
+    """Stops a run after rejected requests in a row (the same request would be
+    rejected again and again) or after failures of any kind in a row, at the user's
+    cost."""
+
+    REJECTED_LIMIT = 3
+    FAILED_LIMIT = 4
 
     def __init__(self) -> None:
         self.rejected = 0
+        self.failed = 0
 
-    def note(self, kind: str | None) -> bool:
-        """Record the result of a request; True once the run should stop."""
+    def note(self, kind: str | None) -> str | None:
+        """Record the result of a request (None: success); why to stop, if so."""
+        if kind is None:
+            self.rejected = self.failed = 0
+            return None
+        self.failed += 1
         self.rejected = self.rejected + 1 if kind == "rejected" else 0
-        return self.rejected >= self.LIMIT
+        if self.rejected >= self.REJECTED_LIMIT:
+            return f"{self.REJECTED_LIMIT} requests in a row were rejected"
+        if self.failed >= self.FAILED_LIMIT:
+            return f"{self.FAILED_LIMIT} requests in a row failed"
+        return None
 
 
 def find_model(model_id: str) -> LlmModel | None:
@@ -158,7 +189,9 @@ def announce(estimate: Estimate, what: str, yes: bool, max_usd: float) -> None:
     )
     print(
         f"Limit --max-usd ${max_usd:g}: before each request the run stops if the "
-        "money spent plus its worst case would pass the limit."
+        "money spent plus its worst case would pass the limit. The worst case is an "
+        "estimate: if a request's real usage is above it, the limit can be passed by "
+        "that difference, by one request at most."
     )
     if not yes:
         print(

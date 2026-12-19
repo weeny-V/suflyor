@@ -1011,6 +1011,8 @@ async def test_the_spent_sum_is_printed_also_when_the_run_is_interrupted(
         )  # fmt: skip
     out = capsys.readouterr().out
     assert "Interrupted. Spent" in out
+    spent = float(re.search(r"Interrupted\. Spent \$(\d+\.\d+)", out).group(1))  # type: ignore[union-attr]
+    assert spent > ANSWER_MAX_TOKENS * 10 / 1e6  # a cancel may be billed in full
 
 
 async def test_three_rejected_requests_in_a_row_stop_the_run(
@@ -1024,3 +1026,167 @@ async def test_three_rejected_requests_in_a_row_stop_the_run(
     assert code == 1
     assert len(llm.calls_to("answer")) == 3
     assert "Stopped: 3 requests in a row were rejected" in capsys.readouterr().out
+
+
+# --- fix round 2 ------------------------------------------------------------
+
+
+def measure_total(out: str) -> float:
+    return float(re.search(r"Total: \$(\d+\.\d+)", squash(out)).group(1))  # type: ignore[union-attr]
+
+
+async def test_requests_of_unknown_outcome_are_priced_at_worst_and_stop_the_run(
+    capsys: pytest.CaptureFixture[str],
+):
+    timeouts = [[LlmError("network", "answer: TimeoutError")] for _ in range(20)]
+    code, llm = await run_measure(
+        "--questions", "5", "--cold-questions", "1", "--profile-tokens", "600",
+        llm=FakeLlm(answers=[["a"], ["b"], *timeouts]),
+    )  # fmt: skip
+    out = capsys.readouterr().out
+    assert code == 1
+    assert len(llm.calls_to("answer")) == 2 + 4  # the fourth failure in a row stops it
+    assert "Stopped: 4 requests in a row failed" in squash(out)
+    # every failed request may have been billed (the cache write, the thinking)
+    assert measure_total(out) > 4 * ANSWER_MAX_TOKENS * 10 / 1e6
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "no_key",
+        "bad_key",
+        "no_balance",
+        "rate_limit",
+        "overloaded",
+        "bad_model",
+        "rejected",
+    ],
+)
+async def test_clearly_unbilled_errors_cost_nothing(
+    kind: str, capsys: pytest.CaptureFixture[str]
+):
+    code, _ = await run_measure(
+        "--questions", "1", "--cold-questions", "0", "--profile-tokens", "600",
+        "--sections", "matrix",
+        llm=FakeLlm(answers=[[LlmError(kind, "x")]]),  # type: ignore[arg-type]
+    )  # fmt: skip
+    out = capsys.readouterr().out
+    assert measure_total(out) < 0.01  # the other answers only, not a worst case
+
+
+async def test_a_cancelled_warm_up_and_a_failed_one_are_priced_at_worst(
+    capsys: pytest.CaptureFixture[str],
+):
+    llm = FakeLlm()
+    llm.errors["warm_up"] = LlmError("network", "warm-up: reset")
+    await run_measure(
+        "--questions", "1", "--cold-questions", "0", "--profile-tokens", "600", llm=llm
+    )
+    assert measure_total(capsys.readouterr().out) > 0.003
+
+
+async def test_errors_of_any_kind_in_a_row_stop_but_a_success_resets_the_count(
+    capsys: pytest.CaptureFixture[str],
+):
+    odd = [
+        [LlmError("failed", "x")],
+        [LlmError("network", "x")],
+        [LlmError("failed", "x")],
+    ]
+    answers = [*odd, ["fine"], *odd, ["fine"], *odd, ["fine"]]
+    code, llm = await run_measure(
+        "--questions", "3", "--cold-questions", "0", "--profile-tokens", "600",
+        llm=FakeLlm(answers=answers),
+    )  # fmt: skip
+    assert len(llm.calls_to("answer")) == 18  # all of them: never 4 in a row
+    assert "Stopped" not in capsys.readouterr().out
+
+
+async def test_a_later_warm_answer_that_read_no_cache_is_flagged_and_left_out(
+    capsys: pytest.CaptureFixture[str],
+):
+    miss = LlmUsage(input=11000, cache_read=0, cache_write=0, output=50)
+    llm = FakeLlm(answers=[["ok"], ["text", miss], ["ok"]])
+    code, _ = await run_measure(
+        "--questions", "1", "--cold-questions", "0", "--profile-tokens", "600", llm=llm
+    )
+    out = capsys.readouterr().out
+    row = next(
+        squash(x)
+        for x in out.splitlines()
+        if squash(x).startswith("between_tools warm uk")
+    )
+    assert "n=0" in row and "miss=1" in row  # not in the medians
+    assert code == 1
+    assert "1 warm answers read nothing from the cache" in squash(out)
+
+
+async def test_two_cache_misses_in_a_row_stop_the_run(
+    capsys: pytest.CaptureFixture[str],
+):
+    miss = LlmUsage(input=11000, cache_read=0, cache_write=0, output=50)
+    llm = FakeLlm(answers=[["ok"], ["x", miss], ["x", miss], ["ok"]])
+    code, llm = await run_measure(
+        "--questions", "3", "--cold-questions", "0", "--profile-tokens", "600", llm=llm
+    )
+    assert code == 1
+    assert len(llm.calls_to("answer")) == 3
+    assert "Stopped: 2 warm answers in a row read nothing from the cache" in squash(
+        capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize("script", [eval_detector, measure_answers])
+async def test_a_failed_key_check_is_not_an_interruption(
+    script: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    llm = FakeLlm()
+    llm.errors["check_key"] = LlmError("bad_key", "401")
+    spy = Spy(llm)
+    code = await script.run(
+        ["--yes"], llm_factory=spy.make_client, read_key=spy.read_key
+    )
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "key check failed" in out
+    assert "Interrupted" not in out
+
+
+@pytest.mark.parametrize("script", [eval_detector, measure_answers])
+async def test_the_limit_text_says_how_it_can_be_passed(
+    script: Any, capsys: pytest.CaptureFixture[str]
+):
+    await script.run([], llm_factory=Spy().make_client, read_key=Spy().read_key)
+    out = squash(capsys.readouterr().out)
+    assert "can be passed by" in out and "real usage" in out and "worst case" in out
+
+
+async def test_eval_unknown_outcomes_are_priced_at_worst_and_stop_the_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases = [case(f"c{i}", f"W{i}", "question") for i in range(10)]
+    table = {f"W{i}": LlmError("network", "reset") for i in range(10)}
+    code, llm = await run_eval_cases(tmp_path, cases, table, "--concurrency", "1")
+    out = squash(capsys.readouterr().out)
+    assert code == 1
+    assert len(llm.calls_to("classify")) == 4
+    assert "Stopped: 4 requests in a row failed" in out
+    assert "Spent (at most): $0.0" in out and "for 4 requests" in out
+
+
+def spent_of(out: str) -> float:
+    found = re.search(r"Spent \(at most\): \$(\d+\.\d+)", out)
+    assert found, out
+    return float(found.group(1))
+
+
+async def test_eval_clearly_unbilled_errors_cost_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    cases, table = good_cases()
+    await run_eval_cases(tmp_path, cases, table)
+    full = spent_of(capsys.readouterr().out)
+    table["TWO"] = LlmError("overloaded", "529")
+    await run_eval_cases(tmp_path, cases, table)
+    assert spent_of(capsys.readouterr().out) < full

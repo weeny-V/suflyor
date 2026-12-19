@@ -40,6 +40,7 @@ from scripts._common import (
     get_key,
     known_models,
     margined,
+    maybe_billed,
     median,
     read_anthropic_key,
 )
@@ -343,6 +344,7 @@ class Run:
     usage: LlmUsage | None = None
     error: str | None = None
     text: str = ""
+    miss: bool = False  # a warm answer that read nothing from the cache
 
 
 @dataclass
@@ -359,6 +361,8 @@ class Context:
     checked: set[str] = field(default_factory=set)
     requests: int = 0
     at_most_requests: int = 0
+    misses: int = 0
+    miss_streak: int = 0
     errors: int = 0
     stopped: str | None = None
 
@@ -383,8 +387,9 @@ class Context:
         kind = e.kind if isinstance(e, LlmError) else type(e).__name__
         if isinstance(e, LlmError) and e.blocks_answers:
             self.stop(kind)
-        if self.streak.note(kind):
-            self.stop(f"{Streak.LIMIT} requests in a row were rejected")
+        why = self.streak.note(kind)
+        if why:
+            self.stop(why)
         return kind
 
     def settle(self, worst: float, actual: float, *, at_most: bool = False) -> None:
@@ -420,16 +425,20 @@ async def timed_answer(
             run.first_s = run.end_s
         ctx.streak.note(None)
     except BaseException as e:
-        if not isinstance(e, Exception):  # Ctrl+C or cancellation: nothing known
-            ctx.settle(worst, worst if parts else 0.0, at_most=bool(parts))
+        if not isinstance(e, Exception):  # Ctrl+C or a cancel: the provider may bill it
+            ctx.settle(worst, worst, at_most=True)
             raise
         run.error = ctx.fail(e)
+        billed = maybe_billed(e) or bool(parts)
+    else:
+        billed = False
     run.text = "".join(parts)
     if run.usage is not None:
         ctx.settle(worst, cost_usd(model.id, run.usage))
     else:
-        # failed after the text began: the provider may bill all of it
-        ctx.settle(worst, worst if parts else 0.0, at_most=bool(parts))
+        # No usage came: unless the error is clearly one that bills nothing, the
+        # provider may bill the cache write and the thinking, so the worst case counts.
+        ctx.settle(worst, worst if billed else 0.0, at_most=billed)
     return run
 
 
@@ -440,9 +449,12 @@ async def warm_up(ctx: Context, name: str, model: LlmModel, prompt: Prompt) -> b
     started = ctx.clock()
     try:
         usage = await ctx.llm.warm_up(ctx.key, model, prompt)
-    except Exception as e:
+    except BaseException as e:
+        if not isinstance(e, Exception):
+            ctx.settle(worst, worst, at_most=True)
+            raise
         kind = ctx.fail(e)
-        ctx.settle(worst, 0.0)
+        ctx.settle(worst, worst if maybe_billed(e) else 0.0, at_most=maybe_billed(e))
         ctx.warm_ups.append(f"{name}: warm-up failed ({kind})")
         ctx.stop(f"the warm-up failed ({kind}); numbers without a cache are worthless")
         return False
@@ -459,14 +471,23 @@ async def warm_up(ctx: Context, name: str, model: LlmModel, prompt: Prompt) -> b
 def check_cache(ctx: Context, name: str, run: Run) -> None:
     """The first answer after a warm-up must read the cache: otherwise every warm
     answer is really a cold one, and costs as much."""
-    if name in ctx.checked or run.usage is None:
+    if run.usage is None:
         return
+    first = name not in ctx.checked
     ctx.checked.add(name)
-    if run.usage.cache_read == 0:
+    if run.usage.cache_read > 0:
+        ctx.miss_streak = 0
+        return
+    run.miss = True  # not in the medians of the warm row
+    ctx.misses += 1
+    ctx.miss_streak += 1
+    if first:
         ctx.stop(
             "the first answer after the warm-up read nothing from the cache "
             "(profile too short for caching, or a changed prompt)"
         )
+    elif ctx.miss_streak >= 2:
+        ctx.stop("2 warm answers in a row read nothing from the cache")
 
 
 def _record(ctx: Context, label: tuple[str, str, str], run: Run) -> None:
@@ -548,6 +569,9 @@ async def cancelled_answer(ctx: Context, prompt: Prompt) -> bool:
                     break
     except Exception as e:
         ctx.fail(e)
+    except BaseException:
+        ctx.settle(worst, worst, at_most=True)
+        raise
     ctx.settle(worst, worst, at_most=True)
     return True
 
@@ -591,8 +615,9 @@ def _stats(values: Sequence[float]) -> str:
 
 def _row(model_id: str, label: tuple[str, str, str], runs: Sequence[Run]) -> str:
     variant, cache, lang = label
-    done = [r for r in runs if r.error is None and r.usage is not None]
+    done = [r for r in runs if r.error is None and r.usage is not None and not r.miss]
     errors = sum(1 for r in runs if r.error is not None)
+    misses = sum(1 for r in runs if r.miss)
     hits = sum(1 for r in done if r.usage and r.usage.cache_read > 0)
 
     def avg(pick: Callable[[LlmUsage], int]) -> int:
@@ -602,7 +627,9 @@ def _row(model_id: str, label: tuple[str, str, str], runs: Sequence[Run]) -> str
     first = [r.first_s for r in done if r.first_s is not None]
     end = [r.end_s for r in done if r.end_s is not None]
     price = sum(cost_usd(model_id, r.usage) for r in done if r.usage)
-    note = f" errors={errors}" if errors else ""
+    note = (f" errors={errors}" if errors else "") + (
+        f" miss={misses}" if misses else ""
+    )
     return (
         f"{variant:<13} {cache:<5} {lang:<3} n={len(done)} hit={hits}{note}"
         f" | first {_stats(first)} s | end {_stats(end)} s"
@@ -655,7 +682,9 @@ def _compare_with_target(ctx: Context) -> None:
     for (variant, cache, _), runs in ctx.cells.items():
         if variant != "reconnect":
             groups.setdefault((variant, cache), []).extend(
-                r.first_s for r in runs if r.first_s is not None and r.error is None
+                r.first_s
+                for r in runs
+                if r.first_s is not None and r.error is None and not r.miss
             )
     if not groups:
         return
@@ -688,8 +717,13 @@ def print_total(ctx: Context) -> None:
     )
     if ctx.at_most_requests:
         print(
-            f"{ctx.at_most_requests} of them failed after the text began or were "
-            "cancelled: their usage is unknown and they are priced at most."
+            f"{ctx.at_most_requests} of them failed (or were cut short) before their usage arrived "
+            "and may be billed: they are priced at most."
+        )
+    if ctx.misses:
+        print(
+            f"{ctx.misses} warm answers read nothing from the cache; they are left out "
+            "of the warm rows' medians (miss=n in the row)."
         )
     if ctx.stopped:
         left = max(0, count_requests(ctx.args) - ctx.requests)
@@ -702,7 +736,7 @@ def _firsts(ctx: Context, step: str) -> list[float]:
         for label, runs in ctx.cells.items()
         if label[0] == "reconnect" and label[1] == step
         for r in runs
-        if r.first_s is not None and r.error is None
+        if r.first_s is not None and r.error is None and not r.miss
     ]
 
 
@@ -794,15 +828,17 @@ async def run(
         done = True
     except LlmError as e:
         print(f"The key check failed ({e.kind}); nothing was measured.")
+        done = True
         return 1
     finally:
         await llm.aclose()
         if not done:
             print(
-                f"Interrupted. Spent ${ctx.budget.spent:.4f} for {ctx.requests} "
+                f"Interrupted. Spent ${ctx.budget.spent:.4f} (plus "
+                f"${ctx.budget.reserved:.4f} reserved) for {ctx.requests} "
                 "requests (at most for those that were cut short)."
             )
-    return 1 if ctx.errors or ctx.stopped else 0
+    return 1 if ctx.errors or ctx.stopped or ctx.misses else 0
 
 
 def main() -> None:
