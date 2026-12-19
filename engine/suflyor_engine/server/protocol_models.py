@@ -292,7 +292,7 @@ class AnswerHistoryItem(BaseModel):
     fix_result: Annotated[
         str,
         Field(
-            description='The right answer and why, as `result` and `why` of answer.check; empty unless corrected'
+            description='As `result` of answer.check, like `fix_why` and its `why`; empty unless corrected'
         ),
     ]
     fix_why: str

@@ -304,11 +304,34 @@ describe("a task on the screen: an answer without a start", () => {
     expect(screen.getAllByRole("deletion").map((x) => x.textContent)).toEqual(["2 — A", "Бо так."]);
   });
 
-  test("another number of lines: the whole answer is struck through", () => {
+  test("an answer that was missed is added, and nothing is struck through", () => {
     render(<AnswerList />);
-    apply(started(1), part(1, "result", "1 — B\n2 — A"), check(1, "corrected", "1 — B\n2 — C\n3 — D"));
-    expect(screen.getAllByRole("deletion")).toHaveLength(1);
-    expect(document.querySelectorAll("p")).toHaveLength(5);
+    apply(started(1), part(1, "result", "1 — B\n3 — A"), part(1, "body", "Бо так."));
+    apply(check(1, "corrected", "1 — B\n3 — A\n2 — C"));
+    expect(screen.queryByRole("deletion")).toBeNull();
+    expect(before(screen.getByText("Поправка"), screen.getByText("2 — C"))).toBe(true);
+    expect(screen.getAllByText("1 — B")).toHaveLength(1);
+  });
+
+  test("one wrong, one missed", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "1 — B\n3 — A"), check(1, "corrected", "1 — B\n3 — D\n2 — C"));
+    expect(screen.getAllByRole("deletion").map((x) => x.textContent)).toEqual(["3 — A"]);
+    expect([...document.querySelectorAll("p")].map((x) => x.textContent)).toEqual(["1 — B", "3 — A", "3 — D", "2 — C"]);
+  });
+
+  test("a part of the answer was too much: it is struck through, the right answer is told", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "x = 2\nx = 3"), check(1, "corrected", "x = 2"));
+    expect(screen.getAllByRole("deletion").map((x) => x.textContent)).toEqual(["x = 3"]);
+    expect(screen.getAllByText("x = 2")).toHaveLength(2);
+  });
+
+  test("the folded title tells the line that was corrected, not the first one", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "1 — B\n3 — A"), check(1, "corrected", "1 — B\n3 — B. since"), done(1));
+    fireEvent.click(header());
+    expect(header().textContent).toBe("Задача с экрана — поправка: 3 — B. since");
   });
 
   test("the folded title tells the right answer", () => {
@@ -317,7 +340,7 @@ describe("a task on the screen: an answer without a start", () => {
     fireEvent.click(header());
     expect(header().textContent).toBe("Задача с экрана — C. is cooking");
     apply(check(1, "corrected", "**B.** cooks", "Це щоранку."));
-    expect(header().textContent).toBe("Задача с экрана — B. cooks");
+    expect(header().textContent).toBe("Задача с экрана — поправка: B. cooks");
   });
 });
 

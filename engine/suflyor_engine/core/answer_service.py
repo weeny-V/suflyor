@@ -20,7 +20,7 @@ them is still without an answer: a new one replaces it, the others stay. A quick
 that is being checked is an answer already: its check goes on next to the new task, so
 several may run at once. These cards have nothing to do with phrases: no question
 continues such a card, and `answer_last` does not see it. But every answer is told about
-`_solved`, the newest solved one, while it is fresh.
+the newest task that has an answer, while it is fresh (`_task_asked_about`).
 A picture goes with the conversation; while off, only if that is fresh (`_talk`).
 
 Modes. off <-> listening, then closed. Phrases are judged only while listening;
@@ -143,7 +143,8 @@ class AnswerService:
         self._them_spoke_at = 0.0  # last partial or final of the other side
         self._candidate: _Candidate | None = None
         self._cards: list[CardRun] = []
-        self._solved: ScreenRun | None = None  # may have left the cards already
+        # the newest finished task; it may have left the cards already
+        self._solved: ScreenRun | None = None
         self._next_id = 1  # never starts over: the UI knows old cards by their ids
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -461,12 +462,19 @@ class AnswerService:
         self._next_id += 1
         self._access.note_request()
         context = self._said_before(question)
-        screen = self._solved.asked_about() if self._solved else None
+        screen = self._task_asked_about()
         epoch, block = self._access.epoch, self._access.blocked
         run.task = self._spawn(
             self._write(run, config.active, context, screen, epoch, block)
         )
         return run
+
+    def _task_asked_about(self) -> str | None:
+        """A task counts from its answer on, also while that is still being checked."""
+        tasks = [c for c in self._cards if isinstance(c, ScreenRun) and c.answered]
+        if self._solved is not None:
+            tasks.append(self._solved)
+        return max(tasks, key=lambda task: task.id).asked_about() if tasks else None
 
     def _said_before(self, question: tuple[Utterance, ...]) -> list[Utterance]:
         """The conversation up to the end of the question, without the question itself.

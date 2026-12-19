@@ -81,10 +81,15 @@ class AnswerParser:
         """The line "---" has come."""
         return self._separated
 
+    @property
+    def in_bullets(self) -> bool:
+        """A bullet has come, and another one may follow."""
+        return self._phase == "bullets" and self._bullets_started
+
     def continue_bullet(self) -> bool:
         """At the start of a line: what follows goes on with the last bullet, after a
         space. False, and nothing changes, if the bullets have not begun or are over."""
-        if self._phase != "bullets" or not self._bullets_started or self._line:
+        if not self.in_bullets or self._line:
             return False
         self._kind = "bullet"
         self._bullet_has_text = True

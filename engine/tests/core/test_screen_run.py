@@ -145,6 +145,22 @@ async def test_steps_written_first_are_shown_below_the_whole_result() -> None:
     assert card.text("bullets") == "первый вызов: [1]\nтретий: [1, 3]"
 
 
+async def test_formula_in_the_steps_is_not_shown_as_the_result() -> None:
+    card = Card(
+        ["?"],
+        ["- v² = 2gh\n= 2·10·5\n", "= 100\n- корень\n", "= 10 м/с\n", "---\nТак."],
+    )
+    await card.finish()
+    assert card.text("result") == "10 м/с"
+    assert card.text("bullets") == "v² = 2gh = 2·10·5 = 100\nкорень"
+
+
+async def test_solution_cut_after_a_formula_is_asked_for_again() -> None:
+    card = Card(["?"], ["- a\n= 2·5\n= 1", LlmError("network")], [SOLUTION])
+    await card.finish(5)
+    assert card.text("result") == "10 м/с"
+
+
 async def test_steps_without_a_result_are_shown_at_the_end() -> None:
     card = Card(["?"], [STEPS])
     await card.finish()
@@ -446,7 +462,8 @@ async def test_correction_stands_next_to_the_quick_answer() -> None:
         "",
         "",
     )
-    assert card.run.asked_about() is None
+    # not yet checked, but this is what the user talks about already
+    assert card.run.asked_about() == "answer: C. is cooking\nsaid:\nБо є слово now."
     await card.clock.advance(5)
     assert work.done() and card.error is None
     assert verdicts(card) == [
@@ -458,7 +475,9 @@ async def test_correction_stands_next_to_the_quick_answer() -> None:
     assert (r.result, r.body) == ("C. is cooking", "Бо є слово now.")
     assert (r.fix_result, r.fix_why) == ("B. cooks", "Бо це щоранку.")
     assert card.run.asked_about() == "answer: B. cooks\nsaid:\nБо це щоранку."
-    await card.clock.advance(ASKED_ABOUT_S)
+    await card.clock.advance(ASKED_ABOUT_S - 1)
+    assert card.run.asked_about() is not None  # counted from the correction
+    await card.clock.advance(1)
     assert card.run.asked_about() is None
 
 

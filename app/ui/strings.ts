@@ -271,6 +271,7 @@ export const strings = {
   screenConfirmed: "Перепроверено",
   screenCheckFailed: "Перепроверить не вышло",
   screenFix: "Поправка",
+  screenCardFixed: (line: string) => `поправка: ${line}`,
   sourceFiles: (names: string[]) => `из: ${names.join(", ")}`,
   sourceGeneral: "из общих знаний",
   sourceTemplate: "В файлах этого нет — подставь своё",

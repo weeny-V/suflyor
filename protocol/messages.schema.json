@@ -230,7 +230,7 @@
           "oneOf": [{ "$ref": "#/$defs/AnswerCheckState" }, { "type": "null" }]
         },
         "fix_result": {
-          "description": "The right answer and why, as `result` and `why` of answer.check; empty unless corrected",
+          "description": "As `result` of answer.check, like `fix_why` and its `why`; empty unless corrected",
           "type": "string"
         },
         "fix_why": { "type": "string" },
@@ -577,7 +577,7 @@
       "additionalProperties": false
     },
     "AnswerCheckEvent": {
-      "description": "Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are the right answer when it is corrected, else empty",
+      "description": "Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are empty unless it is corrected. `result` is then the whole right answer: its first lines stand for those of the quick result, in the same order, and only those that were wrong differ; lines beyond them are new",
       "type": "object",
       "properties": {
         "type": { "const": "answer.check" },

@@ -1,6 +1,6 @@
 import pytest
 
-from suflyor_engine.core.screen_format import ScreenParser, ScreenPiece
+from suflyor_engine.core.screen_format import ResultFirst, ScreenParser, ScreenPiece
 
 CODE = (
     "def two_sum(nums, target):\n"
@@ -42,7 +42,16 @@ FORMULA_LINE = (
     "= v ≈ 9,9 м/с\n- v² = 2gh = 98\n- v = √(2gh)\n= √98\n- v ≈ 9,9\n---\nСкорость.\n"
 )
 INDENTED_FORMULA_LINE = "= 42\n- S = a·b\n  = 6 · 7\n- done"
+STEPS_FIRST = (
+    "- Энергия: v² = 2gh\n= 2·10·5\n  = 100\n- Берём корень\n= 10 м/с\n---\nДесять.\n"
+    "@@ general"
+)
+CHAIN_LAST = "- v² = 2gh\n= 2·10·5\n\n=> 100\n= 10 м/с\n```\nx = 1\n```\n---\nТак."
+SEVERAL = "- первый\n- второй\n= 1 — B. is\n= 2 — A\n@@ 1"
 ANSWERS = [
+    STEPS_FIRST,
+    CHAIN_LAST,
+    SEVERAL,
     FULL,
     TRICKY,
     PHYSICS,
@@ -60,13 +69,13 @@ ANSWERS = [
 ]
 
 
-def parse(chunks: list[str]) -> tuple[dict[str, str], tuple]:
+def parse(chunks: list[str], whole: bool = True) -> tuple[dict[str, str], tuple]:
     """The parts that have text, and the sources."""
     p = ScreenParser()
     pieces: list[ScreenPiece] = []
     for c in chunks:
         pieces += p.feed(c)
-    tail, sources = p.finish()
+    tail, sources = p.finish(whole)
     out: dict[str, str] = {}
     for part, text in pieces + tail:
         assert text != ""
@@ -126,10 +135,10 @@ def test_windows_line_breaks_give_the_same(text):
 @pytest.mark.parametrize("text", ANSWERS)
 def test_shown_text_only_grows(text):
     """Cut anywhere, the answer is the beginning of the whole one: nothing shown has
-    to be taken back, and nothing that came is missing but a marker or a language."""
+    to be taken back."""
     whole, _ = parse([text])
     for i in range(len(text)):
-        for part, shown in parse([text[:i]])[0].items():
+        for part, shown in parse([text[:i]], whole=False)[0].items():
             assert whole.get(part, "").startswith(shown), text[:i]
 
 
@@ -306,13 +315,98 @@ def test_formula_on_a_new_line_continues_the_step():
     [
         ("= r\n- a\n= b\n= c\n- d", "a = b = c\nd"),
         ("= r\n- a\n\n=> b\n- c", "a => b\nc"),
-        ("- a\n= r\n- b\n== c", "a\nb == c"),
         ("= r\n- a\n-  \n= b\n- c", "a = b\nc"),
     ],
 )
 def test_step_goes_on_after_lines_with_equals(text, steps):
     assert parse([text])[0] == {"result": "r", "bullets": steps}
     assert parse(list(text))[0] == {"result": "r", "bullets": steps}
+
+
+def test_formula_after_a_step_is_not_the_result_if_another_step_follows():
+    assert parse([STEPS_FIRST])[0] == {
+        "bullets": "Энергия: v² = 2gh = 2·10·5 = 100\nБерём корень",
+        "result": "10 м/с",
+        "body": "Десять.",
+    }
+    assert parse(["- a\n= r\n- b\n== c"])[0] == {"bullets": "a = r\nb == c"}
+
+
+@pytest.mark.parametrize(
+    "after", ["", "\n", "\n---\n", "\n\n---", "\n@@ 1", "\n```\nx\n```", "\nText."]
+)
+def test_formula_after_the_last_step_is_the_result(after):
+    out, _ = parse([f"- a\n- b\n= 2·5\n= 10 м/с{after}"])
+    assert (out["bullets"], out["result"]) == ("a\nb = 2·5", "10 м/с")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    ["1 — B. is\n2 — A", "1) 5 м\n2) 7 м", "Q1: да\nQ2: нет", "B. TCP\nD. UDP"],
+)
+def test_answers_to_several_questions_after_the_steps(lines):
+    marked = "\n".join(f"= {line}" for line in lines.split("\n"))
+    assert parse([f"- a\n{marked}\n---\nТак."])[0] == {
+        "bullets": "a",
+        "result": lines,
+        "body": "Так.",
+    }
+
+
+def test_values_with_units_are_not_answers_to_several_questions():
+    out, _ = parse(["- a\n= 5 м\n= 10 Н\n---"])
+    assert out == {"bullets": "a = 5 м", "result": "10 Н"}
+
+
+def test_last_formula_of_a_chain_is_the_result():
+    out, _ = parse([CHAIN_LAST])
+    assert out["bullets"] == "v² = 2gh = 2·10·5 => 100"
+    assert out["result"] == "10 м/с"
+
+
+def test_formula_of_a_cut_answer_is_not_the_result():
+    assert parse(["- a\n= 2·5\n= 10"], whole=False)[0] == {"bullets": "a"}
+    assert parse(["- a\n= 10 м/с\n---"], whole=False)[0]["result"] == "10 м/с"
+
+
+def shown(chunks: list[str]) -> list[str]:
+    """What appears on the card, in this order, with the steps turned round."""
+    parser, order = ScreenParser(), ResultFirst()
+    out: list[ScreenPiece] = []
+    for chunk in chunks:
+        out += order.take(parser.feed(chunk), parser.settled)
+    out += order.take(parser.finish()[0], parser.settled)
+    return [part for part, _ in out + order.finish(True)]
+
+
+@pytest.mark.parametrize("split", [list, lambda text: [text]])
+@pytest.mark.parametrize("text", ANSWERS + ["- a\nthen\n= 5\n- b", CODE_FIRST])
+def test_steps_are_never_shown_before_the_result_is_whole(text, split):
+    parts = shown(split(text))
+    if "result" in parts and "bullets" in parts:
+        last = len(parts) - 1 - parts[::-1].index("result")
+        assert parts.index("bullets") > last
+
+
+def test_steps_wait_for_a_result_that_comes_after_code_or_text():
+    parts = shown(["- a\n```\nx\n```\n", "= 5\n", "---\nSo."])
+    assert parts == ["code", "result", "bullets", "body"]
+    parts = shown(["- a\nSo ", "it is\n", "= ", "5", " m\n", "---\n", "Yes."])
+    assert parts == ["body", "body", "result", "result", "bullets", "body"]
+    # no result at all
+    assert shown(["- a\n```\nx\n```\n", "---\n", "So."]) == ["code", "bullets", "body"]
+
+
+def test_steps_come_as_soon_as_the_result_is_whole():
+    parser, order = ScreenParser(), ResultFirst()
+    assert order.take(parser.feed("- a\n= 5 м"), parser.settled) == []
+    assert order.take(parser.feed("\n---\n"), parser.settled) == [
+        ("result", "5 м"),
+        ("bullets", "a"),
+    ]
+    parser, order = ScreenParser(), ResultFirst()
+    assert order.take(parser.feed("= 5"), parser.settled) == [("result", "5")]
+    assert order.take(parser.feed("\n- a"), parser.settled) == [("bullets", "a")]
 
 
 def test_nothing_at_all():

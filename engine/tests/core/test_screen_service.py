@@ -459,14 +459,27 @@ async def test_the_last_solved_task_counts(make: MakeRig) -> None:
 
 
 async def test_corrected_answer_is_the_one_that_counts(make: MakeRig) -> None:
-    rig = make([[QUICK], [5.0, "= B. cooks\n---\nЩоранку."], [ANSWER], [ANSWER]])
+    """Also the answer that is still being checked: it is what the user has said."""
+    rig = make(
+        [
+            [START],
+            [SOLVED],
+            [QUICK, 1.0],
+            [5.0, "= B. cooks\n---\nЩоранку."],
+        ]
+    )
     await rig.start()
-    await solve(rig)
-    await settle()
-    await rig.say()
-    assert "screen_task" not in rig.volatile()
+    for _ in range(2):
+        await solve(rig)
+        await settle()
+    rig.llm.answers.insert(0, [ANSWER])
+    await rig.say("почему так быстро?")
+    assert told(rig)[0] == "answer: O(n)"  # the quick answer is not whole yet
+    await rig.clock.advance(1)
+    await rig.say("почему C?")
+    assert told(rig) == ["answer: C. is cooking", "said:", "Бо є слово now."]
     await rig.clock.advance(5)
-    await rig.say()
+    await rig.say("почему не C?")
     assert told(rig) == ["answer: B. cooks", "said:", "Щоранку."]
 
 

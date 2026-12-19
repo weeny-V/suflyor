@@ -26,7 +26,8 @@ It ends as failed
   until then stays on the card;
 - on a block that arrived before the quick look or the solution was sent.
 
-A solved task is what the next questions asked aloud may be about: `asked_about`.
+A solved task is what the next questions asked aloud may be about: `asked_about`. A
+quick answer counts as soon as it is whole, its correction as soon as it has come.
 
 The picture lives only as long as `solve` runs. It, the texts and the names of files are
 never logged.
@@ -99,7 +100,7 @@ class ScreenRun(CardRun):
         super().__init__(id, model, active, sink, clock, sleep)
         self._rect = rect
         self._active = active
-        self.answered = False  # the whole of a quick answer is on the card
+        self.answered = False  # a whole answer is on the card, checked or not
         self._look: _LookKind = "none"
         self._start = ""
         self._start_spaces = ""  # held until more of the start follows
@@ -108,7 +109,7 @@ class ScreenRun(CardRun):
         self._check: CheckState | None = None  # as last told
         self._fix = ("", "")  # the right result and why, when corrected
         self._sent_at = 0.0  # the solution or the check
-        self._solved_at: float | None = None
+        self._settled_at = 0.0  # when the answer, or the verdict on it, was whole
         # only for the log
         self._image_bytes: int | None = None
         self._grabbed_at: float | None = None
@@ -144,11 +145,11 @@ class ScreenRun(CardRun):
         tell(self._sink.screen_started, self.id, replaces)
 
     def asked_about(self) -> str | None:
-        """The task for the prompt of a question asked aloud; None if it is not solved
-        or too old. Without the start; the spoken part only says the same again, so it
+        """The task for the prompt of a question asked aloud; None if it has no answer
+        yet or is too old. Without the start; the spoken part only says the same again, so it
         counts when there are neither steps nor code. Of a corrected answer only what is
         right."""
-        if self._solved_at is None or self._clock() - self._solved_at >= ASKED_ABOUT_S:
+        if not self.answered or self._clock() - self._settled_at >= ASKED_ABOUT_S:
             return None
         if self._check == "corrected":
             result, why = self._fix
@@ -202,7 +203,7 @@ class ScreenRun(CardRun):
         error = await self._ask("screen start", limited_look, lambda: False)
         if self._parts:  # it was a quick answer
             if error is None and self.phase == "writing":
-                self.answered = True
+                self._answer_is_whole()
                 error = await self._check_answer(
                     llm, get_key, image, context, new_block
                 )
@@ -217,7 +218,11 @@ class ScreenRun(CardRun):
     def _end_solved(self) -> None:
         self._end("done")
         if self.phase == "done":
-            self._solved_at = self._clock()
+            self._answer_is_whole()
+
+    def _answer_is_whole(self) -> None:
+        self.answered = True
+        self._settled_at = self._clock()
 
     async def _take_picture(self, grabber: ScreenGrabber) -> ImagePart | None:
         try:
@@ -307,12 +312,13 @@ class ScreenRun(CardRun):
                     if isinstance(item, LlmUsage):
                         self._usage = item
                     else:
-                        for part, text in order.take(parser.feed(item)):
+                        pieces = parser.feed(item)
+                        for part, text in order.take(pieces, parser.settled):
                             self._add(part, text)
             whole = True
         finally:  # of a solution that was cut, also what has been held back
-            pieces, origins = parser.finish()
-            for part, text in [*order.take(pieces), *order.finish(whole)]:
+            pieces, origins = parser.finish(whole)
+            for part, text in [*order.take(pieces, False), *order.finish(whole)]:
                 self._add(part, text)
         if not self._parts:
             raise LlmError("failed", "the solution has no text")

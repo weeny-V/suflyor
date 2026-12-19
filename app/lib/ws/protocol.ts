@@ -326,7 +326,7 @@ export interface AnswerDeltaEvent {
   text: string;
 }
 /**
- * Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are the right answer when it is corrected, else empty
+ * Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are empty unless it is corrected. `result` is then the whole right answer: its first lines stand for those of the quick result, in the same order, and only those that were wrong differ; lines beyond them are new
  */
 export interface AnswerCheckEvent {
   type: "answer.check";
@@ -375,7 +375,7 @@ export interface AnswerHistoryItem {
    */
   check: AnswerCheckState | null;
   /**
-   * The right answer and why, as `result` and `why` of answer.check; empty unless corrected
+   * As `result` of answer.check, like `fix_why` and its `why`; empty unless corrected
    */
   fix_result: string;
   fix_why: string;
