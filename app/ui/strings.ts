@@ -230,9 +230,9 @@ export const strings = {
   answersLabel: "Ответы",
   answerWriting: "Пишу ответ…",
   answerSlow: "Claude отвечает медленно…",
-  sourceFiles: (names: string[]) => `📄 из: ${names.join(", ")}`,
-  sourceGeneral: "🌐 из общих знаний",
-  sourceTemplate: "✏️ В файлах этого нет — подставь своё",
+  sourceFiles: (names: string[]) => `из: ${names.join(", ")}`,
+  sourceGeneral: "из общих знаний",
+  sourceTemplate: "В файлах этого нет — подставь своё",
   skipNote: {
     not_question: () => "Не похоже на вопрос. Ответить всё равно — Ctrl+Shift+A",
     other_person: (addressee) =>
@@ -244,15 +244,18 @@ export const strings = {
   skipNoteOnlyMe: "Режим „Только мне“: имя не прозвучало или это не вопрос. Ответить всё равно — Ctrl+Shift+A",
   engineRestarting: "Движок перезапускается…",
   connecting: "Подключаюсь к движку…",
+  stateNoLink: "Нет связи",
+  stateListening: "Слушаю",
+  stateIdle: "Не слушаю",
   noDevice: "Устройство не определено",
   listen: "Слушать",
   stop: "Стоп",
-  record: "● Запись",
+  record: "Запись",
   recordStop: (seconds: number) => {
     const total = Math.max(0, Math.floor(seconds));
     const m = Math.floor(total / 60);
     const s = String(total % 60).padStart(2, "0");
-    return `■ Стоп ${m}:${s}`;
+    return `Стоп ${m}:${s}`;
   },
   recordLabel: "Метка записи",
   recordLabelPlaceholder: "метка, напр. ru-en",

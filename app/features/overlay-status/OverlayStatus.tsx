@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { openMainWindow } from "../../lib/tauri/engine";
 import type { Command, ErrorCode } from "../../lib/ws/protocol";
-import { LevelMeter } from "../../ui/LevelMeter";
 import { errorText, strings } from "../../ui/strings";
 import { AnswerList } from "../answers/AnswerList";
 import { SkipNote } from "../answers/SkipNote";
 import { isListening, useEngine, type EngineError } from "../engine/store";
 import { TranscriptLine } from "../transcript/TranscriptLine";
+import { StartBlock } from "./StartBlock";
+import { Strip } from "./Strip";
 import { useHotkeys, useOverlaySize } from "./useShell";
 import "./overlay.css";
 
@@ -35,8 +36,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   const {
     conn,
     engine,
-    audio,
-    record,
+    lastSaved,
     error,
     notice,
     stt,
@@ -46,12 +46,12 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
     skipped,
     onlyMe,
     answersState,
+    hasAnswers,
   } = useEngine(
     useShallow((s) => ({
       conn: s.conn,
       engine: s.engine,
-      audio: s.audio,
-      record: s.record,
+      lastSaved: s.record.lastSaved,
       error: s.error,
       notice: s.notice,
       stt: s.stt,
@@ -61,6 +61,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
       skipped: s.skipped,
       onlyMe: s.profiles.items.some((p) => p.id === s.profiles.activeId && p.mode === "only_me"),
       answersState: s.answersState,
+      hasAnswers: s.answers.length > 0,
     })),
   );
   const them = stt.them;
@@ -96,13 +97,22 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   else if (answersState.state === "blocked") problem = { code: answersState.code ?? "LLM_FAILED" };
   else if (error) problem = error;
   else if (notice) status = strings[notice];
-  else if (record.lastSaved) status = strings.saved(baseName(record.lastSaved));
+  else if (lastSaved) status = strings.saved(baseName(lastSaved));
   if (problem) {
     status = describe(problem);
     isError = true;
   }
 
   const needsSetup = problem !== null && SETUP_CODES.includes(problem.code);
+  // nothing will come until the user acts: the next station on the line, not a note at the bottom
+  const isStation = needsSetup && listening && !hasAnswers;
+
+  const linked = connected && engine !== "restarting" && !reconnecting;
+  // the same reasons as in the status: what the strip says and the station must not disagree
+  const hears = listening && linked && !sttDown && !error?.code.startsWith("AUDIO_");
+  const station = !hears ? "heard off" : skipped ? "heard missed" : "heard";
+  const { finals, partial } = transcript.them;
+  const hasHeard = listening || finals.length > 0 || partial !== "" || skipped !== null;
 
   // any user action dismisses the after-restart notice
   const act = useCallback(
@@ -115,54 +125,25 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   useHotkeys(act);
   useOverlaySize();
 
-  const toggleRecord = () => {
-    if (record.recording) return act({ type: "record.stop" });
-    const trimmed = label.trim();
-    act(trimmed ? { type: "record.start", label: trimmed } : { type: "record.start" });
-  };
-
   return (
     <div className="overlay">
-      <div className="drag" data-tauri-drag-region />
-      <div className="device">{audio.device ?? strings.noDevice}</div>
-      <LevelMeter db={audio.db} />
-      <div className="buttons">
-        <button
-          type="button"
-          disabled={!connected}
-          onClick={() => act({ type: listening ? "audio.stop" : "audio.start" })}
-        >
-          {listening ? strings.stop : strings.listen}
-        </button>
-        <button type="button" disabled={!connected} onClick={toggleRecord}>
-          {record.recording ? strings.recordStop(record.seconds) : strings.record}
-        </button>
-        <input
-          className="label"
-          type="text"
-          value={label}
-          maxLength={40}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={strings.recordLabelPlaceholder}
-          aria-label={strings.recordLabel}
-          disabled={!connected || record.recording}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-      </div>
-      <div className="heard">
-        <TranscriptLine finals={transcript.them.finals} partial={transcript.them.partial} />
-        <SkipNote skipped={skipped} onlyMe={onlyMe} />
-      </div>
-      <AnswerList />
-      <div className={isError ? "status error" : "status"} role="status">
-        {status}
-      </div>
-      {needsSetup && (
-        <button type="button" className="configure" onClick={() => void openMainWindow()}>
-          {strings.configure}
-        </button>
+      <Strip listening={listening} linked={linked} label={label} act={act} />
+      {!listening && <StartBlock compact={hasAnswers} label={label} onLabel={setLabel} act={act} />}
+      {hasHeard && (
+        <div className={station}>
+          <TranscriptLine finals={finals} partial={partial} />
+          <SkipNote skipped={skipped} onlyMe={onlyMe} />
+        </div>
       )}
+      <AnswerList />
+      <div className={`message${isStation ? " station" : ""}${isError ? " error" : ""}${status ? "" : " empty"}`}>
+        <p role="status">{status}</p>
+        {needsSetup && (
+          <button type="button" className={isStation ? "primary" : undefined} onClick={() => void openMainWindow()}>
+            {strings.configure}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

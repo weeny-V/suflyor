@@ -1,4 +1,5 @@
 import { levelFraction } from "./LevelMeter";
+import "./ui.css";
 
 const BARS = 5;
 

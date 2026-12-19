@@ -1,3 +1,5 @@
+import "./ui.css";
+
 export type IconName = "file" | "globe" | "pen" | "chevron" | "check" | "back";
 
 const paths: Record<IconName, string> = {
