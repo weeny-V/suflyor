@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 import sys
+import time
 import zipfile
 import zlib
 from collections.abc import Sequence
@@ -60,8 +61,14 @@ def _stream(head: bytes, body: bytes) -> bytes:
     return b"<<%s/Length %d>>stream\n%s\nendstream" % (head, len(body), body)
 
 
-def pdf(pages: Sequence[str | None], *, encrypted: bool = False) -> bytes:
-    """One page per item: a line of text, "" - a blank page, None - a scan."""
+SCAN = b"q 595 0 0 842 0 0 cm /I Do Q"
+STAMP = b" BT /F 8 Tf 400 10 Td (Scanned with CamScanner) Tj ET"
+BROKEN = b"null"
+
+
+def pdf(pages: Sequence[str | bytes | None], *, encrypted: bool = False) -> bytes:
+    """One page per item: a line of text, "" - a blank page, None - a scan, bytes -
+    any content, BROKEN - a page that does not load."""
     objects = [
         b"<</Type/Catalog/Pages 2 0 R>>",
         b"",  # the page list, filled in below
@@ -71,17 +78,29 @@ def pdf(pages: Sequence[str | None], *, encrypted: bool = False) -> bytes:
             b"/ColorSpace/DeviceRGB/Filter/DCTDecode",
             jpeg(),
         ),
+        _stream(
+            b"/Type/XObject/Subtype/Form/BBox[0 0 59.5 84.2]"
+            b"/Resources<</XObject<</I 4 0 R>>>>",
+            b"q 59.5 0 0 84.2 0 0 cm /I Do Q",
+        ),
     ]
     kids = []
     for page in pages:
+        if page is BROKEN:
+            objects.append(BROKEN)
+            kids.append(b"%d 0 R" % len(objects))
+            continue
         if page is None:
-            content = b"q 595 0 0 842 0 0 cm /I Do Q"
+            content = SCAN
+        elif isinstance(page, bytes):
+            content = page
         else:
             content = b"BT /F 12 Tf 50 700 Td (%s) Tj ET" % page.encode("ascii")
         objects.append(_stream(b"", content))
         objects.append(
             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents %d 0 R"
-            b"/Resources<</Font<</F 3 0 R>>/XObject<</I 4 0 R>>>>>>" % len(objects)
+            b"/Resources<</Font<</F 3 0 R>>/XObject<</I 4 0 R/X 5 0 R>>>>>>"
+            % len(objects)
         )
         kids.append(b"%d 0 R" % len(objects))
     objects[1] = b"<</Type/Pages/Count %d/Kids[%s]>>" % (len(kids), b" ".join(kids))
@@ -109,13 +128,27 @@ def archive(entries: dict[str, str]) -> bytes:
     return out.getvalue()
 
 
-def docx(body: str, *, prolog: str = "", ns: str = W_NS) -> bytes:
-    xml = (
+def docx_xml(body: str, *, prolog: str = "", ns: str = W_NS) -> str:
+    return (
         f'<?xml version="1.0" encoding="UTF-8"?>{prolog}'
         f'<w:document xmlns:w="{ns}" xmlns:mc="{MC_NS}">'
         f"<w:body>{body}</w:body></w:document>"
     )
-    return archive({"[Content_Types].xml": "<Types/>", "word/document.xml": xml})
+
+
+def docx(body: str, *, prolog: str = "", ns: str = W_NS) -> bytes:
+    return archive({"word/document.xml": docx_xml(body, prolog=prolog, ns=ns)})
+
+
+def rels(target: str, *, attrs: str = "", prolog: str = "") -> str:
+    kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    return (
+        f'{prolog}<Relationships xmlns="{ns}">'
+        f'<Relationship Id="r1" Type="{kind}/extended-properties" Target="app.xml"/>'
+        f'<Relationship Id="r2" Type="{kind}/officeDocument" Target="{target}" {attrs}/>'
+        "</Relationships>"
+    )
 
 
 def p(text: str, props: str = "") -> str:
@@ -206,6 +239,54 @@ def test_pdf_with_many_scans_is_cut_with_a_note():
     doc = parse_file("book.pdf", pdf([None] * (MAX_PAGE_IMAGES + 2) + [LONG]))
     assert sum(isinstance(x, ImagePart) for x in doc.parts) == MAX_PAGE_IMAGES
     assert doc.parts[-1] == TextPart(f"{LONG}\n\n[ещё 2 страниц без текста не вошли]")
+
+
+def test_pdf_scan_with_a_stamp_keeps_both():
+    doc = parse_file("scan.pdf", pdf([SCAN + STAMP]))
+    stamp, scan = doc.parts
+    assert stamp == TextPart("Scanned with CamScanner")
+    assert is_red(pixel(image_of(scan), 100, 700))
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"q 595 0 0 421 0 0 cm /I Do Q q 595 0 0 421 0 421 cm /I Do Q",  # in strips
+        b"q 10 0 0 10 0 0 cm /X Do Q",  # inside a form, ten times smaller
+    ],
+)
+def test_pdf_scan_made_of_pieces_is_seen(content: bytes):
+    doc = parse_file("scan.pdf", pdf([content + STAMP]))
+    assert [type(x) for x in doc.parts] == [TextPart, ImagePart]
+
+
+def test_pdf_pictures_next_to_text_are_not_scans():
+    logo = b"q 200 0 0 200 0 0 cm /I Do Q" + STAMP
+    lines = b" BT /F 8 Tf 12 TL 50 700 Td" + b" (%s) Tj T*" % LONG.encode() * 6 + b" ET"
+    for content in (logo, SCAN + lines):
+        text_of(parse_file("a.pdf", pdf([content])))
+
+
+def test_pdf_stamped_scans_count_toward_the_limit():
+    doc = parse_file("scan.pdf", pdf([SCAN + STAMP] * (MAX_PAGE_IMAGES + 1)))
+    assert sum(isinstance(x, ImagePart) for x in doc.parts) == MAX_PAGE_IMAGES
+    assert doc.parts[-1] == TextPart(
+        "Scanned with CamScanner\n\n[ещё 1 страниц без текста не вошли]"
+    )
+
+
+def test_pdf_blank_pages_do_not_use_the_limit():
+    white = b"1 1 1 rg 0 0 595 842 re f"
+    blanks: list[str | bytes | None] = ["", white]
+    doc = parse_file("a.pdf", pdf(blanks * 3 + [None] * MAX_PAGE_IMAGES + blanks * 3))
+    assert len(doc.parts) == MAX_PAGE_IMAGES
+    assert all(isinstance(x, ImagePart) for x in doc.parts)
+
+
+def test_pdf_page_that_does_not_load_is_skipped():
+    doc = parse_file("a.pdf", pdf([LONG, BROKEN]))
+    assert text_of(doc) == f"{LONG}\n\n[ещё 1 страниц не удалось прочитать]"
+    assert code_of("a.pdf", pdf([BROKEN, BROKEN])) == "FILE_BROKEN"
 
 
 def test_pdf_blank_pages_are_dropped():
@@ -316,6 +397,83 @@ def test_docx_formula_text_is_kept():
     assert text_of(parse_file("a.docx", docx(body))) == "If x=1"
 
 
+@pytest.mark.parametrize(
+    "shape", ["tbl tr tc", "p", "tr", "tc", "tr tc p", "other", "del"]
+)
+def test_docx_nesting_is_limited(shape: str):
+    names = [f"w:{x}" for x in shape.split()]
+    opening = "".join(f"<{x}>" for x in names)
+    closing = "".join(f"</{x}>" for x in reversed(names))
+    text = p("a " * 800_000)
+    started = time.monotonic()
+    data = docx(opening * 2000 + text + closing * 2000)
+    assert code_of("a.docx", data) == "FILE_BROKEN"
+    assert time.monotonic() - started < 10  # it took 28 s, now a few ms
+
+
+@pytest.mark.parametrize("name", ["w:p", "w:tr", "w:tc"])
+def test_docx_word_never_nests_so_deep(name: str):
+    data = docx(f"<{name}>" * 60 + p("text") + f"</{name}>" * 60)
+    assert code_of("a.docx", data) == "FILE_BROKEN"
+
+
+def test_docx_usual_nesting_is_fine():
+    opening, closing = "<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>"
+    data = docx(opening * 20 + p("deep") + closing * 20)
+    assert text_of(parse_file("a.docx", data)) == "deep"
+
+
+def test_docx_odd_pieces_do_not_fail_the_file():
+    math = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+    props = '<w:numPr><w:ilvl w:val="x"/><w:numId w:val="3"/></w:numPr>'
+    body = (
+        f'<m:oMath xmlns:m="{math}"><m:r><m:t>x=1</m:t></m:r></m:oMath>'
+        "<w:r><w:tab/><w:br/><w:t>loose</w:t></w:r>"
+        + props
+        + p("item", f"<w:pPr>{props}</w:pPr>")
+        + "<w:p><w:r><w:t>Firm</w:t><w:ptab/><w:t>2024</w:t></w:r></w:p>"
+    )
+    assert text_of(parse_file("a.docx", docx(body))) == "- item\nFirm\t2024"
+
+
+@pytest.mark.parametrize(
+    "target", ["word/document2.xml", "/word/document2.xml", "./word/document2.xml"]
+)
+def test_docx_main_part_comes_from_the_package(target: str):
+    files = {
+        "_rels/.rels": rels(target),
+        "word/document.xml": docx_xml(p("an old copy")),
+        "word/document2.xml": docx_xml(p("text")),
+    }
+    data = archive(files)
+    assert file_kind("a.docx", data) == "docx"
+    assert text_of(parse_file("a.docx", data)) == "text"
+
+
+@pytest.mark.parametrize(
+    "package",
+    [
+        rels("../secret.xml"),
+        rels("word/../../secret.xml"),
+        rels("C:/Windows/win.ini"),
+        rels("secret.xml", attrs='TargetMode="External"'),
+        rels("http://example.com/secret.xml", attrs='TargetMode="External"'),
+    ],
+)
+def test_docx_main_part_is_never_outside(package: str):
+    files = {"_rels/.rels": package, "secret.xml": docx_xml(p("secret"))}
+    assert code_of("a.docx", archive(files)) == "FILE_UNSUPPORTED"
+    files["word/document.xml"] = docx_xml(p("text"))
+    assert text_of(parse_file("a.docx", archive(files))) == "text"
+
+
+def test_docx_bad_package_list():
+    dtd = '<!DOCTYPE d [<!ENTITY t "word/document.xml">]>'
+    for package in (rels("&t;", prolog=dtd), "<not closed", " " * (1024 * 1024 + 1)):
+        files = {"_rels/.rels": package, "word/document.xml": docx_xml(p("text"))}
+        assert code_of("a.docx", archive(files)) == "FILE_BROKEN"
+
+
 def test_docx_strict_format():
     ns = "http://purl.oclc.org/ooxml/wordprocessingml/main"
     assert text_of(parse_file("a.docx", docx(p("text"), ns=ns))) == "text"
@@ -369,6 +527,17 @@ def test_txt_encodings(name: str, encoding: str):
 def test_txt_big_endian():
     data = b"\xfe\xff" + RUSSIAN.encode("utf-16-be")
     assert text_of(parse_file("a.txt", data)) == RUSSIAN
+
+
+def test_txt_with_a_damaged_byte_is_still_utf8():
+    data = RUSSIAN.encode() + b"\xff" + RUSSIAN.encode()
+    assert text_of(parse_file("a.txt", data)) == f"{RUSSIAN}\ufffd{RUSSIAN}"
+    cut = RUSSIAN.encode()[:11]  # half of the sixth letter
+    assert text_of(parse_file("a.txt", cut)) == "Приве\ufffd"
+
+
+def test_english_txt_with_an_old_quote_is_cp1251():
+    assert text_of(parse_file("a.txt", b"It\x92s fine")) == "It\u2019s fine"
 
 
 def test_text_is_safe_to_store_and_send():
@@ -446,6 +615,20 @@ def test_picture_bomb_is_rejected():
     assert code_of("a.png", data) == "FILE_BROKEN"
 
 
+@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
+def test_photo_of_108_megapixels():
+    """Read at a reduced size, which costs little unless the file is progressive."""
+    photo = Image.new("L", (12_000, 9_000), 100)
+    for progressive in (False, True):
+        out = io.BytesIO()
+        photo.save(out, "JPEG", progressive=progressive)
+        if progressive:
+            assert code_of("a.jpg", out.getvalue()) == "FILE_BROKEN"
+        else:
+            (part,) = parse_file("a.jpg", out.getvalue()).parts
+            assert image_of(part).size == (1568, 1176)
+
+
 def test_broken_picture():
     data = jpeg((300, 400))
     assert code_of("a.jpg", data[: len(data) // 2]) == "FILE_BROKEN"
@@ -477,8 +660,10 @@ def test_exe_is_unsupported():
 
 
 def test_other_office_files_are_unsupported():
-    data = archive({"xl/workbook.xml": "<a/>"})
-    assert code_of("a.xlsx", data) == "FILE_UNSUPPORTED"
+    book = {"xl/workbook.xml": "<workbook/>"}
+    assert code_of("a.xlsx", archive(book)) == "FILE_UNSUPPORTED"
+    book["_rels/.rels"] = rels("xl/workbook.xml")
+    assert code_of("a.xlsx", archive(book)) == "FILE_UNSUPPORTED"
 
 
 def test_empty_file_and_empty_docx():

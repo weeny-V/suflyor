@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import threading
 from pathlib import Path
 
@@ -45,6 +46,10 @@ def picture() -> bytes:
 
 def files_in(folder: Path) -> list[str]:
     return sorted(x.name for x in folder.rglob("*") if x.is_file())
+
+
+def junction(link: Path, target: Path) -> None:
+    subprocess.run(["cmd", "/c", "mklink", "/J", link, target], check=True)
 
 
 def fail_replace(monkeypatch: pytest.MonkeyPatch, place: str) -> None:
@@ -376,11 +381,143 @@ def test_failed_write_keeps_old_profile(
     assert len(store.activate(made.id).usable_documents) == 1
 
 
-def test_name_that_cannot_be_stored_keeps_old_profile(store: ProfileStore):
+def test_half_characters_in_names_are_replaced(store: ProfileStore):
+    """Windows allows them in file names; they cannot be stored or sent."""
+    half = "half \ud800"
+    made = store.save(None, half, half, "all", (half,), None)
+    assert (made.name, made.note, made.names) == ("half ?", "half ?", ("half ?",))
+    profile = store.add_file(made.id, f"{half}.txt", b"text")
+    assert profile.files[0].name == "half ?.txt"
+    assert store.load_all() == [profile]
+    edited = store.save(made.id, f"new {half}", "", "all", (), None)
+    assert store.load_all() == [edited]
+
+
+class Surprise(BaseException):
+    """Not an error the store knows about."""
+
+
+def test_any_failure_is_cleaned_up(
+    store: ProfileStore, root: Path, monkeypatch: pytest.MonkeyPatch
+):
+    made = store.add_file(create(store).id, "a.txt", b"text")
+    before = files_in(root)
+    real = os.replace
+
+    def replace(src, dst) -> None:
+        if str(dst).endswith("profile.json"):
+            raise Surprise
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    for call in (
+        lambda: create(store),
+        lambda: store.duplicate(made.id),
+        lambda: store.add_file(made.id, "b.png", picture()),
+        lambda: store.save(made.id, "new", "", "all", (), None),
+    ):
+        with pytest.raises(Surprise):
+            call()
+        assert files_in(root) == before
+        assert len(list(root.iterdir())) == 1
+
+
+def test_folder_without_profile_json_is_logged(store: ProfileStore, root: Path, caplog):
+    made = create(store, "SecretName")
+    (root / made.id / "profile.json").unlink()
+    assert store.load_all() == []
+    assert made.id in caplog.text
+    assert (root / made.id).exists()
+
+
+# --- files that are not the store's ----------------------------------------
+
+
+@pytest.fixture
+def outside(tmp_path: Path) -> Path:
+    """A folder of the user, with a file named like ours."""
+    folder = tmp_path / "outside"
+    folder.mkdir()
+    (folder / "precious.txt").write_text("x", encoding="utf-8")
+    (folder / f"{'a' * 32}.txt").write_text("x", encoding="utf-8")
+    (folder / f"{'a' * 32}.json").write_text("x", encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("sub", ["files", "parsed"])
+def test_nothing_is_changed_through_a_link(
+    store: ProfileStore, root: Path, outside: Path, sub: str
+):
     made = create(store)
-    with pytest.raises(ValueError):
-        store.save(made.id, "half of a pair: \ud800", "", "all", (), None)
-    assert store.load_all() == [made]
+    profile = store.add_file(made.id, "a.txt", b"text")
+    shutil.rmtree(root / made.id / sub)
+    junction(root / made.id / sub, outside)
+    before = files_in(outside)
+    assert store.load_all() == [profile]
+    with pytest.raises(OSError):
+        store.add_file(made.id, "b.txt", b"text")
+    assert len(store.activate(made.id).usable_documents) == 1
+    store.duplicate(made.id)
+    store.remove_file(made.id, profile.files[0].id)
+    assert files_in(outside) == before
+    store.delete(made.id)
+    assert files_in(outside) == before
+
+
+def test_removed_file_behind_a_link_stays(
+    store: ProfileStore, root: Path, tmp_path: Path
+):
+    made = create(store)
+    file = store.add_file(made.id, "a.txt", b"text").files[0]
+    moved = tmp_path / "moved"
+    shutil.move(root / made.id / "files", moved)
+    junction(root / made.id / "files", moved)
+    assert store.remove_file(made.id, file.id).files == ()
+    assert files_in(moved) == [f"{file.id}.txt"]
+
+
+def test_profile_folder_that_is_a_link_is_not_ours(
+    store: ProfileStore, root: Path, tmp_path: Path, caplog
+):
+    made = create(store)
+    store.add_file(made.id, "a.txt", b"text")
+    moved = tmp_path / "moved"
+    shutil.move(root / made.id, moved)
+    junction(root / made.id, moved)
+    junction(root / f"{'b' * 32}.tmp", moved)
+    before = files_in(moved)
+    assert store.load_all() == []
+    assert made.id in caplog.text
+    for call in (
+        lambda: store.delete(made.id),
+        lambda: store.save(made.id, "new", "", "all", (), None),
+        lambda: store.activate(made.id),
+    ):
+        with pytest.raises(ProfileNotFound):
+            call()
+    assert files_in(moved) == before
+    assert (root / made.id).exists()
+
+
+def test_own_files_of_the_user_stay(store: ProfileStore, root: Path):
+    made = create(store)
+    store.add_file(made.id, "a.txt", b"text")
+    folder = root / made.id
+    own = [
+        folder / "files" / "mine.txt",
+        folder / "files" / f"{'a' * 32}.txt.bak",
+        folder / "files" / "draft.tmp",
+        folder / "parsed" / "mine.json",
+        folder / "notes.txt",
+    ]
+    for path in own:
+        path.write_text("x", encoding="utf-8")
+    (folder / "files" / f"{'a' * 32}.txt").mkdir()  # named like ours, but a folder
+    store.load_all()
+    file = store.add_file(made.id, "b.txt", b"text").files[1]
+    store.remove_file(made.id, file.id)
+    assert all(path.exists() for path in own)
+    assert (folder / "files" / f"{'a' * 32}.txt").is_dir()
 
 
 def test_leftovers_of_a_crash_are_swept(store: ProfileStore, root: Path):
@@ -391,6 +528,7 @@ def test_leftovers_of_a_crash_are_swept(store: ProfileStore, root: Path):
     (folder / "files" / f"{'1' * 32}.pdf").write_bytes(b"x")
     (folder / "parsed" / f"{'1' * 32}.0.jpg").write_bytes(b"x")
     (folder / "parsed" / f"{profile.files[0].id}.json.tmp").write_bytes(b"x")
+    (folder / "profile.json.tmp").write_bytes(b"x")
     shutil.copytree(folder, root / f"{'2' * 32}.tmp")
     assert store.load_all() == [profile]
     assert files_in(root) == before
@@ -432,6 +570,20 @@ def test_removed_file_that_is_locked_goes_later(store: ProfileStore, root: Path)
         assert path.exists()
     store.load_all()
     assert not path.exists()
+
+
+def test_one_locked_leftover_does_not_stop_the_others(store: ProfileStore, root: Path):
+    made = create(store)
+    folder = root / made.id / "files"
+    folder.mkdir()
+    leftovers = [folder / f"{x * 32}.txt" for x in "abc"]
+    for path in leftovers:
+        path.write_bytes(b"x")
+    with leftovers[0].open("rb"), leftovers[1].open("rb"):
+        store.load_all()
+        assert [path.exists() for path in leftovers] == [True, True, False]
+    store.load_all()
+    assert files_in(folder) == []
 
 
 def test_deep_folder(tmp_path: Path):

@@ -6,10 +6,14 @@
 
 `profile.json` is always written last and replaced as a whole: until then a change has
 not happened, and what is left of it is swept later. A folder `<id>.tmp` is a profile
-being created or deleted. Calls must not overlap."""
+being created or deleted. Calls must not overlap.
+
+The user may keep something of their own here or put a link to another folder: only
+files named as above are swept, and nothing is written or deleted through a link."""
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -47,6 +51,11 @@ from suflyor_engine.core.profile import (
 log = logging.getLogger(__name__)
 
 _ID = re.compile("[0-9a-f]{32}")
+# Names of our files, the file id and whether the writing was not finished.
+_OWN_FILES = {
+    "files": re.compile(rf"([0-9a-f]{{32}})\.(?:{'|'.join(FILE_KINDS)})(\.tmp)?"),
+    "parsed": re.compile(r"([0-9a-f]{32})\.(?:json|\d+\.(?:jpg|png))(\.tmp)?"),
+}
 _COPY = " — копия"
 _MAX_NAME = 80  # the limit of the protocol
 _EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
@@ -84,7 +93,8 @@ class ProfileStore:
                 self._sweep(profile)
                 profiles.append(profile)
             elif path.suffix == ".tmp" and _ID.fullmatch(path.stem):
-                _remove_folder(path)
+                if not _is_link(path):
+                    _remove_folder(path)
         return sorted(profiles, key=lambda p: (p.name.casefold(), p.id))
 
     def save(
@@ -96,14 +106,15 @@ class ProfileStore:
         names: Iterable[str],
         answer_model: str | None,
     ) -> Profile:
-        """Create a profile (`id` is None) or change one; its files stay."""
+        """Create a profile (`id` is None) or change one; its files stay. The
+        result may differ from what was given: see `_storable`."""
         old = None if id is None else self._read(id)
         profile = Profile(
             id=old.id if old else uuid4().hex,
-            name=name,
-            note=note,
+            name=_storable(name),
+            note=_storable(note),
             mode=mode,
-            names=tuple(names),
+            names=tuple(_storable(x) for x in names),
             answer_model=answer_model,
             files=old.files if old else (),
         )
@@ -132,6 +143,7 @@ class ProfileStore:
 
     def add_file(self, id: str, name: str, data: bytes) -> Profile:
         profile = self._read(id)
+        name = _storable(name)
         started = time.perf_counter()
         try:
             document = parse_file(name, data)
@@ -154,7 +166,7 @@ class ProfileStore:
             _write(folder / "files" / f"{file.id}.{kind}", data)
             _write_parsed(folder, file.id, document)
             _write_profile(folder, updated)
-        except OSError:
+        except BaseException:  # whatever it is, nothing must be left of the file
             self._sweep(profile)
             raise
         log.info(
@@ -202,16 +214,22 @@ class ProfileStore:
         """The only way from an id to a path: nothing else can get into it."""
         if not _ID.fullmatch(id):
             raise ProfileNotFound
-        return self._root / id
+        folder = self._root / id
+        if _is_link(folder):
+            log.warning("profile %s is a link, skipped", id)
+            raise ProfileNotFound
+        return folder
 
     def _temporary(self, id: str) -> Path:
         return self._root / f"{id}.tmp"
 
     def _read(self, id: str) -> Profile:
-        path = self._folder(id) / "profile.json"
+        folder = self._folder(id)
         try:
-            raw = _retry(path.read_bytes)
+            raw = _retry((folder / "profile.json").read_bytes)
         except FileNotFoundError:
+            if folder.exists():
+                log.warning("profile %s has no profile.json, skipped", id)
             raise ProfileNotFound from None
         try:
             profile = _PROFILE.validate_json(raw, strict=True)
@@ -231,20 +249,33 @@ class ProfileStore:
                 _copy_files(source, folder, profile)
             _write_profile(folder, profile)
             _retry(lambda: os.rename(folder, self._folder(profile.id)))
-        except OSError:
+        except BaseException:
             _remove_folder(folder)
             raise
 
     def _sweep(self, profile: Profile) -> None:
-        """Delete the files that are not in the profile (any more)."""
+        """Delete our files that are not in the profile (any more)."""
         ids = {f.id for f in profile.files}
-        try:
-            for sub in ("files", "parsed"):
-                for path in _entries(self._folder(profile.id) / sub):
-                    if not _belongs(path, ids):
-                        _retry(path.unlink)
-        except OSError as e:  # they do no harm and go next time
-            log.warning("profile %s: leftovers stay: %s", profile.id, e.strerror)
+        folder = self._folder(profile.id)
+        doomed = [folder / "profile.json.tmp"]
+        for sub in _OWN_FILES:
+            doomed += [
+                path
+                for path, file_id, unfinished in _own_files(folder / sub)
+                if unfinished or file_id not in ids
+            ]
+        for delay in (0, *_LOCK_RETRIES_S):  # one wait for all, however many there are
+            if doomed:
+                time.sleep(delay)
+                doomed = [path for path in doomed if not _deleted(path)]
+        if doomed:  # they do no harm and go next time
+            log.warning("profile %s: %d leftovers stay", profile.id, len(doomed))
+
+
+def _storable(text: str) -> str:
+    """Windows allows half of a surrogate pair in a file name. It can be neither
+    stored nor sent, so it becomes "?"."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
 def _long_path(path: Path) -> Path:
@@ -273,8 +304,28 @@ def _entries(folder: Path) -> list[Path]:
         return []
 
 
-def _belongs(path: Path, ids: set[str]) -> bool:
-    return path.name.partition(".")[0] in ids and path.suffix != ".tmp"
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+def _own_files(folder: Path) -> list[tuple[Path, str, bool]]:
+    """Files of the store in `files` or `parsed`: path, file id, unfinished or not."""
+    if _is_link(folder):
+        return []
+    found: list[tuple[Path, str, bool]] = []
+    for path in _entries(folder):
+        match = _OWN_FILES[folder.name].fullmatch(path.name)
+        if match and path.is_file() and not path.is_symlink():
+            found.append((path, match[1], match[2] is not None))
+    return found
+
+
+def _deleted(path: Path) -> bool:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
 
 
 def _remove_folder(folder: Path) -> None:
@@ -289,10 +340,10 @@ def _remove_folder(folder: Path) -> None:
 def _copy_files(source: Path, target: Path, profile: Profile) -> None:
     """Files missing in a damaged profile are missing in its copy."""
     ids = {f.id for f in profile.files}
-    for sub in ("files", "parsed"):
+    for sub in _OWN_FILES:
         (target / sub).mkdir()
-        for path in _entries(source / sub):
-            if _belongs(path, ids):
+        for path, file_id, unfinished in _own_files(source / sub):
+            if file_id in ids and not unfinished:
                 copy = target / sub / path.name
                 _retry(lambda p=path, c=copy: shutil.copyfile(p, c))
 
@@ -300,6 +351,8 @@ def _copy_files(source: Path, target: Path, profile: Profile) -> None:
 def _write(path: Path, data: bytes) -> None:
     """All or nothing: the old file stays until the new one is on the disk."""
     path.parent.mkdir(exist_ok=True)
+    if _is_link(path.parent):
+        raise OSError(errno.EPERM, "the folder is a link")
     tmp = path.with_name(path.name + ".tmp")
     try:
         with tmp.open("wb") as f:
@@ -307,14 +360,13 @@ def _write(path: Path, data: bytes) -> None:
             f.flush()
             os.fsync(f.fileno())
         _retry(lambda: os.replace(tmp, path))
-    except OSError:
+    except BaseException:
         with suppress(OSError):
             tmp.unlink()
         raise
 
 
 def _write_profile(folder: Path, profile: Profile) -> None:
-    # as is, not escaped: text that cannot be read back fails here, before the write
     content = json.dumps(asdict(profile), indent=2, ensure_ascii=False)
     _write(folder / "profile.json", content.encode())
 

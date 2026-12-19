@@ -20,10 +20,11 @@ from contextlib import closing
 from typing import TYPE_CHECKING, Literal, get_args
 from xml.parsers import expat
 
+from suflyor_engine.adapters.files.docx import docx_text, main_part
+from suflyor_engine.adapters.files.errors import MAX_CHARS, FileError
 from suflyor_engine.core.answer_errors import log_crash
 from suflyor_engine.core.llm_types import ContentPart, ImagePart, TextPart
 from suflyor_engine.core.profile import (
-    MAX_TOKENS,
     Document,
     estimate_tokens,
     image_tokens,
@@ -40,21 +41,23 @@ MAX_PAGE_IMAGES = 40
 MAX_IMAGE_EDGE = 1568
 
 _MAX_PDF_PAGES = 2000
-_MIN_PAGE_CHARS = 20  # a page with less text than this is taken as a scan
-_MAX_XML_BYTES = 50 * 1024 * 1024
+_MIN_PAGE_CHARS = 20  # a page with less text than this is taken as a picture
+_FULL_PAGE_CHARS = 200  # with less, a picture on the whole page is a stamped scan
+_SCAN_SHARE = 0.7  # of the page under pictures
+_MAX_OBJECTS = 2000  # looked through on a page to find its pictures
+_PREVIEW_EDGE = 200  # enough to see whether a page is blank
 _MAX_PIXELS = 80_000_000
+# A baseline JPEG (what phones save) is decoded at a reduced size: 108 megapixels take
+# 28 MB of memory. A progressive one is kept in memory whole: 650 MB.
+_MAX_JPEG_PIXELS = 120_000_000
 _MAX_PNG_BYTES = 7 * 1024 * 1024  # Claude takes up to 10 MB per image, in base64
 _JPEG_QUALITY = 85
-# More characters than this are over MAX_TOKENS in any language.
-_MAX_CHARS = MAX_TOKENS * 7 // 2
-
 FileKind = Literal["pdf", "docx", "png", "jpg", "txt", "md"]
 FILE_KINDS: tuple[FileKind, ...] = get_args(FileKind)
 
 _ZIP = b"PK\x03\x04"
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # old .doc, and DOCX with a password
 _OLE_ENCRYPTED = "EncryptedPackage".encode("utf-16-le")
-_DOCX_XML = "word/document.xml"
 
 # What the standard decoders and Pillow raise on a damaged file.
 _DAMAGED = (
@@ -78,17 +81,9 @@ _PDF_HYPHEN = re.compile("[\x02\ufffe]")
 _pdfium_lock = threading.Lock()  # pdfium must not be called from two threads at once
 
 
-class FileError(Exception):
-    """The file cannot be used. `code` is the error code of the protocol; nothing
-    from the file, its name included, is in the message."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
 def file_kind(name: str, data: bytes) -> FileKind:
-    """What the file really is: by its content, only plain text by its extension."""
+    """What the file really is: by its content, only plain text by its extension.
+    Any Office file is "docx" here; what is not a Word document fails in parse_file."""
     ext = os.path.splitext(name)[1].lower()
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png"
@@ -99,7 +94,7 @@ def file_kind(name: str, data: bytes) -> FileKind:
         return "pdf"
     if data.startswith(_ZIP):
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            if _DOCX_XML in z.namelist():
+            if main_part(z):
                 return "docx"
         raise FileError("FILE_UNSUPPORTED")
     if data.startswith(_OLE):
@@ -150,8 +145,8 @@ def _parse(kind: FileKind, data: bytes) -> tuple[ContentPart, ...]:
         return _parse_pdf(data)
     if kind in ("png", "jpg"):
         return (_parse_picture(data),)
-    text = _clean(_docx_text(data) if kind == "docx" else _decode(data))
-    if len(text) > _MAX_CHARS:
+    text = _clean(docx_text(data) if kind == "docx" else _decode(data))
+    if len(text) > MAX_CHARS:
         raise FileError("PROFILE_TOO_BIG")
     if not _has_text(text):
         raise FileError("FILE_EMPTY")
@@ -165,10 +160,14 @@ def _decode(data: bytes) -> str:
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         text = data.decode("utf-16", errors="replace")
     else:
-        try:
-            text = data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = data.decode("cp1251", errors="replace")
+        text = data.decode("utf-8-sig", errors="replace")
+        damaged = text.count("\ufffd")
+        if damaged:
+            # Letters of CP1251 almost never make valid UTF-8, so a file with many
+            # valid ones is UTF-8 with a damaged place.
+            valid = sum(1 for c in text if c > "\x7f") - damaged
+            if valid <= 4 * damaged and not data.startswith(codecs.BOM_UTF8):
+                text = data.decode("cp1251", errors="replace")
     if "\0" in text:  # a program or another binary file named .txt
         raise FileError("FILE_UNSUPPORTED")
     return text
@@ -206,48 +205,86 @@ def _parse_pdf(data: bytes) -> tuple[ContentPart, ...]:
             raise FileError("FILE_PASSWORD" if locked else "FILE_BROKEN") from None
         with pdf:
             pages = _read_pages(pdf)
-    parts = _join_texts(pages)
-    if not parts:
-        raise FileError("FILE_EMPTY")
-    return parts
+    return _join_texts(pages)
 
 
 def _read_pages(pdf: pdfium.PdfDocument) -> list[str | ImagePart]:
-    """The text of every page, or its picture if it has no text."""
+    """The text of every page, its picture, or both for a scan with a stamp."""
+    from pypdfium2 import PdfiumError
+
     if len(pdf) > _MAX_PDF_PAGES:
         raise FileError("PROFILE_TOO_BIG")
     pages: list[str | ImagePart] = []
-    chars = rendered = skipped = 0
+    chars = pictures = skipped = unread = 0
     for number in range(len(pdf)):
-        with closing(pdf[number]) as page:
-            with closing(page.get_textpage()) as textpage:
-                text = _clean(_PDF_HYPHEN.sub("-", textpage.get_text_bounded()))
-            if _has_text(text, _MIN_PAGE_CHARS):
-                pages.append(text)
-                chars += len(text)
-                if chars > _MAX_CHARS:
-                    raise FileError("PROFILE_TOO_BIG")
-            elif rendered < MAX_PAGE_IMAGES:
-                rendered += 1
-                picture = _render(page)
-                if picture is not None:
-                    pages.append(picture)
-            else:
-                skipped += 1
+        try:
+            with closing(pdf[number]) as page:
+                text = _page_text(page)
+                if _has_text(text, _MIN_PAGE_CHARS):
+                    pages.append(text)
+                    chars += len(text)
+                    if chars > MAX_CHARS:
+                        raise FileError("PROFILE_TOO_BIG")
+                    if _has_text(text, _FULL_PAGE_CHARS):
+                        continue
+                    if _picture_share(page) < _SCAN_SHARE:
+                        continue
+                elif not _picture_share(page) and _is_plain(_draw(page, _PREVIEW_EDGE)):
+                    continue  # a blank page
+                if pictures == MAX_PAGE_IMAGES:
+                    skipped += 1
+                    continue
+                picture = _draw(page, MAX_IMAGE_EDGE)
+                if not _is_plain(picture):
+                    pictures += 1
+                    pages.append(_jpeg(picture))
+        except PdfiumError as e:
+            log.warning("page %d of a PDF is skipped: %s", number + 1, e.err_code)
+            unread += 1
+    if not pages:
+        raise FileError("FILE_BROKEN" if unread else "FILE_EMPTY")
     if skipped:
         pages.append(f"[ещё {skipped} страниц без текста не вошли]")
+    if unread:
+        pages.append(f"[ещё {unread} страниц не удалось прочитать]")
     return pages
 
 
-def _render(page: pdfium.PdfPage) -> ImagePart | None:
-    """None for a blank page."""
+def _page_text(page: pdfium.PdfPage) -> str:
+    with closing(page.get_textpage()) as textpage:
+        return _clean(_PDF_HYPHEN.sub("-", textpage.get_text_bounded()))
+
+
+def _picture_share(page: pdfium.PdfPage) -> float:
+    """How much of the page is under pictures. A scan may be cut into strips, so the
+    areas are added up; a form with a picture inside counts as a whole."""
+    import pypdfium2.raw as pdfium_c
+
+    left, bottom, right, top = page.get_bbox()
+    area = 0.0
+    outer = None  # the object of the page itself that the current one is inside of
+    for obj in itertools.islice(page.get_objects(), _MAX_OBJECTS):
+        if obj.level == 0:
+            outer = obj
+        is_picture = pdfium_c.FPDFPageObj_GetType(obj) == pdfium_c.FPDF_PAGEOBJ_IMAGE
+        if is_picture and outer is not None:
+            x0, y0, x1, y1 = outer.get_bounds()
+            width = min(x1, right) - max(x0, left)
+            height = min(y1, top) - max(y0, bottom)
+            area += max(width, 0) * max(height, 0)
+            outer = None  # counted
+    return area / ((right - left) * (top - bottom))
+
+
+def _draw(page: pdfium.PdfPage, edge: int) -> Image.Image:
     # render() rounds up: without the margin the long side may get one pixel more
-    scale = (MAX_IMAGE_EDGE - 0.001) / max(page.get_size())
+    scale = (edge - 0.001) / max(page.get_size())
     with closing(page.render(scale=scale, rev_byteorder=True)) as bitmap:
-        image = bitmap.to_pil().convert("RGB")
-    if image.getcolors(1):  # None if there is more than one color
-        return None
-    return _jpeg(image)
+        return bitmap.to_pil().convert("RGB")
+
+
+def _is_plain(image: Image.Image) -> bool:
+    return image.getcolors(1) is not None  # None: more than one color
 
 
 def _join_texts(pages: Iterable[str | ImagePart]) -> tuple[ContentPart, ...]:
@@ -261,120 +298,6 @@ def _join_texts(pages: Iterable[str | ImagePart]) -> tuple[ContentPart, ...]:
     return tuple(parts)
 
 
-# --- DOCX ------------------------------------------------------------------
-
-_W = (
-    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-    "http://purl.oclc.org/ooxml/wordprocessingml/main",  # "Strict Open XML"
-)
-_MATH_TEXT = "http://schemas.openxmlformats.org/officeDocument/2006/math t"
-_FALLBACK = "http://schemas.openxmlformats.org/markup-compatibility/2006 Fallback"
-# Old versions of the text, and positions of tab stops (named like a tab itself).
-_SKIPPED = {"del", "moveFrom", "pPrChange", "tabs"}
-
-
-def _docx_text(data: bytes) -> str:
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        info = z.getinfo(_DOCX_XML)
-        if info.flag_bits & 1:
-            raise FileError("FILE_PASSWORD")
-        with z.open(info) as f:
-            xml = f.read(_MAX_XML_BYTES + 1)  # the size in the header may be a lie
-    if len(xml) > _MAX_XML_BYTES:
-        raise FileError("FILE_BROKEN")
-    return _DocxReader().read(xml)
-
-
-class _DocxReader:
-    """Reads the XML as a stream: a tree of it would take many times its size."""
-
-    def __init__(self) -> None:
-        self._blocks: list[list[str]] = [[]]  # the body, then every open table cell
-        self._rows: list[list[str]] = []  # cells of every open table row
-        self._paragraphs: list[list[str]] = []  # pieces; a text box nests them
-        self._list_level = 0
-        self._list_id = "0"
-        self._in_text = False
-        self._skip_depth = 0
-        self._chars = 0
-
-    def read(self, xml: bytes) -> str:
-        parser = expat.ParserCreate(namespace_separator=" ")
-        parser.buffer_text = True
-        parser.StartDoctypeDeclHandler = self._doctype
-        parser.StartElementHandler = self._start
-        parser.EndElementHandler = self._end
-        parser.CharacterDataHandler = self._text
-        parser.Parse(xml, True)
-        return "\n".join(self._blocks[0])
-
-    def _doctype(self, *_: object) -> None:
-        """DOCX has no DTD; without one there are no entities to expand or load."""
-        raise FileError("FILE_BROKEN")
-
-    def _start(self, tag: str, attrs: dict[str, str]) -> None:
-        namespace, _, name = tag.rpartition(" ")
-        word = namespace in _W
-        if self._skip_depth or tag == _FALLBACK or (word and name in _SKIPPED):
-            self._skip_depth += 1
-            return
-        if tag == _MATH_TEXT:
-            self._in_text = True
-        if not word:
-            return
-        if name == "p":
-            self._paragraphs.append([])
-        elif name == "t":
-            self._in_text = True
-        elif name == "tab":
-            self._paragraphs[-1].append("\t")
-        elif name in ("br", "cr"):
-            self._paragraphs[-1].append("\n")
-        elif name == "noBreakHyphen":
-            self._paragraphs[-1].append("-")
-        elif name == "tr":
-            self._rows.append([])
-        elif name == "tc":
-            self._blocks.append([])
-        elif name == "numPr":
-            self._list_level, self._list_id = 0, "0"
-        elif name == "ilvl":
-            self._list_level = min(int(attrs.get(f"{namespace} val", "0")), 8)
-        elif name == "numId":
-            self._list_id = attrs.get(f"{namespace} val", "0")
-
-    def _end(self, tag: str) -> None:
-        if self._skip_depth:
-            self._skip_depth -= 1
-            return
-        if tag == _MATH_TEXT:
-            self._in_text = False
-        namespace, _, name = tag.rpartition(" ")
-        if namespace not in _W:
-            return
-        if name == "p":
-            self._blocks[-1].append("".join(self._paragraphs.pop()))
-        elif name == "t":
-            self._in_text = False
-        elif name == "numPr" and self._list_id != "0":  # 0 takes the list mark away
-            self._paragraphs[-1].append("  " * self._list_level + "- ")
-        elif name == "tc":
-            cell = " ".join(" ".join(self._blocks.pop()).split())
-            self._rows[-1].append(cell)
-        elif name == "tr":
-            cells = self._rows.pop()
-            if any(cells):
-                self._blocks[-1].append(" | ".join(cells))
-
-    def _text(self, text: str) -> None:
-        if not self._in_text or self._skip_depth:
-            return
-        self._chars += len(text)
-        if self._chars > _MAX_CHARS:
-            raise FileError("PROFILE_TOO_BIG")
-        self._paragraphs[-1].append(text)
-
-
 # --- pictures --------------------------------------------------------------
 
 
@@ -382,7 +305,9 @@ def _parse_picture(data: bytes) -> ImagePart:
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(data), formats=("PNG", "JPEG")) as source:
-        if source.width * source.height > _MAX_PIXELS:
+        whole = source.format == "PNG" or "progressive" in source.info
+        limit = _MAX_PIXELS if whole else _MAX_JPEG_PIXELS
+        if source.width * source.height > limit:
             log.warning("a picture has too many pixels: %dx%d", *source.size)
             raise FileError("FILE_BROKEN")
         image: Image.Image = source
@@ -391,7 +316,7 @@ def _parse_picture(data: bytes) -> ImagePart:
             image = source.point(lambda v: v / 256).convert("L")
         elif source.mode in ("1", "P", "PA"):  # these cannot be resized smoothly
             image = source.convert("RGBA" if transparent else "RGB")
-        image.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE))
+        image.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE))  # decodes a JPEG reduced
         ImageOps.exif_transpose(image, in_place=True)
         if transparent:
             return _transparent(image.convert("RGBA"))
