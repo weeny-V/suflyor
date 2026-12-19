@@ -159,15 +159,17 @@ def _parse(data: dict[str, Any], inp: DetectorInput) -> Verdict:
     kind = _text(data, "verdict")
     if kind not in ("question", "incomplete", "skip"):
         raise _bad()
-    continues = data.get("continues_previous", False)
-    if not isinstance(continues, bool):
+    continues = data.get("continues_previous")
+    if continues is None:
+        continues = False
+    elif not isinstance(continues, bool):
         raise _bad()
     lang = _text(data, "lang")
     if lang not in ("ru", "uk", "en"):
         lang = "other"
     question = _text(data, "question")
     if not question and kind != "skip" and inp.open:
-        question = inp.open[-1].text.strip()
+        question = " ".join(inp.open[-1].text.split())
     reason: SkipReasonCode | None = None
     if kind == "skip":
         reason = (

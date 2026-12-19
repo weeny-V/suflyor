@@ -194,6 +194,17 @@ async def test_missing_continues_previous_is_false():
     assert v.continues_previous is False
 
 
+async def test_null_continues_previous_is_false():
+    v, _ = await run(payload(continues_previous=None))
+    assert v.continues_previous is False
+
+
+async def test_fallback_question_collapses_whitespace():
+    i = inp(open=(utt("а почему\n  вы <ушли>?"),))
+    v, _ = await run(payload(question=""), i)
+    assert v.question == "а почему вы <ушли>?"
+
+
 async def test_unknown_reason_on_skip_is_not_question():
     v, _ = await run(payload(verdict="skip", reason="whatever", question=""))
     assert v.reason == "not_question"
