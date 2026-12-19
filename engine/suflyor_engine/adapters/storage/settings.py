@@ -36,6 +36,7 @@ class Settings:
     stt_languages: list[str] = field(default_factory=lambda: list(STT_LANGUAGES))
     answer_model: str = "claude-sonnet-5-5"
     detector_model: str = "claude-haiku-5-5"
+    screen_model: str = "claude-sonnet-5-5"  # for tasks on the screen
     overlay_size: str = "medium"
     active_profile: str | None = None  # profile id
     key_verdicts: dict[str, KeyVerdict] = field(default_factory=dict)  # by provider
@@ -111,7 +112,12 @@ class SettingsStore:
                 settings.stt_languages = [x for x in STT_LANGUAGES if x in languages]
             else:
                 log.warning("bad stt_languages in settings, using default")
-        for name in ("answer_model", "detector_model", "active_profile"):
+        for name in (
+            "answer_model",
+            "detector_model",
+            "screen_model",
+            "active_profile",
+        ):
             value = data.get(name)
             if isinstance(value, str) and value and _can_be_sent(value):
                 setattr(settings, name, value)

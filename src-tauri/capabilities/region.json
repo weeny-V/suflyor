@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "region",
+  "description": "Screen region window: hears that a selection has started, hands over the rectangle or cancels. Its window is shown and hidden from Rust.",
+  "windows": ["region"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-finish-region",
+    "allow-cancel-region"
+  ]
+}

@@ -62,11 +62,12 @@ ContentPart = TextPart | ImagePart
 @dataclass(frozen=True)
 class Prompt:
     """`system` and `stable` repeat between requests and are cached by the provider;
-    `volatile` is new every time."""
+    `images` and `volatile`, sent after them in this order, are new every time."""
 
     system: str
     stable: tuple[ContentPart, ...]
     volatile: str
+    images: tuple[ImagePart, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,7 +83,8 @@ class LlmUsage:
 @dataclass(frozen=True)
 class LlmModel:
     """`thinking_off` is the request value that turns thinking off (None: cannot be
-    turned off); `can_detect` - the model can reply in a given JSON schema."""
+    turned off); `low_effort` - the model has levels of effort; `can_detect` - it can
+    reply in a given JSON schema; `adaptive` - it can decide itself how much to think."""
 
     id: str
     name: str
@@ -90,6 +92,7 @@ class LlmModel:
     thinking_off: Literal["disabled", "between_tools"] | None
     low_effort: bool
     can_detect: bool
+    adaptive: bool
 
 
 # Used until the real list has been fetched with the user's key.
@@ -101,6 +104,7 @@ DEFAULT_MODELS: tuple[LlmModel, ...] = (
         thinking_off="between_tools",
         low_effort=True,
         can_detect=True,
+        adaptive=True,
     ),
     LlmModel(
         id="claude-opus-5-5",
@@ -109,6 +113,7 @@ DEFAULT_MODELS: tuple[LlmModel, ...] = (
         thinking_off=None,
         low_effort=True,
         can_detect=True,
+        adaptive=True,
     ),
     LlmModel(
         id="claude-haiku-5-5",
@@ -117,6 +122,7 @@ DEFAULT_MODELS: tuple[LlmModel, ...] = (
         thinking_off="disabled",
         low_effort=True,
         can_detect=True,
+        adaptive=True,
     ),
 )
 
@@ -130,10 +136,11 @@ class LlmClient(Protocol):
         ...
 
     def answer(
-        self, key: str, model: LlmModel, prompt: Prompt
+        self, key: str, model: LlmModel, prompt: Prompt, thorough: bool = False
     ) -> AsyncGenerator[str | LlmUsage, None]:
         """Pieces of the answer text as they arrive, then one LlmUsage. Closing the
-        generator or cancelling its reader drops the request."""
+        generator or cancelling its reader drops the request. `thorough` - think first
+        and answer at length: the first words may take a minute or two."""
         ...
 
     async def classify(

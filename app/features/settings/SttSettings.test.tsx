@@ -57,6 +57,7 @@ describe("SttSettings", () => {
         stt_languages: ["ru", "uk", "en"],
         answer_model: "claude-sonnet-5-5",
         detector_model: "claude-haiku-5-5",
+        screen_model: "claude-sonnet-5-5",
         overlay_size: "medium",
       }),
     );
@@ -120,7 +121,19 @@ describe("SttSettings", () => {
     render(<SttSettings send={vi.fn(() => true)} />);
     knows("soniox", false);
     expect(screen.getByText(/^Ключ не подошёл, проверен сегодня/)).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("console.soniox.com");
+    // the line above has said already that it was refused
+    const todo = "Проверь его в консоли console.soniox.com и введи заново.";
+    expect(screen.getByRole("status").textContent).toBe(todo);
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" }));
+    expect(screen.getByRole("status").textContent).toBe(todo);
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_NETWORK" }));
+    expect(screen.getByRole("status").textContent).toContain("Нет связи");
+  });
+
+  test("a refusal that the line above does not tell yet is told in full", () => {
+    render(<SttSettings send={vi.fn(() => true)} />);
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" }));
+    expect(screen.getByRole("status").textContent).toMatch(/^Ключ не подошёл\. Проверь его/);
   });
 
   test("what is known about the key of another provider is not shown", () => {
@@ -230,7 +243,13 @@ describe("SttSettings", () => {
       fireEvent.click(box("Русский"));
       fireEvent.click(box("Английский"));
       expect(send).toHaveBeenLastCalledWith({ type: "settings.set", stt_languages: ["uk"] });
-      const state = { stt_provider: "soniox", answer_model: "a", detector_model: "d", overlay_size: "medium" } as const;
+      const state = {
+        stt_provider: "soniox",
+        answer_model: "a",
+        detector_model: "d",
+        screen_model: "s",
+        overlay_size: "medium",
+      } as const;
       act(() => useEngine.getState().apply({ ...state, type: "settings.state", stt_languages: ["uk", "en"] }));
       expect(box("Английский").checked).toBe(false); // the second one is still on its way
       act(() => useEngine.getState().apply({ ...state, type: "settings.state", stt_languages: ["uk"] }));
@@ -292,6 +311,7 @@ describe("SttSettings", () => {
           stt_languages: ["uk"],
           answer_model: "claude-sonnet-5-5",
           detector_model: "claude-haiku-5-5",
+          screen_model: "claude-sonnet-5-5",
           overlay_size: "medium",
         }),
       );

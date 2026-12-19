@@ -1,15 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { KeyProvider } from "../../lib/ws/protocol";
+import { Field } from "../../ui/Field";
 import { keyCheckText, strings } from "../../ui/strings";
 import { WaitButton } from "../../ui/WaitButton";
 import { request, type Send } from "../engine/request";
 import { useEngine } from "../engine/store";
 import { ProfileEditor } from "../profiles/ProfileEditor";
-import { KeyInput, ProviderPicker, useKey, useKeyInput } from "./KeyField";
+import { KeyHint, KeyInput, ProviderPicker, useKey, useKeyInput } from "./KeyField";
 import { SoundStep } from "./SoundStep";
 import { StepTitle } from "./StepTitle";
 import { useWantedSettings } from "./useWantedSettings";
+import type { WizardStep } from "./WizardSteps";
 import "./settings.css";
 
 type KeyStepProps = {
@@ -29,6 +31,7 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
   // then the check was made with the old key
   const notSaved = useEngine((s) => typeof s.actionError === "object" && s.actionError?.code === "KEY_SAVE_FAILED");
   const input = useKeyInput(provider);
+  const inputId = useId();
   const [submitted, setSubmitted] = useState(false);
   const answered = submitted && !checking && !notSaved && result !== null;
   const works = answered && result.ok;
@@ -42,6 +45,13 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
     if (works) onWorks();
     // oxlint-disable-next-line react/exhaustive-deps -- deliberate: once per answer, not per new callback
   }, [works]);
+
+  // in a low window its place is below the edge, under the button just pressed
+  const status = checking ? strings.keyChecking : failed ? keyCheckText(result.code, provider) : "";
+  const statusLine = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (status) statusLine.current?.scrollIntoView({ block: "nearest" });
+  }, [status]);
 
   const check = () => {
     onSubmit?.();
@@ -59,36 +69,43 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
   };
 
   return (
-    <section className="section">
+    <section>
       {title}
-      {children}
-      <KeyInput provider={provider} saved={saved} value={input.value} onChange={input.setValue} />
-      <div className="row">
-        <WaitButton
-          waiting={saving || checking}
-          disabled={input.value.trim() === "" && !saved && !checking}
-          onClick={check}
-        >
-          {strings.wizardCheck}
-        </WaitButton>
-        {failed && saved && (
-          <button type="button" onClick={remove}>
-            {strings.sttKeyDelete}
-          </button>
-        )}
-        {unchecked && !onSkip && (
-          <button type="button" onClick={onWorks}>
-            {strings.wizardKeepKey}
-          </button>
-        )}
-        {onSkip && (
-          <button type="button" onClick={onSkip}>
-            {strings.wizardSkip}
-          </button>
-        )}
-      </div>
-      <div role="status" className={failed ? "result error" : "result"}>
-        {checking ? strings.keyChecking : failed ? keyCheckText(result.code, provider) : ""}
+      <div className="form">
+        {children}
+        <Field label={strings.sttKeyLabel} htmlFor={inputId}>
+          <KeyInput id={inputId} saved={saved} value={input.value} onChange={input.setValue} />
+          <p className="hint">{strings.sttKeyConsole(provider)}</p>
+          <KeyHint saved={saved} />
+        </Field>
+        <div className="row">
+          <WaitButton
+            className="primary"
+            waiting={saving || checking}
+            disabled={input.value.trim() === "" && !saved && !checking}
+            onClick={check}
+          >
+            {strings.wizardCheck}
+          </WaitButton>
+          {failed && saved && (
+            <button type="button" onClick={remove}>
+              {strings.sttKeyDelete}
+            </button>
+          )}
+          {unchecked && !onSkip && (
+            <button type="button" onClick={onWorks}>
+              {strings.wizardKeepKey}
+            </button>
+          )}
+          {onSkip && (
+            <button type="button" onClick={onSkip}>
+              {strings.wizardSkip}
+            </button>
+          )}
+        </div>
+        <div role="status" ref={statusLine} className={failed ? "result error" : "result"}>
+          {status}
+        </div>
       </div>
     </section>
   );
@@ -96,6 +113,9 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
 
 type Props = {
   send: Send;
+  /** Kept by the window: it shows the steps beside the page. */
+  step: WizardStep;
+  onStep: (step: WizardStep) => void;
   onDone: () => void;
   /** Called when the user submits a key: from then on the wizard must outlive `keys.state`. */
   onPin?: () => void;
@@ -103,15 +123,14 @@ type Props = {
 
 /** Recognition, sound, the Claude key, the first profile. The last two can be skipped, and
  * are not asked for if they are there already. */
-export function FirstRun({ send, onDone, onPin }: Props) {
-  const [step, setStep] = useState<"stt" | "sound" | "claude" | "profile">("stt");
+export function FirstRun({ send, step, onStep, onDone, onPin }: Props) {
   const { hasClaude, hasProfile } = useEngine(
     useShallow((s) => ({ hasClaude: s.keys.anthropic, hasProfile: s.profiles.items.length > 0 })),
   );
   const { sttProvider } = useWantedSettings();
 
-  const afterClaude = () => (hasProfile ? onDone() : setStep("profile"));
-  const afterSound = () => (hasClaude ? afterClaude() : setStep("claude"));
+  const afterClaude = () => (hasProfile ? onDone() : onStep("profile"));
+  const afterSound = () => (hasClaude ? afterClaude() : onStep("claude"));
 
   switch (step) {
     case "stt":
@@ -121,12 +140,14 @@ export function FirstRun({ send, onDone, onPin }: Props) {
           send={send}
           title={<StepTitle>{strings.wizardTitle}</StepTitle>}
           onSubmit={onPin}
-          onWorks={() => setStep("sound")}
+          onWorks={() => onStep("sound")}
         >
-          <ProviderPicker
-            value={sttProvider}
-            onChange={(p) => void request(send, { type: "settings.set", stt_provider: p })}
-          />
+          <Field label={strings.sttProviderLabel}>
+            <ProviderPicker
+              value={sttProvider}
+              onChange={(p) => void request(send, { type: "settings.set", stt_provider: p })}
+            />
+          </Field>
         </KeyStep>
       );
     case "sound":

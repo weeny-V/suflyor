@@ -26,6 +26,7 @@
         "LLM_REJECTED",
         "LLM_FAILED",
         "NOTHING_TO_ANSWER",
+        "SCREEN_FAILED",
         "PROFILE_NOT_FOUND",
         "PROFILE_SAVE_FAILED",
         "PROFILE_TOO_BIG",
@@ -149,7 +150,15 @@
     "Source": { "enum": ["them", "me"] },
     "SttProvider": { "enum": ["soniox", "gladia"] },
     "KeyProvider": { "enum": ["soniox", "gladia", "anthropic"] },
-    "AnswerPart": { "enum": ["bullets", "body"] },
+    "AnswerKind": { "enum": ["speech", "screen"] },
+    "AnswerPart": {
+      "description": "`start`, `result` and `code` come only for a task on the screen",
+      "enum": ["start", "result", "bullets", "code", "body"]
+    },
+    "AnswerCheckState": {
+      "description": "A quick answer to a task on the screen is looked at again: `checking`, then one of the others",
+      "enum": ["checking", "confirmed", "corrected", "failed"]
+    },
     "AnswerLang": { "enum": ["ru", "uk", "en", "other"] },
     "ProfileMode": { "enum": ["all", "only_me"] },
     "OverlaySize": { "enum": ["small", "medium", "large"] },
@@ -205,15 +214,47 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "kind": { "$ref": "#/$defs/AnswerKind" },
         "question": { "type": "string" },
         "lang": { "$ref": "#/$defs/AnswerLang" },
+        "start": { "type": "string" },
+        "result": { "type": "string" },
+        "code_text": {
+          "description": "The part `code`; `code` here is the error, as in the other messages",
+          "type": "string"
+        },
         "bullets": { "type": "string" },
         "body": { "type": "string" },
+        "check": {
+          "description": "null: not a quick answer, or not whole yet",
+          "oneOf": [{ "$ref": "#/$defs/AnswerCheckState" }, { "type": "null" }]
+        },
+        "fix_result": {
+          "description": "As `result` of answer.check, like `fix_why` and its `why`; empty unless corrected",
+          "type": "string"
+        },
+        "fix_why": { "type": "string" },
         "sources": { "type": "array", "items": { "$ref": "#/$defs/AnswerSource" } },
         "state": { "enum": ["writing", "done", "failed"] },
         "code": { "oneOf": [{ "$ref": "#/$defs/ErrorCode" }, { "type": "null" }] }
       },
-      "required": ["id", "question", "lang", "bullets", "body", "sources", "state", "code"],
+      "required": [
+        "id",
+        "kind",
+        "question",
+        "lang",
+        "start",
+        "result",
+        "code_text",
+        "bullets",
+        "body",
+        "check",
+        "fix_result",
+        "fix_why",
+        "sources",
+        "state",
+        "code"
+      ],
       "additionalProperties": false
     },
     "SttLanguage": { "enum": ["ru", "uk", "en"] },
@@ -249,6 +290,7 @@
         },
         "answer_model": { "type": "string" },
         "detector_model": { "type": "string" },
+        "screen_model": { "type": "string" },
         "overlay_size": { "$ref": "#/$defs/OverlaySize" }
       },
       "required": ["type"],
@@ -355,6 +397,7 @@
         },
         "answer_model": { "type": "string" },
         "detector_model": { "type": "string" },
+        "screen_model": { "type": "string" },
         "overlay_size": { "$ref": "#/$defs/OverlaySize" }
       },
       "required": [
@@ -363,6 +406,7 @@
         "stt_languages",
         "answer_model",
         "detector_model",
+        "screen_model",
         "overlay_size"
       ],
       "additionalProperties": false
@@ -371,6 +415,27 @@
       "type": "object",
       "properties": { "type": { "const": "answer.last" } },
       "required": ["type"],
+      "additionalProperties": false
+    },
+    "ScreenRect": {
+      "description": "In physical pixels of the virtual screen; a monitor to the left of or above the main one has negative x or y",
+      "type": "object",
+      "properties": {
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "width": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 16384 }
+      },
+      "required": ["x", "y", "width", "height"],
+      "additionalProperties": false
+    },
+    "ScreenSolveCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "screen.solve" },
+        "rect": { "$ref": "#/$defs/ScreenRect" }
+      },
+      "required": ["type", "rect"],
       "additionalProperties": false
     },
     "ProfilesSaveCommand": {
@@ -447,6 +512,7 @@
         { "$ref": "#/$defs/KeysCheckCommand" },
         { "$ref": "#/$defs/SettingsSetCommand" },
         { "$ref": "#/$defs/AnswerLastCommand" },
+        { "$ref": "#/$defs/ScreenSolveCommand" },
         { "$ref": "#/$defs/ProfilesSaveCommand" },
         { "$ref": "#/$defs/ProfilesDuplicateCommand" },
         { "$ref": "#/$defs/ProfilesDeleteCommand" },
@@ -467,6 +533,7 @@
           "keys.check": "#/$defs/KeysCheckCommand",
           "settings.set": "#/$defs/SettingsSetCommand",
           "answer.last": "#/$defs/AnswerLastCommand",
+          "screen.solve": "#/$defs/ScreenSolveCommand",
           "profiles.save": "#/$defs/ProfilesSaveCommand",
           "profiles.duplicate": "#/$defs/ProfilesDuplicateCommand",
           "profiles.delete": "#/$defs/ProfilesDeleteCommand",
@@ -488,13 +555,14 @@
       "properties": {
         "type": { "const": "answer.started" },
         "id": { "type": "integer" },
+        "kind": { "$ref": "#/$defs/AnswerKind" },
         "utterance_ids": { "type": "array", "items": { "type": "integer" } },
         "question": { "type": "string" },
         "lang": { "$ref": "#/$defs/AnswerLang" },
         "forced": { "type": "boolean" },
         "replaces": { "type": ["integer", "null"] }
       },
-      "required": ["type", "id", "utterance_ids", "question", "lang", "forced", "replaces"],
+      "required": ["type", "id", "kind", "utterance_ids", "question", "lang", "forced", "replaces"],
       "additionalProperties": false
     },
     "AnswerDeltaEvent": {
@@ -506,6 +574,19 @@
         "text": { "type": "string" }
       },
       "required": ["type", "id", "part", "text"],
+      "additionalProperties": false
+    },
+    "AnswerCheckEvent": {
+      "description": "Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are empty unless it is corrected. `result` is then the whole right answer: its first lines stand for those of the quick result, in the same order, and only those that were wrong differ; lines beyond them are new. With fewer lines than the quick result, the lines it leaves out were wrong",
+      "type": "object",
+      "properties": {
+        "type": { "const": "answer.check" },
+        "id": { "type": "integer" },
+        "state": { "$ref": "#/$defs/AnswerCheckState" },
+        "result": { "type": "string" },
+        "why": { "type": "string" }
+      },
+      "required": ["type", "id", "state", "result", "why"],
       "additionalProperties": false
     },
     "AnswerSlowEvent": {
@@ -602,6 +683,7 @@
         { "$ref": "#/$defs/SessionStartedEvent" },
         { "$ref": "#/$defs/AnswerStartedEvent" },
         { "$ref": "#/$defs/AnswerDeltaEvent" },
+        { "$ref": "#/$defs/AnswerCheckEvent" },
         { "$ref": "#/$defs/AnswerSlowEvent" },
         { "$ref": "#/$defs/AnswerDoneEvent" },
         { "$ref": "#/$defs/AnswerFailedEvent" },
@@ -631,6 +713,7 @@
           "session.started": "#/$defs/SessionStartedEvent",
           "answer.started": "#/$defs/AnswerStartedEvent",
           "answer.delta": "#/$defs/AnswerDeltaEvent",
+          "answer.check": "#/$defs/AnswerCheckEvent",
           "answer.slow": "#/$defs/AnswerSlowEvent",
           "answer.done": "#/$defs/AnswerDoneEvent",
           "answer.failed": "#/$defs/AnswerFailedEvent",

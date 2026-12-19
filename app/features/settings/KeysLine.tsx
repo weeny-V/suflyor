@@ -10,9 +10,12 @@ export function KeysLine({ onOpen }: { onOpen: () => void }) {
   const stt = useKeyState(sttProvider);
   const answers = useKeyState("anthropic");
   const entry = (name: string, { state }: KeyState) => (
-    <button type="button" onClick={onOpen}>
+    <button type="button" aria-label={`${name}: ${keyStateShort[state]}`} onClick={onOpen}>
       <KeyDot state={state} />
-      {`${name}: ${keyStateShort[state]}`}
+      <span>
+        {name}
+        <span className="state">{keyStateShort[state]}</span>
+      </span>
     </button>
   );
   return (

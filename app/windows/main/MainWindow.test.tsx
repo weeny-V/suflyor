@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Command, Event, SttProvider } from "../../lib/ws/protocol";
 import { initialView, useEngine } from "../../features/engine/store";
@@ -13,6 +13,7 @@ beforeEach(() => {
   quitApp.mockClear();
   resetStores();
   useEngine.setState({ ...initialView });
+  Object.assign(Element.prototype, { scrollIntoView: vi.fn() }); // jsdom has none
 });
 afterEach(cleanup);
 
@@ -26,6 +27,7 @@ const settings = (stt_provider: SttProvider) =>
     stt_languages: ["ru", "uk", "en"],
     answer_model: "claude-sonnet-5-5",
     detector_model: "claude-haiku-5-5",
+    screen_model: "claude-sonnet-5-5",
     overlay_size: "medium",
   });
 const setup = (send = vi.fn((_cmd: Command) => true)) => {
@@ -102,6 +104,41 @@ describe("wizard or tabs", () => {
     fireEvent.click(tab("Настройки"));
     expect(screen.getByRole("radio", { name: "Soniox" })).toBeTruthy();
   });
+
+  test("the wizard shows its steps and where the user is", () => {
+    setup();
+    keys(false, false);
+    settings("gladia");
+    const steps = () => within(screen.getByRole("list", { name: "Шаги" })).getAllByRole("listitem");
+    const current = () => steps().map((s) => s.getAttribute("aria-current"));
+    expect(steps().map((s) => s.textContent)).toEqual([
+      "Распознавание речи",
+      "Проверка звука",
+      "Ключ Claude",
+      "Первый профиль",
+    ]);
+    expect(current()).toEqual(["step", null, null, null]);
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    fireEvent.click(button("Проверить"));
+    apply({ type: "keys.checked", provider: "gladia", ok: true });
+    expect(current()).toEqual([null, "step", null, null]);
+  });
+
+  test("after the wizard with a Claude key: the profiles", () => {
+    setup();
+    keys(false, false);
+    settings("gladia");
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    fireEvent.click(button("Проверить"));
+    keys(false, true, true);
+    apply({ type: "keys.checked", provider: "gladia", ok: true });
+    fireEvent.click(button("Дальше"));
+    const page = document.querySelector(".page")!;
+    page.scrollTop = 300;
+    fireEvent.click(button("Пропустить")); // the first profile
+    expect(tab("Профили").getAttribute("aria-selected")).toBe("true");
+    expect(page.scrollTop).toBe(0);
+  });
 });
 
 describe("around them", () => {
@@ -121,7 +158,7 @@ describe("around them", () => {
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
-  test("what is known about both keys is above the tabs on each of them, and leads to the settings", () => {
+  test("what is known about both keys is in sight in every section, and leads to the settings", () => {
     open();
     const now = Math.floor(Date.now() / 1000);
     const state = { type: "keys.state", soniox: false, gladia: true, anthropic: false } as const;
@@ -140,24 +177,114 @@ describe("around them", () => {
     expect(button("Распознавание (Soniox): ключа нет")).toBeTruthy();
   });
 
-  test("the wizard has no line about the keys", () => {
+  test("the wizard says nothing about the keys beside its steps", () => {
     setup();
     keys(false, false);
     settings("gladia");
     expect(screen.queryByRole("button", { name: /^Распознавание/ })).toBeNull();
   });
 
-  test("what quitting means is in sight next to the button", () => {
+  test("the arrows up and down go through the sections", () => {
     open();
-    expect(screen.getByText(/горячие клавиши перестанут работать.*закрой его крестиком/)).toBeTruthy();
+    fireEvent.keyDown(tab("Профили"), { key: "ArrowDown" });
+    expect(tab("Настройки").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Настройки"));
+    fireEvent.keyDown(tab("Настройки"), { key: "ArrowUp" });
+    expect(tab("Профили").getAttribute("aria-selected")).toBe("true");
+  });
+
+  test("Tab goes through the sections, the keys and quitting, then through the page", () => {
+    open();
+    const stops = screen.getAllByRole("button");
+    const names = ["Распознавание (Gladia): ключ ещё не проверен", "Ответы (Claude): ключ ещё не проверен"];
+    expect(stops.slice(0, 4)).toEqual([...names, "Выйти из Суфлёра", "Новый профиль"].map(button));
+    // the order in the page is the order of Tab only while nobody changes it
+    expect([tab("Профили"), ...stops].filter((stop) => stop.tabIndex !== 0)).toEqual([]);
+    const order = tab("Профили").compareDocumentPosition(stops[0]);
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("every section has its title, and opens at its top", () => {
+    open();
+    const titles = { Профили: "Профили", Настройки: "Настройки", Клавиши: "Горячие клавиши" };
+    for (const [name, title] of Object.entries(titles)) {
+      fireEvent.click(tab(name));
+      expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([title]);
+      const page = screen.getByRole("tabpanel").parentElement!;
+      expect(page.scrollTop).toBe(0);
+      page.scrollTop = 300;
+    }
+  });
+
+  describe("the editor of a profile", () => {
+    const saved = { name: "", note: "", mode: "all" as const, names: [], answer_model: null, files: [], tokens: 0 };
+    const items = ["Экзамен", "Созвон"].map((name) => ({ ...saved, id: name, name }));
+    const list = () => apply({ type: "profiles.state", items, active_id: null });
+    const page = () => document.querySelector(".page")!;
+    const scrolled = (press: () => void) => {
+      page().scrollTop = 300;
+      press();
+      return page().scrollTop;
+    };
+
+    test("opens at its top, also from a list that was scrolled down", () => {
+      open();
+      list();
+      expect(scrolled(() => fireEvent.click(button("Изменить: Созвон")))).toBe(0);
+      fireEvent.click(button("К списку профилей"));
+      expect(scrolled(() => fireEvent.click(button("Новый профиль")))).toBe(0);
+    });
+
+    test("stays where it is while the user works in it", async () => {
+      open();
+      list();
+      fireEvent.click(button("Новый профиль"));
+      page().scrollTop = 300;
+      fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Новый" } });
+      fireEvent.click(button("Сохранить"));
+      await act(async () =>
+        useEngine.getState().apply({
+          type: "profiles.state",
+          items: [...items, { ...saved, id: "new", name: "Новый" }],
+          active_id: null,
+        }),
+      );
+      expect(screen.getByText(/ещё не выбран/)).toBeTruthy();
+      act(() => useEngine.getState().setConn("closed"));
+      act(() => useEngine.getState().setConn("open"));
+      apply({ type: "engine.ready", version: "0" });
+      list();
+      expect(page().scrollTop).toBe(300);
+    });
+
+    test("leads back to the row it was about, or to the top of the list", () => {
+      open();
+      list();
+      fireEvent.click(button("Изменить: Созвон"));
+      const { scrollIntoView } = Element.prototype;
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      fireEvent.click(button("К списку профилей"));
+      const row = screen.getByText("Созвон").closest("li");
+      expect(vi.mocked(scrollIntoView).mock.contexts).toEqual([row]);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      fireEvent.click(button("Новый профиль")); // and left without a profile
+      expect(scrolled(() => fireEvent.click(button("К списку профилей")))).toBe(0);
+    });
   });
 
   test("the hotkeys have a tab", () => {
     open();
     fireEvent.click(tab("Клавиши"));
     expect(screen.getByText(/только пока Суфлёр запущен/)).toBeTruthy();
-    expect(screen.getByText("Ctrl+Shift+A")).toBeTruthy();
+    expect(screen.getByRole("row", { name: "Ctrl+Shift+S снять область с задачей" })).toBeTruthy();
+    expect(screen.getByRole("row", { name: "Ctrl+Shift+F снять весь экран" })).toBeTruthy();
     expect(screen.getByText(/значок и это окно вернутся/)).toBeTruthy();
+  });
+
+  test("a combination of keys is read as one", () => {
+    open();
+    fireEvent.click(tab("Клавиши"));
+    expect(screen.getByRole("cell", { name: "Ctrl+Shift+A" })).toBeTruthy();
   });
 
   test("the app can be quit from anywhere", () => {
@@ -235,7 +362,7 @@ describe("around them", () => {
       expect(quitApp).not.toHaveBeenCalled();
       expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");
       fireEvent.click(button("Остаться"));
-      fireEvent.click(button("← К списку профилей"));
+      fireEvent.click(button("К списку профилей"));
       fireEvent.click(button("Остаться"));
       expect(button("Выйти из Суфлёра")).toBeTruthy();
     });
@@ -245,7 +372,7 @@ describe("around them", () => {
       fireEvent.click(button("Новый профиль"));
       fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Экзамен" } });
       fireEvent.click(button("Сохранить"));
-      fireEvent.click(button("← К списку профилей"));
+      fireEvent.click(button("К списку профилей"));
       await error("PROFILE_SAVE_FAILED");
       fireEvent.click(button("Выйти из Суфлёра"));
       expect(screen.getByRole("alertdialog").textContent).toContain("Есть несохранённые изменения");

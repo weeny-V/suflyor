@@ -2,17 +2,28 @@ import { memo, useState } from "react";
 import type { AnswerSource } from "../../lib/ws/protocol";
 import { BoldText } from "../../ui/BoldText";
 import { Flag } from "../../ui/Flag";
+import { Icon, type IconName } from "../../ui/Icon";
 import { errorText, strings } from "../../ui/strings";
 import type { AnswerView } from "../engine/store";
+import { SpokenText } from "./SpokenText";
 
-function Sources({ sources }: { sources: AnswerSource[] }) {
+function Source({ icon, text }: { icon: IconName; text: string }) {
+  return (
+    <div className="source">
+      <Icon name={icon} />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+export function Sources({ sources }: { sources: AnswerSource[] }) {
   const files = sources.flatMap((s) => (s.kind === "file" && s.name ? [s.name] : []));
   const has = (kind: AnswerSource["kind"]) => sources.some((s) => s.kind === kind);
   return (
     <>
-      {files.length > 0 && <div className="source">{strings.sourceFiles(files)}</div>}
-      {has("general") && <div className="source">{strings.sourceGeneral}</div>}
-      {has("template") && <div className="source">{strings.sourceTemplate}</div>}
+      {files.length > 0 && <Source icon="file" text={strings.sourceFiles(files)} />}
+      {has("general") && <Source icon="globe" text={strings.sourceGeneral} />}
+      {has("template") && <Source icon="pen" text={strings.sourceTemplate} />}
     </>
   );
 }
@@ -26,10 +37,9 @@ export const AnswerCard = memo(function AnswerCard({ answer, autoOpen }: { answe
   const writing = state === "writing" || state === "slow";
   // every line is its own memoized text: a new piece re-reads only the line it belongs to
   const bulletLines = bullets ? bullets.split("\n") : [];
-  const bodyLines = body ? body.split("\n") : [];
 
   return (
-    <article className="card">
+    <article className={`card${open ? " open" : ""}${writing ? " writing" : ""}`}>
       <button type="button" className="question" aria-expanded={open} onClick={() => setChoice(!open)}>
         <span className="question-text">«{question}»</span>
         {lang !== "other" && <Flag lang={lang} />}
@@ -45,15 +55,7 @@ export const AnswerCard = memo(function AnswerCard({ answer, autoOpen }: { answe
               ))}
             </ul>
           )}
-          {bodyLines.length > 0 && (
-            <div className="spoken">
-              {bodyLines.map((line, i) => (
-                <p key={i}>
-                  <BoldText text={line} unfinished={writing && i === bodyLines.length - 1} />
-                </p>
-              ))}
-            </div>
-          )}
+          {body && <SpokenText text={body} unfinished={writing} />}
           {writing && !bullets && !body && (
             <div className="waiting">{state === "slow" ? strings.answerSlow : strings.answerWriting}</div>
           )}

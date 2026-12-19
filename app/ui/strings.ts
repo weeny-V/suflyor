@@ -8,7 +8,19 @@ import type {
   SttProvider,
 } from "../lib/ws/protocol";
 
-type ErrorDetails = { device?: string; seconds?: number; provider?: KeyProvider; file?: string };
+type ErrorDetails = {
+  device?: string;
+  seconds?: number;
+  provider?: KeyProvider;
+  file?: string;
+  /** The error is shown on the card of a task on the screen: it is about a task, not a question,
+   * and is retried with another key. */
+  onScreen?: boolean;
+};
+
+/** How to try again after a failure that may pass: the last phrase is answered again with
+ * Ctrl+Shift+A, a task on the screen has to be taken again. */
+const retry = (d: ErrorDetails | undefined, voice: string, screen: string): string => (d?.onScreen ? screen : voice);
 
 const PROVIDER_CONSOLE: Record<KeyProvider, string> = {
   soniox: "console.soniox.com",
@@ -18,6 +30,11 @@ const PROVIDER_CONSOLE: Record<KeyProvider, string> = {
 function providerConsole(p?: KeyProvider): string {
   return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.gladia;
 }
+/** What to do with a key that the service has refused. */
+const enterAnotherKey = (p?: KeyProvider) => `Проверь его в консоли ${providerConsole(p)} и введи заново`;
+/** Next to words that say already that it was refused. */
+export const refusedKeyHint = (provider: KeyProvider) => `${enterAnotherKey(provider)}.`;
+
 export const languageNames: Record<SttLanguage, string> = { ru: "Русский", uk: "Украинский", en: "Английский" };
 // Order is the canonical order of the call languages (it is also the order they are sent in).
 export const languageOrder: SttLanguage[] = ["ru", "uk", "en"];
@@ -30,8 +47,7 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   BAD_MESSAGE: () => "Внутренняя ошибка связи с движком. Подробности — в логе.",
   RECORD_FAILED: () => "Не удалось сохранить запись. Подробности — в логе.",
   STT_NO_KEY: () => "Нужен ключ распознавания — Ctrl+Shift+Alt+O",
-  STT_BAD_KEY: (d) =>
-    `Ключ распознавания не подошёл. Проверь его в консоли ${providerConsole(d?.provider)} и введи заново (Ctrl+Shift+Alt+O).`,
+  STT_BAD_KEY: (d) => `Ключ распознавания не подошёл. ${enterAnotherKey(d?.provider)} (Ctrl+Shift+Alt+O).`,
   STT_NO_BALANCE: (d) =>
     `На счёте распознавания кончились деньги. Пополни его в консоли ${providerConsole(d?.provider)}.`,
   STT_RATE_LIMIT: () => "Сервис распознавания временно ограничил запросы, переподключусь сам.",
@@ -39,18 +55,22 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   STT_FAILED: () =>
     "Распознавание не работает из-за внутренней ошибки. Выключи и снова включи «Слушать»; подробности — в логе.",
   LLM_NO_KEY: () => "Чтобы получать ответы, добавь ключ Claude — Ctrl+Shift+Alt+O",
-  LLM_BAD_KEY: () =>
-    "Ключ Claude не подошёл. Проверь его в консоли platform.claude.com и введи заново (Ctrl+Shift+Alt+O).",
+  LLM_BAD_KEY: () => `Ключ Claude не подошёл. ${enterAnotherKey("anthropic")} (Ctrl+Shift+Alt+O).`,
   LLM_NO_BALANCE: () =>
     "На счёте Claude кончились деньги или достигнут месячный лимит. Проверь раздел Billing в консоли platform.claude.com.",
-  LLM_RATE_LIMIT: () => "Слишком много запросов к Claude. Подожди минуту и нажми Ctrl+Shift+A.",
-  LLM_NETWORK: () => "Нет связи с Claude. Проверь интернет и нажми Ctrl+Shift+A.",
-  LLM_OVERLOADED: () => "Claude сейчас перегружен. Нажми Ctrl+Shift+A, чтобы попробовать ещё раз.",
-  LLM_REFUSED: () => "Claude отказался отвечать на этот вопрос.",
+  LLM_RATE_LIMIT: (d) =>
+    `Слишком много запросов к Claude. Подожди минуту и ${retry(d, "нажми Ctrl+Shift+A", "сними задачу ещё раз (Ctrl+Shift+S)")}.`,
+  LLM_NETWORK: (d) =>
+    `Нет связи с Claude. Проверь интернет и ${retry(d, "нажми Ctrl+Shift+A", "сними задачу ещё раз (Ctrl+Shift+S)")}.`,
+  LLM_OVERLOADED: (d) =>
+    `Claude сейчас перегружен. ${retry(d, "Нажми Ctrl+Shift+A, чтобы попробовать ещё раз", "Сними задачу ещё раз (Ctrl+Shift+S)")}.`,
+  LLM_REFUSED: (d) =>
+    d?.onScreen ? "Claude отказался решать эту задачу." : "Claude отказался отвечать на этот вопрос.",
   LLM_BAD_MODEL: () => "Выбранная модель недоступна. Выбери другую в главном окне (Ctrl+Shift+Alt+O).",
   LLM_REJECTED: () =>
     "Claude не принял запрос. Чаще всего это лимит трат — проверь Billing в консоли platform.claude.com. Если там всё в порядке, уменьши файлы профиля.",
-  LLM_FAILED: () => "Ответ не получился из-за внутренней ошибки. Нажми Ctrl+Shift+A; подробности — в логе.",
+  LLM_FAILED: (d) =>
+    `Ответ не получился из-за внутренней ошибки. ${retry(d, "Нажми Ctrl+Shift+A", "Сними задачу ещё раз (Ctrl+Shift+S)")}; подробности — в логе.`,
   NOTHING_TO_ANSWER: () => "Пока не на что отвечать: ещё нет ни одной фразы собеседника.",
   PROFILE_NOT_FOUND: () => "Этот профиль уже удалён.",
   PROFILE_SAVE_FAILED: () => "Не удалось сохранить профиль. Проверь место на диске; подробности — в логе.",
@@ -60,6 +80,7 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   FILE_PASSWORD: () => "Файл закрыт паролем. Сохрани копию без пароля и добавь её.",
   FILE_BROKEN: () => "Не удалось прочитать файл. Открой его и сохрани заново.",
   FILE_EMPTY: () => "В файле нет текста.",
+  SCREEN_FAILED: () => "Не удалось снять экран. Попробуй ещё раз; если окно защищено от съёмки, Суфлёр его не увидит.",
   SETTINGS_SAVE_FAILED: () => "Не удалось сохранить настройки. Проверь место на диске; подробности — в логе.",
   KEY_SAVE_FAILED: () => "Не удалось сохранить или удалить ключ в Windows. Попробуй ещё раз; подробности — в логе.",
 };
@@ -73,7 +94,7 @@ export function keyCheckText(code: ErrorCode | undefined, provider: KeyProvider)
       return "Ключ не сохранён. Введи его и проверь ещё раз.";
     case "STT_BAD_KEY":
     case "LLM_BAD_KEY":
-      return `Ключ не подошёл. Проверь его в консоли ${providerConsole(provider)} и введи заново.`;
+      return `Ключ не подошёл. ${refusedKeyHint(provider)}`;
     case "STT_RATE_LIMIT":
       return "Сервис распознавания временно ограничил запросы. Подожди минуту и проверь ещё раз.";
     case "STT_NETWORK":
@@ -123,7 +144,7 @@ export function keyStateText(key: KeyState, today: Date): string {
   }
 }
 
-/** The same in the line above the tabs, after the name of the provider. */
+/** The same beside the sections, under the name of the provider. */
 export const keyStateShort: Record<KeyState["state"], string> = {
   none: "ключа нет",
   unchecked: "ключ ещё не проверен",
@@ -206,11 +227,20 @@ export const strings = {
   claudeTitle: "Claude — ответы",
   answerModelLabel: "Модель ответов",
   detectorModelLabel: "Модель проверки «это вопрос?»",
+  screenModelLabel: "Модель для задач с экрана",
+  screenModelHint: "думает дольше, зато точнее; снимок стоит несколько центов",
   modelsRefresh: "Обновить список моделей",
   modelsRefreshing: "Обновляю список…",
   modelsNeedKey: "Список моделей обновится, когда появится ключ.",
   overlayWindowTitle: "Окно подсказок",
   overlaySizeLabel: "Размер",
+  wizardStepsLabel: "Шаги",
+  wizardSteps: {
+    stt: "Распознавание речи",
+    sound: "Проверка звука",
+    claude: "Ключ Claude",
+    profile: "Первый профиль",
+  },
   wizardTitle: "Первый запуск: подключи распознавание речи",
   wizardCheck: "Проверить",
   wizardStep2: "Включи любое видео",
@@ -221,7 +251,7 @@ export const strings = {
   wizardKeepKey: "Продолжить с сохранённым ключом",
   wizardClaude: "Добавь ключ Claude",
   wizardClaudeHint:
-    "Ответы пишет Claude. Без ключа ты увидишь только расшифровку речи. Ключ можно добавить и позже, на вкладке «Настройки».",
+    "Ответы пишет Claude. Без ключа ты увидишь только расшифровку речи. Ключ можно добавить и позже, в разделе «Настройки».",
   wizardProfile: "Создай первый профиль",
   wizardProfileHint:
     "В профиле лежат твои файлы и заметка к разговору: ответы будут опираться на них. Без профиля ответы идут из общих знаний. Профиль можно создать и позже.",
@@ -230,9 +260,21 @@ export const strings = {
   answersLabel: "Ответы",
   answerWriting: "Пишу ответ…",
   answerSlow: "Claude отвечает медленно…",
-  sourceFiles: (names: string[]) => `📄 из: ${names.join(", ")}`,
-  sourceGeneral: "🌐 из общих знаний",
-  sourceTemplate: "✏️ В файлах этого нет — подставь своё",
+  screenCardTitle: "Задача с экрана",
+  // until the first words: during the start, and during the solution if the start has failed
+  screenWaiting: "Разбираюсь с задачей…",
+  screenSolving: "Решаю задачу…",
+  screenStart: "С чего начать",
+  screenResult: "Ответ",
+  screenSpoken: "Что сказать дальше",
+  screenChecking: "Перепроверяю…",
+  screenConfirmed: "Перепроверено",
+  screenCheckFailed: "Перепроверить не вышло",
+  screenFix: "Поправка",
+  screenCardFixed: (line: string) => `поправка: ${line}`,
+  sourceFiles: (names: string[]) => `из: ${names.join(", ")}`,
+  sourceGeneral: "из общих знаний",
+  sourceTemplate: "В файлах этого нет — подставь своё",
   skipNote: {
     not_question: () => "Не похоже на вопрос. Ответить всё равно — Ctrl+Shift+A",
     other_person: (addressee) =>
@@ -244,15 +286,19 @@ export const strings = {
   skipNoteOnlyMe: "Режим „Только мне“: имя не прозвучало или это не вопрос. Ответить всё равно — Ctrl+Shift+A",
   engineRestarting: "Движок перезапускается…",
   connecting: "Подключаюсь к движку…",
+  stateNoLink: "Нет связи",
+  stateListening: "Слушаю",
+  stateIdle: "Не слушаю",
   noDevice: "Устройство не определено",
+  levelLabel: "Громкость звука",
   listen: "Слушать",
   stop: "Стоп",
-  record: "● Запись",
+  record: "Запись",
   recordStop: (seconds: number) => {
     const total = Math.max(0, Math.floor(seconds));
     const m = Math.floor(total / 60);
     const s = String(total % 60).padStart(2, "0");
-    return `■ Стоп ${m}:${s}`;
+    return `Стоп ${m}:${s}`;
   },
   recordLabel: "Метка записи",
   recordLabelPlaceholder: "метка, напр. ru-en",
@@ -270,14 +316,14 @@ export const strings = {
   profileNew: "Новый профиль",
   profileSelect: "Выбрать",
   profileSelecting: "Выбираю…",
-  profileSelected: "✓ Выбрано",
+  profileSelected: "Выбрано",
   profileEdit: "Изменить",
   profileDuplicate: "Дублировать",
   profileDuplicating: "Дублирую…",
   profileDelete: "Удалить",
   profileDeleting: "Удаляю…",
   profileDeleteAsk: (name: string) => `Удалить профиль «${name}» и его файлы?`,
-  profileBack: "← К списку профилей",
+  profileBack: "К списку профилей",
   profileEditTitle: "Профиль",
   profileName: "Название",
   profileNamePlaceholder: "Собеседование — Компания X",
@@ -328,12 +374,15 @@ export const strings = {
   profileTooBig: "Профиль большой: ответы будут медленнее и дороже",
   profileManyImages: "Сканы и фото сильно замедляют ответы. Лучше PDF или DOCX с текстом.",
   overlayTitle: "Суфлёр — оверлей",
+  regionHint: "Выдели задачу мышкой. Esc — отмена",
   hotkeysTitle: "Горячие клавиши",
   // keep in step with src-tauri/src/hotkeys.rs
   hotkeys: [
     ["Ctrl+Shift+Space", "показать или скрыть подсказки"],
     ["Ctrl+Shift+L", "включить или выключить «Слушать»"],
     ["Ctrl+Shift+A", "ответить на последнюю фразу"],
+    ["Ctrl+Shift+S", "снять область с задачей"],
+    ["Ctrl+Shift+F", "снять весь экран"],
     ["Ctrl+Shift+Alt+S", "показать или скрыть значок в трее"],
     ["Ctrl+Shift+Alt+O", "открыть это окно"],
   ],
@@ -341,6 +390,4 @@ export const strings = {
   relaunchHint:
     "Значок в трее скрыт, а клавиши забылись? Запусти Суфлёр ещё раз из меню «Пуск»: значок и это окно вернутся.",
   quit: "Выйти из Суфлёра",
-  quitHint:
-    "Суфлёр закроется совсем, и горячие клавиши перестанут работать. Чтобы просто спрятать окно, закрой его крестиком.",
 } as const;

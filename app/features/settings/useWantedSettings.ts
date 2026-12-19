@@ -7,6 +7,7 @@ type Wanted = {
   sttLanguages: SttLanguage[];
   answerModel: string | null;
   detectorModel: string | null;
+  screenModel: string | null;
   overlaySize: OverlaySize | null;
 };
 
@@ -18,6 +19,7 @@ function wantedSettings({ settings, chosenModels, overlaySize, pending }: Engine
     sttLanguages: settings.sttLanguages,
     answerModel: chosenModels?.answer ?? null,
     detectorModel: chosenModels?.detector ?? null,
+    screenModel: chosenModels?.screen ?? null,
     overlaySize,
   };
   for (const { cmd } of pending) {
@@ -26,6 +28,7 @@ function wantedSettings({ settings, chosenModels, overlaySize, pending }: Engine
     wanted.sttLanguages = cmd.stt_languages ?? wanted.sttLanguages;
     wanted.answerModel = cmd.answer_model ?? wanted.answerModel;
     wanted.detectorModel = cmd.detector_model ?? wanted.detectorModel;
+    wanted.screenModel = cmd.screen_model ?? wanted.screenModel;
     wanted.overlaySize = cmd.overlay_size ?? wanted.overlaySize;
   }
   return wanted;

@@ -1,0 +1,45 @@
+html,
+body {
+  margin: 0;
+  background: transparent;
+  user-select: none;
+}
+/* The cursor is part of a screen share while this window is not: a crosshair over somebody's
+   desktop would show the other side that something is being selected. */
+html,
+body,
+.region,
+.region * {
+  cursor: default !important;
+}
+.region {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  background: var(--dim);
+}
+/* The frame itself dims everything around it, and what is inside stays clear. */
+.region-dragging {
+  background: transparent;
+}
+.region-frame {
+  position: absolute;
+  pointer-events: none;
+  outline: 2px solid var(--line);
+  box-shadow: 0 0 0 200vmax var(--dim);
+}
+.region-hint {
+  position: absolute;
+  top: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 8px 16px;
+  border-radius: var(--r-box);
+  background: var(--overlay-bg);
+  color: var(--white);
+  font: 15px/1.45 var(--font);
+  white-space: nowrap;
+  pointer-events: none;
+}

@@ -357,6 +357,7 @@ async def test_snapshot_on_connect_has_stt_keys_settings_history(stt):
         "stt_languages": ["ru", "uk", "en"],
         "answer_model": "claude-sonnet-5-5",
         "detector_model": "claude-haiku-5-5",
+        "screen_model": "claude-sonnet-5-5",
         "overlay_size": "medium",
     }
     assert events[8] == {"type": "transcript.history", "items": []}
@@ -544,6 +545,7 @@ async def test_settings_switch_reopens_stream(server, stt):
             "stt_languages": ["ru", "uk", "en"],
             "answer_model": "claude-sonnet-5-5",
             "detector_model": "claude-haiku-5-5",
+            "screen_model": "claude-sonnet-5-5",
             "overlay_size": "medium",
             "active_profile": None,
         }
@@ -580,6 +582,7 @@ async def test_settings_languages_only_saves_broadcasts_and_restarts(server, stt
             "stt_languages": ["uk", "en"],
             "answer_model": "claude-sonnet-5-5",
             "detector_model": "claude-haiku-5-5",
+            "screen_model": "claude-sonnet-5-5",
             "overlay_size": "medium",
             "active_profile": None,
         }

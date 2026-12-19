@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { onMainWindowClosed } from "../../lib/tauri/engine";
 import { LevelMeter } from "../../ui/LevelMeter";
@@ -44,25 +44,38 @@ export function SoundStep({ send, last, onNext }: { send: Send; last: boolean; o
     })),
   );
   const listen = useListeningHere(send);
+  const hearing = isHearing({ audio, stt });
+  const next = useRef<HTMLButtonElement>(null);
+  // runs when the button goes away, while it is still in the page and may have the focus
+  const listenButton = useCallback(
+    (button: HTMLButtonElement) => () => {
+      if (document.activeElement === button) next.current?.focus();
+    },
+    [],
+  );
   const problem = error?.code.startsWith("AUDIO_") ? error : sttProblem;
 
   return (
-    <section className="section">
+    <section>
       <StepTitle focus>{strings.wizardStep2}</StepTitle>
-      <p className="hint">{strings.wizardStep2Hint}</p>
-      <LevelMeter db={audio.db} />
-      <div className="row">
-        {!isHearing({ audio, stt }) && (
-          <button type="button" onClick={listen}>
-            {strings.listen}
+      <div className="form sound-step">
+        <p className="hint">{strings.wizardStep2Hint}</p>
+        <LevelMeter db={audio.db} />
+        <div className="row">
+          {/* one main button: first to listen, then to go on. The one that goes away is the last:
+            nothing slides under the pointer */}
+          <button type="button" ref={next} className={hearing ? "primary" : undefined} onClick={onNext}>
+            {last ? strings.wizardDone : strings.wizardNext}
           </button>
-        )}
-        <button type="button" onClick={onNext}>
-          {last ? strings.wizardDone : strings.wizardNext}
-        </button>
-      </div>
-      <div role="status" className="result error">
-        {problem ? errorText[problem.code]({ provider, ...problem.details }) : ""}
+          {!hearing && (
+            <button type="button" ref={listenButton} className="primary" onClick={listen}>
+              {strings.listen}
+            </button>
+          )}
+        </div>
+        <div role="status" className="result error">
+          {problem ? errorText[problem.code]({ provider, ...problem.details }) : ""}
+        </div>
       </div>
     </section>
   );

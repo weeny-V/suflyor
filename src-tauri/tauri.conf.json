@@ -41,6 +41,23 @@
         "generalAutofillEnabled": false,
         "browserAcceleratorKeys": false,
         "dragDropEnabled": false
+      },
+      {
+        "label": "region",
+        "title": "",
+        "url": "windows/region/index.html",
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "contentProtected": true,
+        "generalAutofillEnabled": false,
+        "browserAcceleratorKeys": false,
+        "dragDropEnabled": false,
+        "resizable": false,
+        "focus": false,
+        "visible": false
       }
     ],
     "security": {

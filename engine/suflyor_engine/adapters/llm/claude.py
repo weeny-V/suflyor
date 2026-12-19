@@ -47,6 +47,11 @@ CONNECT_TIMEOUT_S = 3.0
 FIRST_CHUNK_TIMEOUT_S = 12.0
 NEXT_CHUNK_TIMEOUT_S = 10.0
 REQUEST_TIMEOUT_S = 15.0
+# A thorough answer. Thinking sends no text and for long stretches nothing but pings,
+# which the SDK swallows. So silence is measured by the HTTP library, where every byte
+# counts, and our own deadline only limits the wait for words, the first or the next.
+THOROUGH_WORDS_TIMEOUT_S = 120.0
+THOROUGH_SILENCE_TIMEOUT_S = 45.0
 # The import takes about 4 s, and several times that on a cold disk.
 SDK_TIMEOUT_S = 30.0
 # How long to wait for the end of the HTTP body once the answer is complete.
@@ -56,6 +61,7 @@ BODY_END_TIMEOUT_S = 0.5
 KEEPALIVE_EXPIRY_S = 300.0
 
 ANSWER_MAX_TOKENS = 2048
+THOROUGH_MAX_TOKENS = 16000  # includes the thinking
 CLASSIFY_MAX_TOKENS = 1024
 
 # If one of these models declines, the server continues with another one in the same
@@ -92,6 +98,7 @@ def _prompt_fields(prompt: Prompt) -> dict[str, Any]:
         content[-1] |= _CACHED
     else:
         system = [{"type": "text", "text": prompt.system, **_CACHED}]
+    content += [_content_block(image) for image in prompt.images]
     content.append({"type": "text", "text": prompt.volatile})
     return {"system": system, "messages": [{"role": "user", "content": content}]}
 
@@ -110,6 +117,16 @@ def _model_fields(
         output_config["effort"] = "low"
     if output_config:
         fields["output_config"] = output_config
+    return fields
+
+
+def _thorough_fields(model: LlmModel) -> dict[str, Any]:
+    """The model and the settings that make it think before it replies."""
+    fields: dict[str, Any] = {"model": model.id}
+    if model.adaptive:
+        fields["thinking"] = {"type": "adaptive"}
+    if model.low_effort:
+        fields["output_config"] = {"effort": "high"}
     return fields
 
 
@@ -140,6 +157,7 @@ def _model(info: ModelInfo) -> LlmModel:
         thinking_off=thinking_off,
         low_effort=caps is not None and caps.effort.low.supported,
         can_detect=caps is not None and caps.structured_outputs.supported,
+        adaptive=caps is not None and caps.thinking.types.adaptive.supported,
     )
 
 
@@ -340,23 +358,34 @@ class ClaudeClient:
         await self._sdk_loaded()
 
     async def answer(
-        self, key: str, model: LlmModel, prompt: Prompt
+        self, key: str, model: LlmModel, prompt: Prompt, thorough: bool = False
     ) -> AsyncGenerator[str | LlmUsage, None]:
         fallback: dict[str, Any] = {}
         if model.id in FALLBACK_MODELS:
             fallback = {"betas": [FALLBACK_BETA], "fallbacks": "default"}
         client = await self._client(key)
+        if thorough:
+            import anthropic
+
+            first_s = next_s = THOROUGH_WORDS_TIMEOUT_S
+            settings = {
+                "max_tokens": THOROUGH_MAX_TOKENS,
+                "timeout": anthropic.Timeout(
+                    THOROUGH_SILENCE_TIMEOUT_S, connect=CONNECT_TIMEOUT_S
+                ),
+                **_thorough_fields(model),
+            }
+        else:
+            first_s, next_s = FIRST_CHUNK_TIMEOUT_S, NEXT_CHUNK_TIMEOUT_S
+            settings = {"max_tokens": ANSWER_MAX_TOKENS, **_model_fields(model)}
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + FIRST_CHUNK_TIMEOUT_S
+        deadline = loop.time() + first_s
         with _llm_errors("answer"):
             async with AsyncExitStack() as stack:
                 async with asyncio.timeout_at(deadline):
                     stream = await stack.enter_async_context(
                         client.beta.messages.stream(
-                            max_tokens=ANSWER_MAX_TOKENS,
-                            **_prompt_fields(prompt),
-                            **_model_fields(model),
-                            **fallback,
+                            **_prompt_fields(prompt), **settings, **fallback
                         )
                     )
                 reply = None
@@ -371,7 +400,7 @@ class ClaudeClient:
                         )
                     if event.type == "text" and event.text:
                         yield event.text
-                        deadline = loop.time() + NEXT_CHUNK_TIMEOUT_S
+                        deadline = loop.time() + next_s
                     elif event.type == "message_stop":
                         reply = event.message
                 request_id = stream.request_id

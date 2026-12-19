@@ -16,8 +16,7 @@ from typing import Any, Literal
 
 from suflyor_engine.adapters.storage.settings import Settings
 from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
-from suflyor_engine.core.answer_format import AnswerPart
-from suflyor_engine.core.answer_run import AnswerSource
+from suflyor_engine.core.answer_run import AnswerSource, CardPart, CheckState
 from suflyor_engine.core.answer_service import AnswerConfig, AnswerService, AnswerSink
 from suflyor_engine.core.llm_types import (
     DEFAULT_MODELS,
@@ -28,9 +27,11 @@ from suflyor_engine.core.llm_types import (
 from suflyor_engine.core.model_access import read_key
 from suflyor_engine.core.profile import ActiveProfile
 from suflyor_engine.core.question_detector import AnswerLangCode, SkipReasonCode
+from suflyor_engine.core.screen_types import ScreenGrabber, ScreenRect
 from suflyor_engine.core.stt_types import KeyStore
 from suflyor_engine.server.events import Send
 from suflyor_engine.server.protocol_models import (
+    AnswerCheckEvent,
     AnswerDeltaEvent,
     AnswerDoneEvent,
     AnswerFailedEvent,
@@ -79,6 +80,7 @@ class AnswerRelay(AnswerSink):
                 {
                     "type": "answer.started",
                     "id": id,
+                    "kind": "speech",
                     "utterance_ids": list(utterance_ids),
                     "question": question,
                     "lang": lang,
@@ -88,10 +90,39 @@ class AnswerRelay(AnswerSink):
             )
         )
 
-    def delta(self, id: int, part: AnswerPart, text: str) -> None:
+    def screen_started(self, id: int, replaces: int | None) -> None:
+        self._broadcast(
+            AnswerStartedEvent.model_validate(
+                {
+                    "type": "answer.started",
+                    "id": id,
+                    "kind": "screen",
+                    "utterance_ids": [],
+                    "question": "",
+                    "lang": "other",
+                    "forced": False,
+                    "replaces": replaces,
+                }
+            )
+        )
+
+    def delta(self, id: int, part: CardPart, text: str) -> None:
         self._broadcast(
             AnswerDeltaEvent.model_validate(
                 {"type": "answer.delta", "id": id, "part": part, "text": text}
+            )
+        )
+
+    def check(self, id: int, state: CheckState, result: str, why: str) -> None:
+        self._broadcast(
+            AnswerCheckEvent.model_validate(
+                {
+                    "type": "answer.check",
+                    "id": id,
+                    "state": state,
+                    "result": result,
+                    "why": why,
+                }
             )
         )
 
@@ -146,6 +177,7 @@ class AnswersController:
         settings: Callable[[], Settings],
         active: Callable[[], ActiveProfile | None],
         broadcast: Send,
+        grabber: ScreenGrabber,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._llm = llm
@@ -159,17 +191,24 @@ class AnswersController:
         self._background: set[asyncio.Task[None]] = set()
         self._closed = False
         self.service = AnswerService(
-            llm, keys, self._config, AnswerRelay(broadcast), clock
+            llm, keys, self._config, AnswerRelay(broadcast), clock, grabber=grabber
         )
 
     def snapshot(self) -> tuple[AnswersStateEvent, AnswerHistoryEvent]:
         items = [
             {
                 "id": r.id,
+                "kind": r.kind,
                 "question": r.question,
                 "lang": r.lang,
+                "start": r.start,
+                "result": r.result,
+                "code_text": r.code_text,
                 "bullets": r.bullets,
                 "body": r.body,
+                "check": r.check,
+                "fix_result": r.fix_result,
+                "fix_why": r.fix_why,
                 "sources": _sources(r.sources),
                 "state": r.state,
                 "code": r.code,
@@ -210,6 +249,16 @@ class AnswersController:
         await self.service.config_changed()
         self._look_up_models()
 
+    # --- tasks on the screen ------------------------------------------
+
+    def solve_screen(self, rect: ScreenRect) -> None:
+        """Works without listening. Then nobody has looked the models up yet: if the
+        chosen one is missing, the default one solves this task and the next will have
+        the right one."""
+        self.service.solve_screen(rect)
+        if self._model(self._settings().screen_model) is None:
+            self._look_up_models(listening=False)
+
     # --- key ----------------------------------------------------------
 
     async def key_changed(self, *, saved: bool) -> None:
@@ -230,7 +279,7 @@ class AnswersController:
 
     def unusable_model(self, changes: Mapping[str, Any]) -> str | None:
         """Which of these new settings names a model that is unknown or cannot do it."""
-        for name in changes.keys() & {"answer_model", "detector_model"}:
+        for name in changes.keys() & {"answer_model", "detector_model", "screen_model"}:
             model = self._model(changes[name])
             if model is None or (name == "detector_model" and not model.can_detect):
                 return name
@@ -259,15 +308,15 @@ class AnswersController:
         """Nobody has asked for the list: an error is only logged."""
         await self.refresh_models()
 
-    def _look_up_models(self) -> None:
-        if self._models_fetched or self.service.state[0] != "ready":
+    def _look_up_models(self, *, listening: bool = True) -> None:
+        if self._models_fetched or (listening and self.service.state[0] != "ready"):
             return
         if any(self._model(id) is None for id in self._chosen()):
             self._spawn(self._refresh_quietly())
 
     def _chosen(self) -> list[str]:
         settings, active = self._settings(), self._active()
-        ids = [settings.answer_model, settings.detector_model]
+        ids = [settings.answer_model, settings.detector_model, settings.screen_model]
         if active is not None and active.profile.answer_model is not None:
             ids.append(active.profile.answer_model)
         return ids
@@ -288,6 +337,8 @@ class AnswersController:
             or _DEFAULT[Settings.answer_model],
             detector_model=detector,
             active=active,
+            screen_model=self._model(settings.screen_model)
+            or _DEFAULT[Settings.screen_model],
         )
 
     # --- start and exit -----------------------------------------------

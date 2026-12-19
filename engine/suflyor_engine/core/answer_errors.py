@@ -28,3 +28,14 @@ def log_crash(what: str, e: BaseException) -> None:
     profile, so only its type and place are logged (that is why not log.exception)."""
     where = "".join(traceback.format_tb(e.__traceback__))
     log.error("%s: unexpected %s at\n%s", what, type(e).__name__, where)
+
+
+def drop_frames(e: BaseException | None) -> None:
+    """Forget where the exception, and those it came from, have been. Their frames hold
+    what was sent, and often the exception itself: the picture of a screen would stay
+    until the garbage collector finds it."""
+    seen: set[int] = set()  # a chain made by hand may go round
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        e.__traceback__ = None
+        e = e.__context__

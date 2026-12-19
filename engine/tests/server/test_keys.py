@@ -22,7 +22,12 @@ from suflyor_engine.adapters.storage.settings import (
     SettingsStore,
 )
 from suflyor_engine.adapters.stt.fake import FakeSttConnector, FakeSttStream
-from suflyor_engine.core.llm_types import LlmError, LlmModel, Prompt
+from suflyor_engine.core.llm_types import (
+    DEFAULT_MODELS,
+    LlmError,
+    LlmModel,
+    Prompt,
+)
 from suflyor_engine.core.stt_types import SttError, SttUpdate
 from suflyor_engine.server.key_watch import WatchedLlm
 from suflyor_engine.server.keys import KeysController
@@ -330,10 +335,24 @@ async def test_an_answer_is_one_proof_however_long_it_is():
     fake = FakeLlm()
     fake.answers.append(["one ", "two ", "three"])
     llm = WatchedLlm(fake, lambda *a: told.append(a), checked)
-    model = LlmModel("s", "S", "sonnet", None, True, True)
+    model = LlmModel("s", "S", "sonnet", None, True, True, True)
     pieces = [x async for x in llm.answer(KEY, model, Prompt("system", (), "question"))]
     assert "".join(x for x in pieces if isinstance(x, str)) == "one two three"
     assert told == [("anthropic", KEY, True)]
+
+
+async def test_a_watched_answer_stays_quick_or_thorough():
+    async def checked(provider: str, key: str, ok: bool) -> None:
+        raise AssertionError("nobody has asked for a check")
+
+    fake = FakeLlm()
+    llm = WatchedLlm(fake, lambda *a: None, checked)
+    prompt = Prompt("system", (), "question")
+    async for _ in llm.answer(KEY, DEFAULT_MODELS[0], prompt):
+        pass
+    async for _ in llm.answer(KEY, DEFAULT_MODELS[0], prompt, thorough=True):
+        pass
+    assert [call.thorough for call in fake.calls] == [False, True]
 
 
 async def test_a_session_refused_because_of_the_key(server, keys):

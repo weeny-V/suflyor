@@ -1,99 +1,176 @@
-.section.profiles,
-.section.editor {
-  max-width: 640px;
-}
-.profiles ul,
-.files ul {
-  list-style: none;
-  margin: 12px 0;
-  padding: 0;
-}
-.profiles li {
+.profiles .head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 8px 12px;
-  border-left: 3px solid transparent;
-  border-bottom: 1px solid #00000018;
+  gap: 8px 12px;
+}
+.profiles .head h2 {
+  margin: 0;
+}
+.profiles > .hint {
+  margin: 4px 0 16px;
+}
+.profiles ul {
+  margin: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-box);
+  background: var(--white);
+  padding: 0;
+  list-style: none;
+}
+/* the station, the name with what can be done under it, the choice on the right */
+.profiles li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 14px;
+  padding: 13px 14px;
+}
+.profiles li + li {
+  border-top: 1px solid var(--rule);
+}
+.profiles li:first-child {
+  border-radius: calc(var(--r-box) - 1px) calc(var(--r-box) - 1px) 0 0;
+}
+.profiles li:last-child {
+  border-radius: 0 0 calc(var(--r-box) - 1px) calc(var(--r-box) - 1px);
 }
 .profiles li.chosen {
-  border-left-color: #16a34a;
-  background: #16a34a14;
+  background: var(--line-tint);
+}
+.profiles li::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border: 3px solid var(--edge);
+  border-radius: 50%;
+}
+/* the amber ring alone would be lost on the tint */
+.profiles li.chosen::before {
+  border: 4px solid var(--line);
+  background: var(--white);
+  box-shadow: 0 0 0 1.5px var(--warn);
 }
 .profiles .about {
   display: flex;
   flex-direction: column;
-  flex: 1 1 200px;
-  min-width: 0;
   overflow-wrap: anywhere;
 }
-.profiles .about .hint {
-  margin: 0;
+.profiles .about strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.profiles .select {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+/* a mark rather than a button: there is nothing left to choose */
+.app .profiles .select[aria-pressed="true"],
+.app .profiles .select[aria-pressed="true"]:hover {
+  border-color: transparent;
+  background: none;
+  padding: 7px 4px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.profiles .actions {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  margin: 1px 0 -5px -8px;
 }
 .profiles .confirm {
-  flex: 1 0 100%;
-  box-sizing: border-box;
+  grid-column: 2;
+  margin-top: 12px;
 }
-.editor .field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 12px 0 4px;
+
+@media (max-width: 720px) {
+  .profiles li {
+    grid-template-columns: 18px minmax(0, 1fr);
+    column-gap: 10px;
+    padding: 12px;
+  }
+  .profiles .select {
+    grid-column: 2;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 6px;
+  }
+  .app .profiles .select[aria-pressed="true"] {
+    padding-left: 0;
+  }
+  .profiles .actions {
+    margin-top: 4px;
+  }
+  .profiles .confirm {
+    grid-column: 1 / -1;
+  }
 }
-.editor .field input,
-.editor .field textarea {
-  font: inherit;
-  padding: 4px 6px;
-}
-.editor .field textarea {
+
+.editor textarea {
+  display: block;
   resize: vertical;
 }
-.editor > .error {
-  margin: 4px 0;
+.editor .form > .row {
+  margin-top: 18px;
 }
-.editor .label {
-  margin: 12px 0 4px;
+.editor > .warning {
+  margin-top: 8px;
 }
-.editor .row {
-  align-items: center;
+.app .editor .leave > .quiet {
+  margin: -6px 0 8px -8px;
+}
+.editor .leave .confirm {
+  margin-bottom: 14px;
+}
+/* in the wizard it stands at the end */
+.editor .section + .leave {
+  margin-top: 14px;
+}
+.editor .section + .leave .confirm {
+  margin: 12px 0 0;
 }
 .editor .created {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  margin-top: 8px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: #16a34a14;
+  margin-top: 14px;
+  border-radius: var(--r-box);
+  background: var(--line-tint);
+  padding: 10px 14px;
 }
-.leave .confirm {
-  margin-top: 8px;
-}
-.files {
-  margin: 24px 0;
+
+.files ul {
+  margin: 2px 0 12px;
+  padding: 0;
+  list-style: none;
 }
 /* the last column is for the button, also while there is none */
 .files li {
   display: grid;
-  grid-template-columns: 1fr 1fr 80px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 80px;
   align-items: center;
-  gap: 12px;
-  padding: 6px 0;
-  border-bottom: 1px solid #00000018;
+  gap: 14px;
+  min-height: 46px;
+  border-bottom: 1px solid var(--rule);
+  padding: 7px 0;
+}
+.files .file-name {
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.files .file-name .icon {
+  margin-top: 3px;
+}
+.files .file-name > span {
+  min-width: 0;
 }
 .files li button {
   justify-self: end;
-}
-.files .file-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.files li .hint,
-.files li .error {
-  margin: 0;
 }
 .files .drop {
   display: flex;
@@ -101,12 +178,29 @@
   align-items: center;
   justify-content: center;
   gap: 8px 12px;
-  margin: 12px 0;
-  padding: 20px 12px;
-  border: 2px dashed #00000040;
-  border-radius: 8px;
+  margin: 14px 0 10px;
+  border: 2px dashed var(--edge);
+  border-radius: var(--r-box);
+  padding: 20px;
+  text-align: center;
 }
 .files .drop.over {
-  border-color: #16a34a;
-  background: #16a34a14;
+  border-color: var(--act);
+  background: var(--act-tint);
+}
+
+@media (max-width: 720px) {
+  /* the size or the reason goes under the name */
+  .files li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 8px;
+  }
+  .files li > :nth-child(2) {
+    grid-row: 2;
+    margin-left: 24px;
+  }
+  .files li button {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
 }

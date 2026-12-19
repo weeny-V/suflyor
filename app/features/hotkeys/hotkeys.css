@@ -1,0 +1,29 @@
+.hotkeys table {
+  margin: 2px 0 12px;
+  border-spacing: 0;
+}
+.hotkeys td {
+  border-bottom: 1px solid var(--rule);
+  padding: 9px 24px 9px 0;
+}
+.hotkeys td:last-child {
+  padding-right: 0;
+}
+.hotkeys kbd {
+  display: inline-block;
+  margin: 1px 4px 1px 0;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--white);
+  padding: 2px 8px;
+  font: 500 13.5px/20px var(--font);
+}
+.hotkeys .hint {
+  max-width: 560px;
+  margin: 8px 0 0;
+}
+@media (max-width: 720px) {
+  .hotkeys td:first-child {
+    padding-right: 10px;
+  }
+}

@@ -4,8 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::{App, AppHandle, LogicalSize, Manager, PhysicalPosition, Size, Window, WindowEvent};
+
+use crate::capture::{self, REGION};
 
 pub const OVERLAY: &str = "overlay";
 pub const MAIN: &str = "main";
@@ -72,6 +74,7 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
 
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 
 /// Extended style that keeps a window out of "choose a window to share" lists
 /// (Discord, Zoom, Teams, browsers, OBS) and Alt+Tab: a tool window that is not an app window.
@@ -79,10 +82,24 @@ pub fn share_picker_hidden_exstyle(exstyle: u32) -> u32 {
     (exstyle | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW
 }
 
+/// What a window needs on top of [`share_picker_hidden_exstyle`]. The region window is clicked
+/// and dragged on while the user stays in the call: it must never become the active one.
+fn extra_exstyle(label: &str) -> u32 {
+    if label == REGION {
+        WS_EX_NOACTIVATE
+    } else {
+        0
+    }
+}
+
+fn kept_exstyle(exstyle: u32, extra: u32) -> u32 {
+    share_picker_hidden_exstyle(exstyle) | extra
+}
+
 /// Marks every window as a tool window for its whole life. Must run on the main thread
 /// (Tauri's setup does): a window can only be subclassed from the thread that owns it.
 pub fn hide_all_from_share_pickers(app: &AppHandle) {
-    for label in [OVERLAY, MAIN] {
+    for label in [OVERLAY, MAIN, REGION] {
         if let Some(window) = app.get_webview_window(label) {
             hide_from_share_pickers(&window);
         }
@@ -102,31 +119,31 @@ mod picker_hook {
 
     /// The window library rewrites the extended style whenever a window is shown, hidden,
     /// minimized or restored. Every such rewrite passes through WM_STYLECHANGING, so the
-    /// tool-window bit is forced there and can never be lost.
-    unsafe extern "system" fn keep_tool_window(
+    /// tool-window bit and `extra` are forced there and can never be lost.
+    unsafe extern "system" fn keep_exstyle(
         hwnd: HWND,
         msg: u32,
         wparam: WPARAM,
         lparam: LPARAM,
         _id: usize,
-        _data: usize,
+        extra: usize,
     ) -> LRESULT {
         if msg == WM_STYLECHANGING && wparam as i32 == GWL_EXSTYLE && lparam != 0 {
             // SAFETY: for WM_STYLECHANGING, lparam points to a STYLESTRUCT the system owns
             // for the duration of this call.
             let style = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
-            style.styleNew = super::share_picker_hidden_exstyle(style.styleNew);
+            style.styleNew = super::kept_exstyle(style.styleNew, extra as u32);
         }
         // SAFETY: forwards the message unchanged down the subclass chain.
         unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
     }
 
     /// SAFETY: hwnd must be a live window created on the calling thread.
-    pub unsafe fn install(hwnd: HWND) -> bool {
+    pub unsafe fn install(hwnd: HWND, extra: u32) -> bool {
         // SAFETY: guaranteed by the caller; these calls only subclass the window and rewrite
-        // its extended style (the rewrite itself goes through keep_tool_window).
+        // its extended style (the rewrite itself goes through keep_exstyle).
         unsafe {
-            if SetWindowSubclass(hwnd, Some(keep_tool_window), SUBCLASS_ID, 0) == 0 {
+            if SetWindowSubclass(hwnd, Some(keep_exstyle), SUBCLASS_ID, extra as usize) == 0 {
                 return false;
             }
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -155,7 +172,7 @@ fn hide_from_share_pickers(window: &tauri::WebviewWindow) {
         }
     };
     // SAFETY: Tauri creates its windows on the main thread, and setup runs there.
-    if !unsafe { picker_hook::install(hwnd) } {
+    if !unsafe { picker_hook::install(hwnd, extra_exstyle(window.label())) } {
         log::warn!(
             "could not hide window {} from share pickers",
             window.label()
@@ -172,6 +189,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         api.prevent_close();
         if window.label() == OVERLAY {
             hide_overlay(window.app_handle());
+        } else if window.label() == REGION {
+            capture::cancel(window.app_handle(), "the window was closed");
         } else if let Err(e) = window.hide() {
             log::warn!("could not hide window {}: {e}", window.label());
         }
@@ -223,13 +242,23 @@ impl OverlaySize {
     }
 }
 
-/// A rectangle in physical pixels (a window or the work area of a monitor).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A rectangle in physical pixels (a window, a monitor or its work area).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
+}
+
+impl Rect {
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        let inside = |at: i32, start: i32, len: u32| {
+            let offset = i64::from(at) - i64::from(start);
+            (0..i64::from(len)).contains(&offset)
+        };
+        inside(x, self.x, self.width) && inside(y, self.y, self.height)
+    }
 }
 
 /// Where the top-left corner of `window` must be so that the window lies inside `area`.
@@ -298,7 +327,7 @@ pub fn set_overlay_size(app: AppHandle, size: OverlaySize) -> Result<(), String>
     Ok(())
 }
 
-// The overlay is shown and hidden only by the three functions below, never by tao's
+// The overlay is shown and hidden only by the functions below, never by tao's
 // `show()`/`hide()`. tao activates a window it shows (its "don't focus" marker is cleared once
 // the window exists), and the overlay must never take the focus from the call. So the window
 // is shown with `SW_SHOWNOACTIVATE`, which tao does not see: its cached VISIBLE flag stays
@@ -323,18 +352,18 @@ fn overlay_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
 }
 
 #[cfg(windows)]
-fn show_overlay_window(window: &tauri::WebviewWindow, show: bool) {
+fn show_without_focus(window: &tauri::WebviewWindow, show: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
     let hwnd = match window.hwnd() {
         Ok(hwnd) => hwnd.0,
         Err(e) => {
-            log::warn!("no window handle for the overlay: {e}");
+            log::warn!("no window handle for {}: {e}", window.label());
             return;
         }
     };
-    // SAFETY: hwnd is the live overlay window and this runs on the thread that owns it
-    // (see `on_main_thread`). SW_SHOWNOACTIVATE shows the window in its last size and
-    // position, restores it when it is minimised, and does not activate it.
+    // SAFETY: hwnd is the live window and this runs on the thread that owns it
+    // (see `on_main_thread` and capture.rs). SW_SHOWNOACTIVATE shows the window in its last
+    // size and position, restores it when it is minimised, and does not activate it.
     unsafe {
         ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
@@ -346,10 +375,10 @@ fn overlay_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
 }
 
 #[cfg(not(windows))]
-fn show_overlay_window(window: &tauri::WebviewWindow, show: bool) {
+fn show_without_focus(window: &tauri::WebviewWindow, show: bool) {
     let result = if show { window.show() } else { window.hide() };
     if let Err(e) = result {
-        log::warn!("could not change the overlay: {e}");
+        log::warn!("could not show or hide {}: {e}", window.label());
     }
 }
 
@@ -367,11 +396,11 @@ fn on_main_thread(app: &AppHandle, f: impl FnOnce(&tauri::WebviewWindow) + Send 
 
 /// Shows the overlay (restoring it when minimised) without taking the focus.
 pub fn show_overlay(app: &AppHandle) {
-    on_main_thread(app, |window| show_overlay_window(window, true));
+    on_main_thread(app, |window| show_without_focus(window, true));
 }
 
 pub fn hide_overlay(app: &AppHandle) {
-    on_main_thread(app, |window| show_overlay_window(window, false));
+    on_main_thread(app, |window| show_without_focus(window, false));
 }
 
 /// Ctrl+Shift+Space and the tray's «Показать/скрыть подсказки».
@@ -381,8 +410,109 @@ pub fn toggle_overlay(app: &AppHandle) {
             log::warn!("could not read the overlay state");
             return;
         };
-        show_overlay_window(window, overlay_should_show(visible, minimized));
+        show_without_focus(window, overlay_should_show(visible, minimized));
     });
+}
+
+// The region window is under the same rule as the overlay: tao never shows or hides it
+// (`visible: false` in tauri.conf.json stays its cached state). Both functions are called by
+// capture.rs on the main thread; `hide_region` only by `capture::end`, which releases Esc.
+
+/// Covers `monitor` with the region window, above everything and without taking the focus.
+/// Returns false when it could not be put there; the caller then ends the selection, which
+/// hides the window.
+pub fn show_region(window: &tauri::WebviewWindow, monitor: Rect) -> bool {
+    if !settle(monitor, |to| place(window, to)) {
+        log::error!("region: the window does not fit the monitor");
+        return false;
+    }
+    show_without_focus(window, true);
+    // a hidden window may learn the scale of its new monitor, and be resized, only now
+    if !settle(monitor, |to| place(window, to)) {
+        log::error!("region: the window does not fit the monitor once it is shown");
+        return false;
+    }
+    true
+}
+
+const PLACE_ATTEMPTS: u32 = 4;
+
+/// Puts a window exactly on `area` with `place`, which returns where the window really is.
+///
+/// On its way to a monitor of another scale a window is resized by WM_DPICHANGED. From 100 %
+/// to 225 % the new size can spill back to the first monitor, and the same step would do the
+/// same again. So every further attempt goes through a small window in the middle of `area`:
+/// it stays on that monitor at any scale, and there the last step changes no scale.
+fn settle(area: Rect, mut place: impl FnMut(Rect) -> Option<Rect>) -> bool {
+    for attempt in 0..PLACE_ATTEMPTS {
+        if attempt > 0 {
+            place(middle_of(area));
+        }
+        if place(area) == Some(area) {
+            return true;
+        }
+    }
+    false
+}
+
+/// An eighth of each side: Windows scales by up to 500 %, and that still fits.
+fn middle_of(area: Rect) -> Rect {
+    let (width, height) = (area.width / 8, area.height / 8);
+    Rect {
+        x: area.x.saturating_add_unsigned((area.width - width) / 2),
+        y: area.y.saturating_add_unsigned((area.height - height) / 2),
+        width,
+        height,
+    }
+}
+
+pub fn hide_region(window: &tauri::WebviewWindow) {
+    show_without_focus(window, false);
+}
+
+/// Moves the window without activating it, to the top of the topmost ones. Returns where it
+/// is afterwards.
+#[cfg(windows)]
+fn place(window: &tauri::WebviewWindow, to: Rect) -> Option<Rect> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
+    };
+    let hwnd = window.hwnd().ok()?.0;
+    let (width, height) = (
+        i32::try_from(to.width).ok()?,
+        i32::try_from(to.height).ok()?,
+    );
+    let mut now = RECT::default();
+    // SAFETY: hwnd is the live region window and this runs on the thread that owns it;
+    // `now` outlives the call that fills it.
+    let placed = unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            to.x,
+            to.y,
+            width,
+            height,
+            SWP_NOACTIVATE,
+        ) != 0
+            && GetWindowRect(hwnd, &mut now) != 0
+    };
+    placed.then_some(Rect {
+        x: now.left,
+        y: now.top,
+        width: now.right.abs_diff(now.left),
+        height: now.bottom.abs_diff(now.top),
+    })
+}
+
+#[cfg(not(windows))]
+fn place(window: &tauri::WebviewWindow, to: Rect) -> Option<Rect> {
+    window
+        .set_position(PhysicalPosition::new(to.x, to.y))
+        .and_then(|()| window.set_size(tauri::PhysicalSize::new(to.width, to.height)))
+        .ok()?;
+    Some(to)
 }
 
 #[cfg(test)]
@@ -403,6 +533,19 @@ mod tests {
         assert_eq!(share_picker_hidden_exstyle(once), once);
     }
 
+    #[test]
+    fn region_style_never_activates() {
+        let style = kept_exstyle(WS_EX_APPWINDOW | 0x0008_0000, extra_exstyle(REGION));
+        assert_eq!(style & WS_EX_NOACTIVATE, WS_EX_NOACTIVATE);
+        assert_eq!(style & WS_EX_TOOLWINDOW, WS_EX_TOOLWINDOW);
+        assert_eq!(style & WS_EX_APPWINDOW, 0);
+        assert_eq!(style & 0x0008_0000, 0x0008_0000, "other styles are kept");
+        for label in [OVERLAY, MAIN] {
+            let style = kept_exstyle(WS_EX_APPWINDOW, extra_exstyle(label));
+            assert_eq!(style, WS_EX_TOOLWINDOW, "{label}");
+        }
+    }
+
     fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
         Rect {
             x,
@@ -410,6 +553,90 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn a_rectangle_contains_its_first_pixel_and_not_the_one_past_the_end() {
+        let left = rect(-1920, -200, 1920, 1080);
+        assert!(left.contains(-1920, -200));
+        assert!(left.contains(-1, 879));
+        assert!(!left.contains(0, 0));
+        assert!(!left.contains(-1, 880));
+        assert!(!left.contains(-1921, 0));
+    }
+
+    /// Two monitors side by side, the right one at 225 %. Like Windows with tao: a window whose
+    /// larger part comes to a monitor of another scale is resized by the ratio of the scales,
+    /// and if that makes it spill over, it ends up on the first monitor again.
+    struct TwoMonitors {
+        scale: f64,
+        calls: usize,
+    }
+
+    const FIRST: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    const SECOND: Rect = Rect {
+        x: 1920,
+        y: 0,
+        width: 3840,
+        height: 2160,
+    };
+
+    impl TwoMonitors {
+        fn place(&mut self, to: Rect) -> Option<Rect> {
+            self.calls += 1;
+            let middle = to.x + to.width as i32 / 2;
+            let scale = if middle >= SECOND.x { 2.25 } else { 1.0 };
+            if scale == self.scale {
+                return Some(to);
+            }
+            let ratio = scale / self.scale;
+            let grown = Rect {
+                width: (f64::from(to.width) * ratio) as u32,
+                height: (f64::from(to.height) * ratio) as u32,
+                ..to
+            };
+            if grown.width > SECOND.width {
+                return Some(FIRST); // spilled back, with its old scale
+            }
+            self.scale = scale;
+            Some(grown)
+        }
+    }
+
+    #[test]
+    fn a_window_settles_on_a_monitor_of_another_scale() {
+        let mut screens = TwoMonitors {
+            scale: 1.0,
+            calls: 0,
+        };
+        assert!(settle(SECOND, |r| screens.place(r)));
+        assert!(settle(FIRST, |r| screens.place(r)));
+    }
+
+    #[test]
+    fn a_window_that_fits_at_once_is_placed_once() {
+        let mut screens = TwoMonitors {
+            scale: 1.0,
+            calls: 0,
+        };
+        assert!(settle(FIRST, |r| screens.place(r)));
+        assert_eq!(screens.calls, 1);
+    }
+
+    #[test]
+    fn placing_gives_up_after_a_few_attempts() {
+        let mut calls = 0;
+        let nowhere = |_| {
+            calls += 1;
+            None
+        };
+        assert!(!settle(SECOND, nowhere));
+        assert!((2..=20).contains(&calls), "{calls}");
     }
 
     #[test]

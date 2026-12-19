@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
+use crate::capture;
 use crate::engine_conn::{EngineConn, SharedConn};
 
 /// Tauri event with payload `"starting" | "ready" | "restarting"`.
@@ -103,6 +104,8 @@ async fn supervise(app: AppHandle) {
         if engine.is_stopping() {
             break;
         }
+        // nobody is left to take the picture
+        capture::cancel(&app, "the engine has stopped");
         // renewed right away: UI reconnects during the backoff already get the new one
         shared.renew();
         if started.elapsed() >= STABLE_RUN {

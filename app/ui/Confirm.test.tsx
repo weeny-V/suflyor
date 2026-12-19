@@ -19,3 +19,11 @@ test("the focus goes to the harmless answer; Escape gives it and the focus retur
   fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
   expect(onConfirm).toHaveBeenCalledTimes(1);
 });
+
+test("only a question about deleting has a red answer", () => {
+  const props = { question: "?", yes: "Да", no: "Нет", onConfirm: () => {}, onCancel: () => {} };
+  const { rerender } = render(<Confirm {...props} />);
+  expect(screen.getByRole("button", { name: "Да" }).classList.contains("danger")).toBe(false);
+  rerender(<Confirm {...props} danger />);
+  expect(screen.getByRole("button", { name: "Да" }).classList.contains("danger")).toBe(true);
+});

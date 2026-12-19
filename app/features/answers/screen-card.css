@@ -1,0 +1,72 @@
+/* The card of a task on the screen. The station, the folded title, the text to read aloud, the
+   waiting text, the error and the source look like on a voice answer: answers.css. */
+.screen-part h3 {
+  margin: 12px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--key-word);
+}
+.screen-part:first-child h3 {
+  margin-top: 5px;
+}
+.screen-part .spoken {
+  margin-top: 2px;
+}
+/* a part without a heading, under the steps or the code */
+.screen-part > :first-child > .spoken {
+  margin-top: 8px;
+}
+/* what turned out wrong in a quick answer: still there, so that nothing jumps */
+.screen-card del {
+  color: var(--soft);
+}
+del.screen-answer,
+.screen-part > del {
+  display: block;
+}
+.screen-card del :is(.screen-result, .screen-steps, strong) {
+  color: inherit;
+}
+/* the result is looked for first: larger than the rest */
+.screen-result {
+  margin-top: 2px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 29px;
+  color: var(--white);
+}
+.screen-result p {
+  margin: 0;
+}
+/* the numbers hang in the padding: a wrapped line starts under the text, not under the number */
+.screen-steps {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  font-size: 16px;
+  line-height: 23px;
+}
+.screen-steps li + li {
+  margin-top: 4px;
+}
+.screen-steps li::marker {
+  color: var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.screen-steps strong {
+  color: var(--key-word);
+}
+.screen-code {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--r-box);
+  background: var(--deep);
+  font: 14px/20px var(--mono);
+  /* indents stay, long lines wrap instead of widening the window */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.screen-code code {
+  font: inherit;
+}

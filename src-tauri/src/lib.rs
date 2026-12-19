@@ -1,5 +1,6 @@
 //! Thin shell: windows, tray, hotkey and the engine process. No business logic.
 
+pub mod capture;
 pub mod engine_conn;
 pub mod hotkeys;
 pub mod sidecar;
@@ -23,6 +24,8 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(StateFlags::POSITION | StateFlags::SIZE)
+                // always as large as the monitor it is opened on
+                .with_denylist(&[capture::REGION])
                 .build(),
         )
         .plugin(tauri_plugin_shell::init())
@@ -31,7 +34,9 @@ pub fn run() {
             engine_conn::engine_connection,
             windows::quit_app,
             windows::open_main_window,
-            windows::set_overlay_size
+            windows::set_overlay_size,
+            capture::finish_region,
+            capture::cancel_region
         ])
         .setup(move |app| {
             windows::hide_all_from_share_pickers(app.handle());
@@ -48,7 +53,11 @@ pub fn run() {
             RunEvent::ExitRequested {
                 code: None, api, ..
             } => api.prevent_exit(),
-            RunEvent::Exit => sidecar::stop_engine(app),
+            RunEvent::Exit => {
+                // first: stopping the engine may take 2 s, and Esc must not wait for it
+                capture::cancel(app, "the app quits");
+                sidecar::stop_engine(app);
+            }
             _ => {}
         });
 }
@@ -81,6 +90,8 @@ mod tests {
 
     const OVERLAY_CAPABILITY: &str = include_str!("../capabilities/overlay.json");
     const MAIN_CAPABILITY: &str = include_str!("../capabilities/main.json");
+    const REGION_CAPABILITY: &str = include_str!("../capabilities/region.json");
+    const TAURI_CONF: &str = include_str!("../tauri.conf.json");
     const BUILD_RS: &str = include_str!("../build.rs");
     const LIB_RS: &str = include_str!("lib.rs");
 
@@ -139,6 +150,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn region_window_may_only_call_what_it_uses() {
+        let (windows, permissions) = grants(REGION_CAPABILITY);
+        assert_eq!(windows, ["region"]);
+        assert_eq!(
+            permissions,
+            set(&[
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "allow-finish-region",
+                "allow-cancel-region",
+            ])
+        );
+    }
+
+    /// What keeps a window out of a screen share, the taskbar and the way of the focus.
+    #[test]
+    fn every_window_is_declared_hidden_from_the_share() {
+        let conf: Value = serde_json::from_str(TAURI_CONF).expect("the config is JSON");
+        let windows = conf["app"]["windows"].as_array().expect("windows");
+        let labels: Vec<_> = windows.iter().filter_map(|w| w["label"].as_str()).collect();
+        assert_eq!(labels, ["overlay", "main", "region"]);
+        for window in windows {
+            assert_eq!(window["contentProtected"], true, "{window}");
+            assert_eq!(window["skipTaskbar"], true, "{window}");
+            assert_eq!(window["title"], "", "{window}");
+        }
+        let region = &windows[2];
+        for (key, value) in [
+            ("visible", false),
+            ("focus", false),
+            ("shadow", false),
+            ("decorations", false),
+            ("transparent", true),
+            ("alwaysOnTop", true),
+        ] {
+            assert_eq!(region[key], value, "{key}");
+        }
+    }
+
     /// Every command of the app is declared in build.rs, so that it needs a permission,
     /// and every declared one is granted to some window.
     #[test]
@@ -154,7 +205,7 @@ mod tests {
             .step_by(2)
             .map(|name| format!("allow-{}", name.replace('_', "-")))
             .collect();
-        let granted: BTreeSet<String> = [OVERLAY_CAPABILITY, MAIN_CAPABILITY]
+        let granted: BTreeSet<String> = [OVERLAY_CAPABILITY, MAIN_CAPABILITY, REGION_CAPABILITY]
             .iter()
             .flat_map(|json| grants(json).1)
             .filter(|p| !p.starts_with("core:"))

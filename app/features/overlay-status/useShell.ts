@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { onHotkey, setOverlaySize, type HotkeyAction } from "../../lib/tauri/engine";
+import { onCapture, onHotkey, setOverlaySize, type CaptureRect, type HotkeyAction } from "../../lib/tauri/engine";
 import type { Command } from "../../lib/ws/protocol";
 import { isListening, useEngine } from "../engine/store";
 
@@ -38,4 +38,28 @@ export function useOverlaySize(): void {
     if (size === null) return;
     setOverlaySize(size).catch((e: unknown) => console.warn("could not resize the overlay:", e));
   }, [size]);
+}
+
+/** The user has framed a task on the screen: the engine takes it. Without the engine nothing
+ * is sent, and nothing is kept for later: the task on the screen of a minute ago is no task. */
+export function useCapture(act: (cmd: Command) => void): void {
+  useEffect(() => {
+    const onPicked = (rect: CaptureRect) => {
+      if (useEngine.getState().conn !== "open") return;
+      act({ type: "screen.solve", rect });
+    };
+    let stopped = false;
+    let unlisten: (() => void) | null = null;
+    onCapture(onPicked).then(
+      (off) => {
+        if (stopped) off();
+        else unlisten = off;
+      },
+      (e: unknown) => console.warn("no capture events in the overlay:", e),
+    );
+    return () => {
+      stopped = true;
+      unlisten?.();
+    };
+  }, [act]);
 }

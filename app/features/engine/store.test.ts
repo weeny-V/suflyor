@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { Event } from "../../lib/ws/protocol";
+import type { AnswerCheckState, AnswerPart, Event } from "../../lib/ws/protocol";
 import { initialView, isHearing, isListening, reduce, type EngineView } from "./store";
 
 describe("reduce", () => {
@@ -302,11 +302,11 @@ describe("reduce: transcript and stt", () => {
 
   test("keys.state and settings.state are stored", () => {
     let s = reduce(initialView, { type: "keys.state", soniox: true, gladia: false, anthropic: false, verdicts: [] });
-    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", overlay_size: "medium" });
+    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["ru", "uk", "en"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", screen_model: "claude-sonnet-5-5", overlay_size: "medium" });
     expect(s.keys).toEqual({ soniox: true, gladia: false, anthropic: false });
     expect(s.settings.sttProvider).toBe("gladia");
     expect(s.settings.sttLanguages).toEqual(["ru", "uk", "en"]);
-    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["uk"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", overlay_size: "medium" });
+    s = reduce(s, { type: "settings.state", stt_provider: "gladia", stt_languages: ["uk"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", screen_model: "claude-sonnet-5-5", overlay_size: "medium" });
     expect(s.settings.sttLanguages).toEqual(["uk"]);
   });
 
@@ -314,7 +314,7 @@ describe("reduce: transcript and stt", () => {
     expect(initialView.received).toEqual({ keys: false, settings: false });
     let s = reduce(initialView, { type: "keys.state", soniox: false, gladia: false, anthropic: false, verdicts: [] });
     expect(s.received).toEqual({ keys: true, settings: false });
-    s = reduce(s, { type: "settings.state", stt_provider: "soniox", stt_languages: ["ru", "uk", "en"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", overlay_size: "medium" });
+    s = reduce(s, { type: "settings.state", stt_provider: "soniox", stt_languages: ["ru", "uk", "en"], answer_model: "claude-sonnet-5-5", detector_model: "claude-haiku-5-5", screen_model: "claude-sonnet-5-5", overlay_size: "medium" });
     expect(s.received).toEqual({ keys: true, settings: true });
   });
 
@@ -376,6 +376,7 @@ describe("reduce: transcript and stt", () => {
 describe("reduce: answers", () => {
   const started = (id: number, over: Partial<Extract<Event, { type: "answer.started" }>> = {}): Event => ({
     type: "answer.started",
+    kind: "speech",
     id,
     utterance_ids: [id],
     question: `Вопрос ${id}?`,
@@ -384,13 +385,22 @@ describe("reduce: answers", () => {
     replaces: null,
     ...over,
   });
-  const delta = (id: number, part: "bullets" | "body", text: string): Event => ({ type: "answer.delta", id, part, text });
+  const task = (id: number, replaces: number | null = null): Event =>
+    started(id, { kind: "screen", utterance_ids: [], question: "", lang: "other", replaces });
+  const delta = (id: number, part: AnswerPart, text: string): Event => ({ type: "answer.delta", id, part, text });
   const item = (id: number, over: object = {}) => ({
     id,
+    kind: "speech" as const,
+    start: "",
+    result: "",
+    code_text: "",
     question: `Вопрос ${id}?`,
     lang: "ru" as const,
     bullets: "",
     body: "",
+    check: null,
+    fix_result: "",
+    fix_why: "",
     sources: [],
     state: "writing" as const,
     code: null,
@@ -419,10 +429,17 @@ describe("reduce: answers", () => {
     expect(ids(s)).toEqual([2, 1]);
     expect(s.answers[0]).toEqual({
       id: 2,
+      kind: "speech",
+      start: "",
+      result: "",
+      code_text: "",
       question: "Вопрос 2?",
       lang: "uk",
       bullets: "",
       body: "",
+      check: null,
+      fix_result: "",
+      fix_why: "",
       sources: [],
       state: "writing",
       code: null,
@@ -448,6 +465,88 @@ describe("reduce: answers", () => {
   test("delta appends to the right part", () => {
     const s = run([started(1), delta(1, "bullets", "раз"), delta(1, "body", "Ну "), delta(1, "bullets", "\nдва"), delta(1, "body", "вот")]);
     expect(s.answers[0]).toMatchObject({ bullets: "раз\nдва", body: "Ну вот", state: "writing" });
+  });
+
+  test("a task on the screen: every part goes to its place, the error apart from the code", () => {
+    const s = run([
+      task(1),
+      delta(1, "start", "Начну "),
+      delta(1, "start", "с энергии."),
+      delta(1, "result", "10 м/с"),
+      delta(1, "bullets", "шаг"),
+      delta(1, "code", "x = 1"),
+      delta(1, "code", "\n  y"),
+      delta(1, "body", "Значит, десять."),
+    ]);
+    const parts = {
+      kind: "screen",
+      start: "Начну с энергии.",
+      result: "10 м/с",
+      bullets: "шаг",
+      code_text: "x = 1\n  y",
+      body: "Значит, десять.",
+    };
+    expect(s.answers[0]).toMatchObject({ ...parts, state: "writing", code: null });
+    const failed = reduce(s, { type: "answer.failed", id: 1, code: "LLM_NETWORK" });
+    expect(failed.answers[0]).toMatchObject({ ...parts, state: "failed", code: "LLM_NETWORK" });
+  });
+
+  const check = (id: number, state: AnswerCheckState, result = "", why = ""): Event => ({
+    type: "answer.check",
+    id,
+    state,
+    result,
+    why,
+  });
+  const done = (id: number): Event => ({ type: "answer.done", id, sources: [] });
+
+  test("a quick answer is checked while its card is being written", () => {
+    let s = run([task(1), delta(1, "result", "C"), check(1, "checking")]);
+    expect(s.answers[0]).toMatchObject({ state: "writing", check: "checking" });
+    s = run([check(1, "corrected", "B", "Бо так."), done(1)], s);
+    expect(s.answers[0]).toMatchObject({
+      state: "done",
+      result: "C",
+      check: "corrected",
+      fix_result: "B",
+      fix_why: "Бо так.",
+    });
+  });
+
+  test("a check may come late, again or for a card that is gone", () => {
+    const s = run([task(1), started(2), delta(1, "result", "C"), done(1), check(1, "confirmed")]);
+    expect(s.answers.map((a) => a.check)).toEqual([null, "confirmed"]);
+    expect(reduce(s, check(1, "checking"))).toBe(s);
+    expect(reduce(s, check(1, "confirmed")).answers).toEqual(s.answers);
+    expect(reduce(s, check(9, "confirmed"))).toBe(s);
+    expect(reduce(s, check(1, "confirmed")).answers[0]).toBe(s.answers[0]);
+    // nobody would ever take «checking» off a finished card
+    const finished = run([task(3), done(3)]);
+    expect(reduce(finished, check(3, "checking"))).toBe(finished);
+  });
+
+  test("a check goes on after a reconnect", () => {
+    const saved = item(4, { kind: "screen", question: "", result: "C", check: "checking" });
+    const s = run([{ type: "answer.history", items: [saved] }, check(4, "failed")]);
+    expect(s.answers[0]).toMatchObject({ result: "C", check: "failed", state: "writing" });
+  });
+
+  test("a new task takes the place of the unfinished one, also when an answer is above it", () => {
+    const s = run([task(1), started(2), task(3, 1), delta(1, "result", "поздний хвост")]);
+    expect(ids(s)).toEqual([3, 2]);
+    expect(s.answers[0].result).toBe("");
+  });
+
+  test("a task is no answer to the skipped phrase: its note stays", () => {
+    const s = run([final(1), skip(1), task(1)]);
+    expect(s.skipped?.utteranceId).toBe(1);
+    expect(reduce(s, started(2)).skipped).toBeNull();
+  });
+
+  test("a task is restored from the history", () => {
+    const saved = item(4, { kind: "screen", question: "", start: "Начну", code_text: "x", state: "writing" });
+    const s = run([{ type: "answer.history", items: [saved] }, delta(4, "code", "y"), { type: "answer.slow", id: 4 }]);
+    expect(s.answers[0]).toMatchObject({ kind: "screen", start: "Начну", code_text: "xy", state: "writing" });
   });
 
   test("a delta leaves the other cards and the list order as they were", () => {
@@ -595,10 +694,11 @@ describe("reduce: answers", () => {
         stt_languages: ["ru"],
         answer_model: "a",
         detector_model: "d",
+        screen_model: "s",
         overlay_size: "large",
       },
     ]);
     expect(s.overlaySize).toBe("large");
-    expect(s.chosenModels).toEqual({ answer: "a", detector: "d" });
+    expect(s.chosenModels).toEqual({ answer: "a", detector: "d", screen: "s" });
   });
 });

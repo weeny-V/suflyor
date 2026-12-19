@@ -15,11 +15,21 @@ It ends as a card (`_confirm`), as `skipped` (`_skip`) or is dropped without a w
 Cards. `_cards` are the shown runs, the newest last. A card is written to its end
 whatever is said next; only a card that replaces it, `start` and `aclose` cancel it.
 
+Tasks on the screen. `solve_screen` puts a `ScreenRun` among the cards; at most one of
+them is still without an answer: a new one replaces it, the others stay. A quick answer
+that is being checked is an answer already: its check goes on next to the new task, so
+several may run at once. These cards have nothing to do with phrases: no question
+continues such a card, and `answer_last` does not see it. But every answer is told about
+the newest task that has an answer, while it is fresh (`_task_asked_about`).
+A picture goes with the conversation; while off, only if that is fresh (`_talk`).
+
 Modes. off <-> listening, then closed. Phrases are judged only while listening;
-`answer_last` works while off as well.
+`answer_last` and `solve_screen` work while off as well.
 
 The block (`ModelAccess.blocked`: no key, no money...). While it is set there is no
-candidate and no request, except one answer per `answer_last`.
+candidate and no request, except one answer per `answer_last` and one task per
+`solve_screen`. An unavailable model is a block only for what uses it: the model of the
+screen does not block the answers, nor theirs the screen.
 
 Late results. A dropped candidate or run is cancelled at once, but a request that does
 not stop may still deliver something: the check compares itself with `_candidate`, and
@@ -43,6 +53,7 @@ from suflyor_engine.core.answer_run import (
     AnswerRecord,
     AnswerRun,
     AnswerSink,
+    CardRun,
     WaitingSince,
     tell,
 )
@@ -59,6 +70,8 @@ from suflyor_engine.core.question_detector import (
     unchecked_question,
     worth_speculating,
 )
+from suflyor_engine.core.screen_run import ScreenRun
+from suflyor_engine.core.screen_types import ScreenGrabber, ScreenRect
 from suflyor_engine.core.stt_types import KeyStore, Source
 from suflyor_engine.core.transcript import Utterance
 
@@ -78,6 +91,7 @@ DETECTOR_CONTEXT = 6  # phrases before the judged ones
 CONTINUES_WITHIN_S = 30.0  # how old a card may be to be replaced by a follow-up
 INCOMPLETE_WAIT_S = 1.5  # silence after the beginning of a question
 SLOW_AFTER_S = 5.0  # from the end of the phrase without a word of the answer
+TALK_FRESH_S = 600.0  # how old talk may be to go with a picture taken while off
 CLOSE_TIMEOUT_S = 0.8
 
 State = tuple[Literal["off", "ready", "blocked"], str | None]
@@ -108,8 +122,11 @@ class AnswerService:
         sink: AnswerSink,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        *,
+        grabber: ScreenGrabber,
     ) -> None:
         self._llm = llm
+        self._grabber = grabber
         self._config = config
         self._sink = sink
         self._clock = clock
@@ -120,11 +137,14 @@ class AnswerService:
             llm, keys, config, clock, sleep, self._spawn, self._access_changed
         )
         self._conversation: deque[Utterance] = deque(maxlen=CONVERSATION_SIZE)
+        self._last_said_at = 0.0  # last final of either side
         self._open: list[Utterance] = []
         self._closed: tuple[Utterance, ...] = ()
         self._them_spoke_at = 0.0  # last partial or final of the other side
         self._candidate: _Candidate | None = None
-        self._cards: list[AnswerRun] = []
+        self._cards: list[CardRun] = []
+        # the newest finished task; it may have left the cards already
+        self._solved: ScreenRun | None = None
         self._next_id = 1  # never starts over: the UI knows old cards by their ids
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -195,6 +215,7 @@ class AnswerService:
         if self._mode == "closed":
             return
         self._conversation.append(u)
+        self._last_said_at = self._clock()
         if u.source != "them":
             return
         self._them_spoke_at = self._clock()
@@ -219,7 +240,7 @@ class AnswerService:
             verdict = cand.incomplete or unchecked_question(cand.question)
             self._confirm(cand, verdict, forced=True)
             return True
-        card = self._cards[-1] if self._cards else None
+        card = self._last_answer()
         if card is not None and question[-1] not in card.question:
             card = None
         if card is not None and card.phase == "writing":
@@ -237,11 +258,56 @@ class AnswerService:
         )
         return True
 
+    def solve_screen(self, rect: ScreenRect) -> None:
+        """Take a picture of the screen and solve the task in it, in a card of its own."""
+        if self._mode == "closed":
+            return
+        config = self._config()
+        run = ScreenRun(
+            self._next_id,
+            rect,
+            config.screen_model,
+            config.active,
+            self._sink,
+            self._clock,
+            self._sleep,
+        )
+        self._next_id += 1
+        unfinished = next(
+            (
+                card
+                for card in self._cards
+                if isinstance(card, ScreenRun)
+                and card.phase == "writing"
+                and not card.answered
+            ),
+            None,
+        )
+        self._put(run, unfinished)
+        run.show(unfinished.id if unfinished else None)
+        run.task = self._spawn(
+            self._solve(
+                run,
+                self._talk(),
+                self._access.epoch,
+                self._access.blocked,
+            )
+        )
+
+    def _talk(self) -> list[Utterance]:
+        """The conversation for a task on the screen. `stop` keeps it for as long as the
+        app runs, and a call of the morning says nothing about a task of the evening:
+        it would only decide the language."""
+        age = self._clock() - self._last_said_at
+        if self._mode != "listening" and age > TALK_FRESH_S:
+            return []
+        return list(self._conversation)
+
     # --- the candidate ------------------------------------------------
 
     def _judge_open(self, latency_ms: int) -> None:
         now = self._clock()
-        last = self._cards[-1] if self._cards else None
+        last = self._last_answer()
         if last is not None and now - last.shown_at > CONTINUES_WITHIN_S:
             last = None
         cand = _Candidate(
@@ -372,6 +438,12 @@ class AnswerService:
 
     # --- answers ------------------------------------------------------
 
+    def _last_answer(self) -> AnswerRun | None:
+        """The last card that answers what was said."""
+        return next(
+            (c for c in reversed(self._cards) if isinstance(c, AnswerRun)), None
+        )
+
     def _launch(
         self, question: tuple[Utterance, ...], waiting: WaitingSince
     ) -> AnswerRun:
@@ -390,12 +462,19 @@ class AnswerService:
         self._next_id += 1
         self._access.note_request()
         context = self._said_before(question)
+        screen = self._task_asked_about()
+        epoch, block = self._access.epoch, self._access.blocked
         run.task = self._spawn(
-            self._write(
-                run, config.active, context, self._access.epoch, self._access.blocked
-            )
+            self._write(run, config.active, context, screen, epoch, block)
         )
         return run
+
+    def _task_asked_about(self) -> str | None:
+        """A task counts from its answer on, also while that is still being checked."""
+        tasks = [c for c in self._cards if isinstance(c, ScreenRun) and c.answered]
+        if self._solved is not None:
+            tasks.append(self._solved)
+        return max(tasks, key=lambda task: task.id).asked_about() if tasks else None
 
     def _said_before(self, question: tuple[Utterance, ...]) -> list[Utterance]:
         """The conversation up to the end of the question, without the question itself.
@@ -411,29 +490,69 @@ class AnswerService:
         run: AnswerRun,
         active: ActiveProfile | None,
         context: list[Utterance],
+        screen: str | None,
         epoch: int,
         block: str | None,
     ) -> None:
-        """`block` is the one in force at the launch. If it was about money and the
-        answer works, the balance has been topped up. Other blocks stay: an answer
-        does not show that the detector's model is fine."""
+        """`block` is the one in force at the launch."""
 
         def new_block() -> str | None:
             now = self._access.blocked
             return now if now != block else None
 
         error = await run.write(
-            self._llm, self._access.get_key, active, context, new_block
+            self._llm, self._access.get_key, active, context, screen, new_block
         )
         if error is not None:
             self._access.block_on(error, epoch)
-        elif (
+        elif self._shows_new_balance(run, epoch, block):
+            await self._renew_access(just_answered=True)
+
+    async def _solve(
+        self, run: ScreenRun, context: list[Utterance], epoch: int, block: str | None
+    ) -> None:
+        """The same as `_write` for a task on the screen, which has its own model."""
+        of_a_model = ERROR_CODES["bad_model"]
+
+        def new_block() -> str | None:
+            now = self._access.blocked
+            return now if now not in (block, of_a_model) else None
+
+        error = await run.solve(
+            self._llm, self._grabber, self._access.get_key, context, new_block
+        )
+        # the check of an older task may end after a newer one is solved
+        if run.phase == "done" and (self._solved is None or run.id > self._solved.id):
+            self._solved = run
+        if error is not None:
+            if error.kind != "bad_model":
+                self._access.block_on(error, epoch)
+        elif self._shows_new_balance(run, epoch, block):
+            await self._renew_access()
+
+    def _shows_new_balance(self, run: CardRun, epoch: int, block: str | None) -> bool:
+        """If the block at the launch was about money and the request has worked, the
+        balance has been topped up. Other blocks stay: an answer does not show that the
+        detector's model is fine."""
+        shows = (
             run.phase == "done"
             and epoch == self._access.epoch
             and block == self._access.blocked == ERROR_CODES["no_balance"]
-        ):
+        )
+        if shows:
             log.info("answers unblocked: the balance was topped up")
-            await self._renew_access(just_answered=True)
+        return shows
+
+    def _put(self, run: CardRun, replaced: CardRun | None) -> None:
+        """Into the list of cards, instead of `replaced`."""
+        if replaced is not None:
+            replaced.cancel()
+            if replaced in self._cards:  # tasks on the screen may have pushed it out
+                self._cards.remove(replaced)
+        self._cards.append(run)
+        for old in self._cards[:-HISTORY_SIZE]:
+            old.cancel()
+        del self._cards[:-HISTORY_SIZE]
 
     def _show(
         self,
@@ -445,13 +564,7 @@ class AnswerService:
         replaces: AnswerRun | None,
         detect_ms: int | None = None,
     ) -> None:
-        if replaces is not None:
-            replaces.cancel()
-            self._cards.remove(replaces)
-        self._cards.append(run)
-        for old in self._cards[:-HISTORY_SIZE]:
-            old.cancel()
-        del self._cards[:-HISTORY_SIZE]
+        self._put(run, replaces)
         run.show(
             title,
             lang,
@@ -474,6 +587,7 @@ class AnswerService:
         for run in self._cards:
             run.cancel()
         self._cards.clear()
+        self._solved = None
 
     # --- state --------------------------------------------------------
 

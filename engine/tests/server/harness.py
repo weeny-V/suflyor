@@ -17,11 +17,13 @@ from websockets.asyncio.client import ClientConnection, connect
 from suflyor_engine.adapters.audio.base import AudioChunk, AudioSource
 from suflyor_engine.adapters.audio.fake import FakeAudioSource
 from suflyor_engine.adapters.llm.fake import FakeLlm
+from suflyor_engine.adapters.screen.fake import FakeGrabber
 from suflyor_engine.adapters.storage.keys import MemoryKeyStore
 from suflyor_engine.adapters.storage.profiles import ProfileStore
 from suflyor_engine.adapters.storage.settings import SettingsStore
 from suflyor_engine.adapters.stt.fake import FakeSttConnector, FakeSttStream
 from suflyor_engine.core.audio_service import AudioService, AudioSink
+from suflyor_engine.core.llm_types import ImagePart
 from suflyor_engine.core.recorder import WavRecorder
 from suflyor_engine.core.stt_types import SttEndpoint, SttUpdate
 from suflyor_engine.server.app import EngineServer
@@ -55,8 +57,8 @@ def chunk() -> AudioChunk:
 
 @dataclass
 class Stt:
-    """Fake speech recognition, key store, key checks, language model and a folder of
-    profiles behind the server."""
+    """Fake speech recognition, key store, key checks, language model, screen and a
+    folder of profiles behind the server."""
 
     tmp_path: Path
     keys: MemoryKeyStore = field(default_factory=MemoryKeyStore)
@@ -71,6 +73,9 @@ class Stt:
     checked_keys: list[str] = field(default_factory=list)
     check_gate: asyncio.Event | None = None
     llm: FakeLlm = field(default_factory=FakeLlm)
+    grabber: FakeGrabber = field(
+        default_factory=lambda: FakeGrabber(ImagePart("image/png", b"PICTURE"))
+    )
 
     @property
     def settings_path(self) -> Path:
@@ -116,6 +121,7 @@ def make_server(
         "connectors": dict(stt.connectors),
         "checkers": {p: stt.checker(p) for p in ("soniox", "gladia")},
         "llm": stt.llm,
+        "grabber": stt.grabber,
         "profiles": stt.profiles,
         **kw,
     }
