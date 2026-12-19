@@ -255,7 +255,7 @@ describe("SttSettings", () => {
         true,
         true,
       ]);
-      expect(screen.getByText(/сними «Русский»/)).toBeTruthy();
+      expect(screen.getByText(/сними «Русский».*Потом верни галочку/)).toBeTruthy();
     });
 
     test("unchecking sends the rest in canonical order", () => {
