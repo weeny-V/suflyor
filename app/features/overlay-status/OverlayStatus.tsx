@@ -8,7 +8,7 @@ import { AnswerList } from "../answers/AnswerList";
 import { SkipNote } from "../answers/SkipNote";
 import { isListening, useEngine, type EngineError } from "../engine/store";
 import { TranscriptLine } from "../transcript/TranscriptLine";
-import { useHotkeys, useOverlaySize } from "./useShell";
+import { useCapture, useHotkeys, useOverlaySize } from "./useShell";
 import "./overlay.css";
 
 const SETUP_CODES: ErrorCode[] = ["STT_NO_KEY", "STT_BAD_KEY", "LLM_NO_KEY", "LLM_BAD_KEY"];
@@ -113,6 +113,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
     [send],
   );
   useHotkeys(act);
+  useCapture(act);
   useOverlaySize();
 
   const toggleRecord = () => {

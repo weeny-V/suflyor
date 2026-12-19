@@ -8,7 +8,18 @@ import type {
   SttProvider,
 } from "../lib/ws/protocol";
 
-type ErrorDetails = { device?: string; seconds?: number; provider?: KeyProvider; file?: string };
+type ErrorDetails = {
+  device?: string;
+  seconds?: number;
+  provider?: KeyProvider;
+  file?: string;
+  /** The error is shown on the card of a task on the screen: it is retried with another key. */
+  onScreen?: boolean;
+};
+
+/** How to try again after a failure that may pass: the last phrase is answered again with
+ * Ctrl+Shift+A, a task on the screen has to be taken again. */
+const retry = (d: ErrorDetails | undefined, voice: string, screen: string): string => (d?.onScreen ? screen : voice);
 
 const PROVIDER_CONSOLE: Record<KeyProvider, string> = {
   soniox: "console.soniox.com",
@@ -43,14 +54,18 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
     "Ключ Claude не подошёл. Проверь его в консоли platform.claude.com и введи заново (Ctrl+Shift+Alt+O).",
   LLM_NO_BALANCE: () =>
     "На счёте Claude кончились деньги или достигнут месячный лимит. Проверь раздел Billing в консоли platform.claude.com.",
-  LLM_RATE_LIMIT: () => "Слишком много запросов к Claude. Подожди минуту и нажми Ctrl+Shift+A.",
-  LLM_NETWORK: () => "Нет связи с Claude. Проверь интернет и нажми Ctrl+Shift+A.",
-  LLM_OVERLOADED: () => "Claude сейчас перегружен. Нажми Ctrl+Shift+A, чтобы попробовать ещё раз.",
+  LLM_RATE_LIMIT: (d) =>
+    `Слишком много запросов к Claude. Подожди минуту и ${retry(d, "нажми Ctrl+Shift+A", "сними задачу ещё раз (Ctrl+Shift+S)")}.`,
+  LLM_NETWORK: (d) =>
+    `Нет связи с Claude. Проверь интернет и ${retry(d, "нажми Ctrl+Shift+A", "сними задачу ещё раз (Ctrl+Shift+S)")}.`,
+  LLM_OVERLOADED: (d) =>
+    `Claude сейчас перегружен. ${retry(d, "Нажми Ctrl+Shift+A, чтобы попробовать ещё раз", "Сними задачу ещё раз (Ctrl+Shift+S)")}.`,
   LLM_REFUSED: () => "Claude отказался отвечать на этот вопрос.",
   LLM_BAD_MODEL: () => "Выбранная модель недоступна. Выбери другую в главном окне (Ctrl+Shift+Alt+O).",
   LLM_REJECTED: () =>
     "Claude не принял запрос. Чаще всего это лимит трат — проверь Billing в консоли platform.claude.com. Если там всё в порядке, уменьши файлы профиля.",
-  LLM_FAILED: () => "Ответ не получился из-за внутренней ошибки. Нажми Ctrl+Shift+A; подробности — в логе.",
+  LLM_FAILED: (d) =>
+    `Ответ не получился из-за внутренней ошибки. ${retry(d, "Нажми Ctrl+Shift+A", "Сними задачу ещё раз (Ctrl+Shift+S)")}; подробности — в логе.`,
   NOTHING_TO_ANSWER: () => "Пока не на что отвечать: ещё нет ни одной фразы собеседника.",
   PROFILE_NOT_FOUND: () => "Этот профиль уже удалён.",
   PROFILE_SAVE_FAILED: () => "Не удалось сохранить профиль. Проверь место на диске; подробности — в логе.",
@@ -207,6 +222,8 @@ export const strings = {
   claudeTitle: "Claude — ответы",
   answerModelLabel: "Модель ответов",
   detectorModelLabel: "Модель проверки «это вопрос?»",
+  screenModelLabel: "Модель для задач с экрана",
+  screenModelHint: "думает дольше, зато точнее; снимок стоит несколько центов",
   modelsRefresh: "Обновить список моделей",
   modelsRefreshing: "Обновляю список…",
   modelsNeedKey: "Список моделей обновится, когда появится ключ.",
@@ -231,6 +248,12 @@ export const strings = {
   answersLabel: "Ответы",
   answerWriting: "Пишу ответ…",
   answerSlow: "Claude отвечает медленно…",
+  screenCardTitle: "Задача с экрана",
+  screenLooking: "Смотрю на экран…",
+  screenSolving: "Решаю задачу…",
+  screenStart: "С чего начать",
+  screenResult: "Ответ",
+  screenSpoken: "Что сказать дальше",
   sourceFiles: (names: string[]) => `📄 из: ${names.join(", ")}`,
   sourceGeneral: "🌐 из общих знаний",
   sourceTemplate: "✏️ В файлах этого нет — подставь своё",
@@ -336,6 +359,8 @@ export const strings = {
     ["Ctrl+Shift+Space", "показать или скрыть подсказки"],
     ["Ctrl+Shift+L", "включить или выключить «Слушать»"],
     ["Ctrl+Shift+A", "ответить на последнюю фразу"],
+    ["Ctrl+Shift+S", "снять область с задачей"],
+    ["Ctrl+Shift+F", "снять весь экран"],
     ["Ctrl+Shift+Alt+S", "показать или скрыть значок в трее"],
     ["Ctrl+Shift+Alt+O", "открыть это окно"],
   ],

@@ -5,7 +5,7 @@ import { Flag } from "../../ui/Flag";
 import { errorText, strings } from "../../ui/strings";
 import type { AnswerView } from "../engine/store";
 
-function Sources({ sources }: { sources: AnswerSource[] }) {
+export function Sources({ sources }: { sources: AnswerSource[] }) {
   const files = sources.flatMap((s) => (s.kind === "file" && s.name ? [s.name] : []));
   const has = (kind: AnswerSource["kind"]) => sources.some((s) => s.kind === kind);
   return (

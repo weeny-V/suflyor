@@ -158,6 +158,8 @@ describe("around them", () => {
     fireEvent.click(tab("Клавиши"));
     expect(screen.getByText(/только пока Суфлёр запущен/)).toBeTruthy();
     expect(screen.getByText("Ctrl+Shift+A")).toBeTruthy();
+    expect(screen.getByText("Ctrl+Shift+S").closest("tr")?.textContent).toBe("Ctrl+Shift+Sснять область с задачей");
+    expect(screen.getByText("Ctrl+Shift+F").closest("tr")?.textContent).toBe("Ctrl+Shift+Fснять весь экран");
     expect(screen.getByText(/значок и это окно вернутся/)).toBeTruthy();
   });
 

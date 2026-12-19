@@ -1,0 +1,245 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import type { AnswerHistoryItem, AnswerPart, ErrorCode, Event } from "../../lib/ws/protocol";
+import { errorText } from "../../ui/strings";
+import { initialView, useEngine } from "../engine/store";
+import { AnswerList } from "./AnswerList";
+
+beforeEach(() => useEngine.setState({ ...initialView }));
+afterEach(cleanup);
+
+const apply = (...events: Event[]) => act(() => events.forEach((e) => useEngine.getState().apply(e)));
+const started = (id: number): Event => ({
+  type: "answer.started",
+  kind: "screen",
+  id,
+  utterance_ids: [],
+  question: "",
+  lang: "other",
+  forced: false,
+  replaces: null,
+});
+const part = (id: number, p: AnswerPart, text: string): Event => ({ type: "answer.delta", id, part: p, text });
+const failed = (id: number, code: ErrorCode): Event => ({ type: "answer.failed", id, code });
+const list = () => screen.getByRole("region", { name: "Ответы" });
+const before = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+const header = () => screen.getByRole("button", { name: /Задача с экрана/ });
+
+describe("a task on the screen: the parts and their order", () => {
+  test("start, result, steps, code and the spoken part come in this order, and stay in it", () => {
+    render(<AnswerList />);
+    // the parts arrive in an order of their own: the card does not follow it
+    apply(
+      started(1),
+      part(1, "body", "Значит, ответ десять."),
+      part(1, "code", "x = 10"),
+      part(1, "bullets", "Берём **закон** сохранения"),
+      part(1, "result", "10 м/с"),
+      part(1, "start", "Начну с условия"),
+    );
+    const at = (text: string) => screen.getByText(text, { exact: false });
+    const order = [
+      screen.getByText("С чего начать"),
+      at("Начну с условия"),
+      screen.getByText("Ответ"),
+      at("10 м/с"),
+      screen.getByRole("listitem"),
+      at("x = 10"),
+      screen.getByText("Что сказать дальше"),
+      at("Значит, ответ десять."),
+    ];
+    order.slice(1).forEach((node, i) => expect(before(order[i]!, node), `${i}`).toBe(true));
+  });
+
+  test("a card of one part shows that part alone, with no empty headings", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "start", "Начну с условия"));
+    expect(screen.getByText("С чего начать")).toBeTruthy();
+    for (const label of ["Ответ", "Что сказать дальше"]) expect(screen.queryByText(label)).toBeNull();
+    expect(document.querySelector("pre")).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
+  test("the card is open and named «Задача с экрана», the older cards are collapsed", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "Один"), started(2), part(2, "result", "Два"));
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
+    expect(screen.getByText("Два")).toBeTruthy();
+    expect(screen.queryByText("Один", { selector: ".screen-result p" })).toBeNull();
+    fireEvent.click(screen.getAllByRole("button")[1]!);
+    expect(screen.getByText("Один", { selector: ".screen-result p" })).toBeTruthy();
+  });
+
+  test("the steps have bold, the result and the spoken part are plain text", () => {
+    render(<AnswerList />);
+    apply(
+      started(1),
+      part(1, "result", "**ответ** 5"),
+      part(1, "bullets", "Берём **закон Ома**\nПодставляем"),
+      part(1, "body", "Ну, **вот**"),
+    );
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Берём закон Ома", "Подставляем"]);
+    expect(document.querySelector("li strong")?.textContent).toBe("закон Ома");
+    expect(screen.getByText("**ответ** 5")).toBeTruthy();
+    expect(screen.getByText("Ну, **вот**")).toBeTruthy();
+  });
+
+  test("the code is shown as it came: tabs, indents, markers, html and stars", () => {
+    render(<AnswerList />);
+    const code = "def f(x):\n    if x < 1:  # <b>\n\treturn **x**\n---\n- x\n@@ -1 +1 @@\nx = 1 * 2 ** 3";
+    apply(started(1), part(1, "code", code.slice(0, 20)), part(1, "code", code.slice(20)));
+    const pre = document.querySelector("pre");
+    expect(pre?.textContent).toBe(code);
+    expect(pre?.querySelector("strong, b")).toBeNull();
+  });
+
+  test("code of many lines and long lines stays in one block", () => {
+    render(<AnswerList />);
+    const code = Array.from({ length: 25 }, (_, i) => `    value_${i} = compute(${"argument, ".repeat(12)})`).join(
+      "\n",
+    );
+    apply(started(1), part(1, "code", code));
+    expect(document.querySelectorAll("pre")).toHaveLength(1);
+    expect(document.querySelector("pre")?.textContent).toBe(code);
+  });
+
+  test("sources are shown at the end like in a voice answer", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "body", "Конец"), {
+      type: "answer.done",
+      id: 1,
+      sources: [{ kind: "general", name: null }],
+    });
+    const source = screen.getByText("🌐 из общих знаний");
+    expect(before(screen.getByText("Конец"), source)).toBe(true);
+  });
+});
+
+describe("a task on the screen: waiting", () => {
+  test("«Смотрю на экран…» until the start, then «Решаю задачу…» below the start", () => {
+    render(<AnswerList />);
+    apply(started(1));
+    expect(screen.getByText("Смотрю на экран…")).toBeTruthy();
+    expect(screen.queryByText("Решаю задачу…")).toBeNull();
+    apply(part(1, "start", "Начну с условия"));
+    expect(screen.queryByText("Смотрю на экран…")).toBeNull();
+    // under the start: what is being read does not move when the placeholder goes
+    expect(before(screen.getByText("Начну с условия"), screen.getByText("Решаю задачу…"))).toBe(true);
+    apply(part(1, "start", ", потом считаем"));
+    expect(screen.getByText("Начну с условия, потом считаем")).toBeTruthy();
+    apply(part(1, "result", "42"));
+    expect(screen.queryByText("Решаю задачу…")).toBeNull();
+    expect(screen.getByText("Начну с условия, потом считаем")).toBeTruthy();
+  });
+
+  test("the start keeps its element when the placeholder is replaced", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "start", "Начну"));
+    const start = screen.getByText("Начну");
+    apply(part(1, "result", "42"), part(1, "bullets", "Шаг"), part(1, "code", "x"), part(1, "body", "Итак"));
+    expect(screen.getByText("Начну")).toBe(start);
+  });
+
+  test("a slow start says so; no placeholder when the card is done", () => {
+    render(<AnswerList />);
+    apply(started(1), { type: "answer.slow", id: 1 });
+    expect(screen.getByText("Claude отвечает медленно…")).toBeTruthy();
+    apply(part(1, "start", "Начну"), { type: "answer.done", id: 1, sources: [] });
+    expect(screen.queryByText("Решаю задачу…")).toBeNull();
+  });
+});
+
+describe("a task on the screen: scrolling", () => {
+  test("the new card is in view at once; what is written to it later does not scroll the list", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "Один"), started(2));
+    list().scrollTop = 90;
+    fireEvent.scroll(list());
+    apply(part(2, "start", "Начну"), part(2, "result", "Два"), part(2, "code", "x = 1\n".repeat(30)));
+    expect(list().scrollTop).toBe(90);
+    apply(started(3));
+    expect(list().scrollTop).toBe(0);
+  });
+
+  test("a new card replaces the one that is being written", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "start", "Старое"), { ...started(2), replaces: 1 } as Event, part(2, "start", "Новое"));
+    expect(screen.queryByText("Старое")).toBeNull();
+    expect(screen.getByText("Новое")).toBeTruthy();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+});
+
+describe("a task on the screen: errors", () => {
+  test("an error after the start keeps what has come, above the error", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "start", "Начну с условия"), part(1, "code", "x = ("), failed(1, "LLM_NETWORK"));
+    const text = "Нет связи с Claude. Проверь интернет и сними задачу ещё раз (Ctrl+Shift+S).";
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(before(screen.getByText("Начну с условия"), screen.getByText(text))).toBe(true);
+    expect(document.querySelector("pre")?.textContent).toBe("x = (");
+    expect(screen.queryByText("Решаю задачу…")).toBeNull();
+  });
+
+  test("the retry hint is about the screen, not about the last phrase", () => {
+    render(<AnswerList />);
+    const wanted: Partial<Record<ErrorCode, string>> = {
+      LLM_NETWORK: "Нет связи с Claude. Проверь интернет и сними задачу ещё раз (Ctrl+Shift+S).",
+      LLM_OVERLOADED: "Claude сейчас перегружен. Сними задачу ещё раз (Ctrl+Shift+S).",
+      LLM_RATE_LIMIT: "Слишком много запросов к Claude. Подожди минуту и сними задачу ещё раз (Ctrl+Shift+S).",
+      LLM_FAILED:
+        "Ответ не получился из-за внутренней ошибки. Сними задачу ещё раз (Ctrl+Shift+S); подробности — в логе.",
+    };
+    let id = 0;
+    for (const [code, text] of Object.entries(wanted)) {
+      apply(started(++id), failed(id, code as ErrorCode));
+      expect(screen.getByText(text), code).toBeTruthy();
+    }
+    expect(document.body.textContent).not.toContain("Ctrl+Shift+A");
+  });
+
+  test("voice answers keep their texts", () => {
+    expect(errorText.LLM_NETWORK()).toBe("Нет связи с Claude. Проверь интернет и нажми Ctrl+Shift+A.");
+    expect(errorText.LLM_OVERLOADED()).toBe("Claude сейчас перегружен. Нажми Ctrl+Shift+A, чтобы попробовать ещё раз.");
+  });
+
+  test("the other errors read the same on a screen card", () => {
+    render(<AnswerList />);
+    apply(started(1), failed(1, "SCREEN_FAILED"));
+    expect(screen.getByText(errorText.SCREEN_FAILED())).toBeTruthy();
+    expect(screen.queryByText("Смотрю на экран…")).toBeNull();
+  });
+});
+
+describe("a task on the screen: from the history", () => {
+  const item = (over: Partial<AnswerHistoryItem>): AnswerHistoryItem => ({
+    id: 1,
+    kind: "screen",
+    question: "",
+    lang: "other",
+    start: "Начну",
+    result: "7",
+    code_text: "print(7)",
+    bullets: "Шаг **один**",
+    body: "Итого семь",
+    sources: [],
+    state: "done",
+    code: null,
+    ...over,
+  });
+
+  test("a restored card shows all its parts", () => {
+    render(<AnswerList />);
+    apply({ type: "answer.history", items: [item({})] });
+    for (const text of ["Начну", "7", "Итого семь"]) expect(screen.getByText(text)).toBeTruthy();
+    expect(document.querySelector("pre")?.textContent).toBe("print(7)");
+    expect(header().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("a card cut off by an error is restored with its error", () => {
+    render(<AnswerList />);
+    apply({ type: "answer.history", items: [item({ state: "failed", code: "LLM_OVERLOADED", body: "" })] });
+    expect(screen.getByText("Claude сейчас перегружен. Сними задачу ещё раз (Ctrl+Shift+S).")).toBeTruthy();
+    expect(screen.getByText("Начну")).toBeTruthy();
+  });
+});

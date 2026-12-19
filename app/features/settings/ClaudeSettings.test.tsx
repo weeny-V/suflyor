@@ -77,6 +77,21 @@ describe("the models", () => {
     expect(send).toHaveBeenCalledWith({ type: "settings.set", detector_model: "s" });
   });
 
+  test("the model for tasks on the screen is its own list, with a hint", () => {
+    const send = setup();
+    const screenModel = screen.getByRole("combobox", { name: /^Модель для задач с экрана/ });
+    expect(screenModel.textContent).toContain("Sonnet");
+    expect(screen.getByText("думает дольше, зато точнее; снимок стоит несколько центов")).toBeTruthy();
+    fireEvent.click(screenModel);
+    expect(options()).toEqual(["Sonnet 5.5", "Opus 5.5", "Haiku 5.5"]);
+    fireEvent.click(screen.getByRole("option", { name: /Opus/ }));
+    expect(send).toHaveBeenCalledWith({ type: "settings.set", screen_model: "o" });
+    expect(screenModel.textContent).toContain("Opus");
+    expect(answers().textContent).toContain("Sonnet");
+    apply({ type: "error", code: "SETTINGS_SAVE_FAILED", debug: "" });
+    expect(screenModel.textContent).toContain("Sonnet");
+  });
+
   test("unknown saved model stays visible in the list", () => {
     useEngine.setState({ chosenModels: { answer: "claude-next", detector: "claude-tiny", screen: "s" } });
     setup();

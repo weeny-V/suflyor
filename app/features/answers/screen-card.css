@@ -1,0 +1,52 @@
+/* The card of a task on the screen; the rest of the card (frame, header, failed, source)
+   comes from answers.css. */
+.screen-title {
+  color: #f4f4f5;
+}
+.screen-peek {
+  color: rgba(255, 255, 255, 0.6);
+}
+.screen-part h3 {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.6);
+}
+.screen-part:first-child h3 {
+  margin-top: 0;
+}
+.screen-part p {
+  margin: 0;
+  min-height: 0.7em;
+}
+/* the result is what is said first: larger than the rest */
+.screen-result {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #fff;
+}
+.answer .screen-steps {
+  margin: 6px 0 0;
+}
+.screen-code {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #f4f4f5;
+  font:
+    12px/1.35 Consolas,
+    "Cascadia Mono",
+    monospace;
+  /* indents stay, long lines wrap instead of widening the window */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.screen-code code {
+  font: inherit;
+}
+.screen-card .waiting {
+  margin-top: 6px;
+}

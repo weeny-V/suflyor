@@ -20,7 +20,7 @@ export function ClaudeSettings({ send }: { send: Send }) {
       refreshing: s.pending.some(({ cmd }) => cmd.type === "models.refresh"),
     })),
   );
-  const { answerModel, detectorModel, overlaySize } = useWantedSettings();
+  const { answerModel, detectorModel, screenModel, overlaySize } = useWantedSettings();
   const set = (change: Omit<SettingsSetCommand, "type">) => void request(send, { type: "settings.set", ...change });
 
   return (
@@ -44,6 +44,13 @@ export function ClaudeSettings({ send }: { send: Send }) {
           value={detectorModel ?? ""}
           onChange={(detector_model) => set({ detector_model })}
         />
+        <Dropdown
+          label={strings.screenModelLabel}
+          options={modelOptions(models, screenModel, modelHint)}
+          value={screenModel ?? ""}
+          onChange={(screen_model) => set({ screen_model })}
+        />
+        <p className="hint">{strings.screenModelHint}</p>
         <WaitButton
           waiting={refreshing}
           disabled={!hasKey}

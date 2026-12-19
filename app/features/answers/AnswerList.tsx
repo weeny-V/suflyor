@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useRef } from "react";
 import { strings } from "../../ui/strings";
 import { useEngine, type AnswerView } from "../engine/store";
 import { AnswerCard } from "./AnswerCard";
+import { ScreenCard } from "./ScreenCard";
 import "./answers.css";
 
 /** The newest card is open, the older ones are closed. A new answer is in view at once, also
@@ -16,9 +17,13 @@ function Cards({ answers }: { answers: AnswerView[] }) {
   }, [newest]);
   return (
     <section ref={list} className="answers" aria-label={strings.answersLabel}>
-      {answers.map((a, i) => (
-        <AnswerCard key={a.id} answer={a} autoOpen={i === 0} />
-      ))}
+      {answers.map((a, i) =>
+        a.kind === "screen" ? (
+          <ScreenCard key={a.id} answer={a} autoOpen={i === 0} />
+        ) : (
+          <AnswerCard key={a.id} answer={a} autoOpen={i === 0} />
+        ),
+      )}
     </section>
   );
 }

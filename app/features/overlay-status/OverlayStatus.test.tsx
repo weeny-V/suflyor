@@ -6,16 +6,21 @@ import { initialView, useEngine } from "../engine/store";
 import { OverlayStatus } from "./OverlayStatus";
 
 type Press = (action: "answer-last" | "toggle-listening") => void;
-const { openMainWindow, setOverlaySize, onHotkey, offHotkey } = vi.hoisted(() => {
+type Capture = (rect: { x: number; y: number; width: number; height: number }) => void;
+const { openMainWindow, setOverlaySize, onHotkey, offHotkey, onCapture, offCapture } = vi.hoisted(() => {
   const offHotkey = vi.fn();
+  const offCapture = vi.fn();
   return {
+    offCapture,
+    onCapture: vi.fn((_cb: Capture) => Promise.resolve(offCapture)),
     openMainWindow: vi.fn(() => Promise.resolve()),
     setOverlaySize: vi.fn((_size: string) => Promise.resolve()),
     offHotkey,
     onHotkey: vi.fn((_cb: Press) => Promise.resolve(offHotkey)),
   };
 });
-vi.mock("../../lib/tauri/engine", () => ({ openMainWindow, setOverlaySize, onHotkey }));
+vi.mock("../../lib/tauri/engine", () => ({ openMainWindow, setOverlaySize, onHotkey, onCapture }));
+const capture: Capture = (rect) => act(() => onCapture.mock.lastCall?.[0](rect));
 /** Presses a hotkey as the shell reports it. */
 const press: Press = (action) => act(() => onHotkey.mock.lastCall?.[0](action));
 
@@ -549,6 +554,36 @@ describe("OverlayStatus: answers", () => {
     unmount(); // the subscription is still on its way
     await act(async () => {});
     expect(offHotkey).toHaveBeenCalledTimes(1);
+  });
+
+  test("a captured rectangle goes to the engine as screen.solve", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    capture({ x: -1920, y: 40, width: 800, height: 600 });
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "screen.solve",
+      rect: { x: -1920, y: 40, width: 800, height: 600 },
+    });
+  });
+
+  test("a capture without the engine sends nothing, now or later", () => {
+    useEngine.setState({ ...open, conn: "closed" });
+    const send = vi.fn(() => false);
+    render(<OverlayStatus send={send} />);
+    capture({ x: 0, y: 0, width: 10, height: 10 });
+    act(() => useEngine.getState().setConn("open"));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("the capture is subscribed once and let go on unmount", async () => {
+    useEngine.setState({ ...open });
+    const { unmount } = render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply({ type: "audio.level", db: -20 });
+    expect(onCapture).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => {});
+    expect(offCapture).toHaveBeenCalledTimes(1);
   });
 
   test("sizes are applied from settings.state", () => {
