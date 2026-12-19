@@ -86,8 +86,18 @@ button:disabled {
 .label:disabled {
   opacity: 0.4;
 }
+/* The transcript and the note under it change all the time, the cards below are being read:
+   a fixed height keeps the cards in place. Whole lines, so that none is cut in half. */
+.heard {
+  flex: 0 0 auto;
+  height: 5.6rem;
+  display: flex;
+  flex-direction: column;
+}
+/* At the bottom for the same reason: a long message takes its height from the end of the cards. */
 .status {
-  min-height: 1.4em;
+  flex: 0 0 auto;
+  margin-top: auto;
   line-height: 1.4;
   opacity: 0.85;
 }

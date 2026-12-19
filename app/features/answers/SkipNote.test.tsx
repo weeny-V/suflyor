@@ -1,0 +1,25 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+import type { SkipReason } from "../../lib/ws/protocol";
+import { SkipNote } from "./SkipNote";
+
+afterEach(cleanup);
+
+test.each<[SkipReason, string | null, string]>([
+  ["not_question", null, "Не похоже на вопрос. Ответить всё равно — Ctrl+Shift+A"],
+  [
+    "other_person",
+    "Марина",
+    "Вопрос адресован другому: Марина (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A",
+  ],
+  ["other_person", null, "Вопрос адресован не тебе (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A"],
+  ["check_failed", null, "Не удалось понять, вопрос ли это. Ответить — Ctrl+Shift+A"],
+])("skip texts: %s, %s", (reason, addressee, text) => {
+  render(<SkipNote skipped={{ utteranceId: 1, reason, addressee }} />);
+  expect(screen.getByText(text)).toBeTruthy();
+});
+
+test("nothing without a skipped phrase", () => {
+  const { container } = render(<SkipNote skipped={null} />);
+  expect(container.firstChild).toBeNull();
+});

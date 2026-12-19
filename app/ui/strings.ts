@@ -1,4 +1,4 @@
-import type { ErrorCode, KeyProvider, SttLanguage, SttProvider } from "../lib/ws/protocol";
+import type { ErrorCode, KeyProvider, SkipReason, SttLanguage, SttProvider } from "../lib/ws/protocol";
 
 type ErrorDetails = { device?: string; seconds?: number; provider?: KeyProvider; file?: string };
 
@@ -97,6 +97,20 @@ export const strings = {
   wizardDone: "Готово",
   sttReconnecting: (seconds: number) => `Нет связи с распознаванием, повтор через ${seconds} с…`,
   sttRetrySuffix: (seconds: number) => ` Повтор через ${seconds} с…`,
+  answersLabel: "Ответы",
+  answerWriting: "Пишу ответ…",
+  answerSlow: "Claude отвечает медленно…",
+  sourceFiles: (names: string[]) => `📄 из: ${names.join(", ")}`,
+  sourceGeneral: "🌐 из общих знаний",
+  sourceTemplate: "✏️ В файлах этого нет — подставь своё",
+  skipNote: {
+    not_question: () => "Не похоже на вопрос. Ответить всё равно — Ctrl+Shift+A",
+    other_person: (addressee) =>
+      addressee
+        ? `Вопрос адресован другому: ${addressee} (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A`
+        : "Вопрос адресован не тебе (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A",
+    check_failed: () => "Не удалось понять, вопрос ли это. Ответить — Ctrl+Shift+A",
+  } satisfies Record<SkipReason, (addressee: string | null) => string>,
   engineRestarting: "Движок перезапускается…",
   connecting: "Подключаюсь к движку…",
   noDevice: "Устройство не определено",

@@ -8,18 +8,6 @@ describe("reduce", () => {
     expect(s.audio).toMatchObject({ running: true, device: "Наушники" });
   });
 
-  test("stage 3 events leave the view unchanged until the UI tasks use them", () => {
-    const events: Event[] = [
-      { type: "session.started" },
-      { type: "answer.slow", id: 1 },
-      { type: "answer.failed", id: 1, code: "LLM_FAILED" },
-      { type: "answers.state", state: "blocked", code: "LLM_NO_KEY" },
-      { type: "profiles.state", items: [], active_id: null },
-      { type: "models.state", items: [] },
-    ];
-    for (const e of events) expect(reduce(initialView, e)).toBe(initialView);
-  });
-
   test("audio.level stores db", () => {
     expect(reduce(initialView, { type: "audio.level", db: -33 }).audio.db).toBe(-33);
   });
@@ -338,5 +326,233 @@ describe("reduce: transcript and stt", () => {
     useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: true });
     useEngine.getState().clearKeyCheck();
     expect(useEngine.getState().keyCheck).toBeNull();
+  });
+});
+
+describe("reduce: answers", () => {
+  const started = (id: number, over: Partial<Extract<Event, { type: "answer.started" }>> = {}): Event => ({
+    type: "answer.started",
+    id,
+    utterance_ids: [id],
+    question: `Вопрос ${id}?`,
+    lang: "ru",
+    forced: false,
+    replaces: null,
+    ...over,
+  });
+  const delta = (id: number, part: "bullets" | "body", text: string): Event => ({ type: "answer.delta", id, part, text });
+  const item = (id: number, over: object = {}) => ({
+    id,
+    question: `Вопрос ${id}?`,
+    lang: "ru" as const,
+    bullets: "",
+    body: "",
+    sources: [],
+    state: "writing" as const,
+    code: null,
+    ...over,
+  });
+  const final = (id: number, source: "them" | "me" = "them"): Event => ({
+    type: "transcript.final",
+    source,
+    id,
+    text: `t${id}`,
+    lang: "ru",
+    start_ms: 0,
+    end_ms: 1,
+  });
+  const skip = (utterance_id: number): Event => ({
+    type: "question.skipped",
+    utterance_id,
+    reason: "not_question",
+    addressee: null,
+  });
+  const run = (events: Event[], from: EngineView = initialView) => events.reduce(reduce, from);
+  const ids = (s: EngineView) => s.answers.map((a) => a.id);
+
+  test("a started answer is an empty card being written, the newest first", () => {
+    const s = run([started(1), started(2, { lang: "uk" })]);
+    expect(ids(s)).toEqual([2, 1]);
+    expect(s.answers[0]).toEqual({
+      id: 2,
+      question: "Вопрос 2?",
+      lang: "uk",
+      bullets: "",
+      body: "",
+      sources: [],
+      state: "writing",
+      code: null,
+    });
+  });
+
+  test("session.started clears finals, partial, answers and skip note", () => {
+    const s = run([
+      final(1),
+      final(2, "me"),
+      { type: "transcript.partial", source: "them", text: "хвост", lang: null },
+      started(1),
+      skip(1),
+      { type: "error", code: "NOTHING_TO_ANSWER", debug: "d" },
+      { type: "session.started" },
+    ]);
+    expect(s.transcript).toEqual(initialView.transcript);
+    expect(s.answers).toEqual([]);
+    expect(s.skipped).toBeNull();
+    expect(s.error).toBeNull();
+  });
+
+  test("delta appends to the right part", () => {
+    const s = run([started(1), delta(1, "bullets", "раз"), delta(1, "body", "Ну "), delta(1, "bullets", "\nдва"), delta(1, "body", "вот")]);
+    expect(s.answers[0]).toMatchObject({ bullets: "раз\nдва", body: "Ну вот", state: "writing" });
+  });
+
+  test("a delta leaves the other cards and the list order as they were", () => {
+    const before = run([started(1), started(2)]);
+    const s = reduce(before, delta(2, "body", "x"));
+    expect(ids(s)).toEqual([2, 1]);
+    expect(s.answers[1]).toBe(before.answers[1]); // the same object: its card is not rendered again
+  });
+
+  test("delta for an unknown id is ignored", () => {
+    const s = run([started(1)]);
+    expect(reduce(s, delta(9, "body", "x"))).toBe(s);
+    expect(reduce(s, { type: "answer.slow", id: 9 })).toBe(s);
+    expect(reduce(s, { type: "answer.done", id: 9, sources: [] })).toBe(s);
+    expect(reduce(s, { type: "answer.failed", id: 9, code: "LLM_FAILED" })).toBe(s);
+  });
+
+  test("replaces removes the old card in place", () => {
+    const s = run([started(1), started(2), started(3, { replaces: 2 }), delta(2, "body", "поздний хвост")]);
+    expect(ids(s)).toEqual([3, 1]);
+    expect(s.answers[0].body).toBe("");
+    // the replaced card may already be gone
+    expect(ids(reduce(s, started(4, { replaces: 99 })))).toEqual([4, 3, 1]);
+  });
+
+  test("keeps the last 20 cards", () => {
+    const s = run(Array.from({ length: 22 }, (_, i) => started(i + 1)));
+    expect(ids(s)).toHaveLength(20);
+    expect(ids(s)[0]).toBe(22);
+    expect(ids(s)[19]).toBe(3);
+  });
+
+  test("slow only before the first words; the first words end it", () => {
+    let s = run([started(1), { type: "answer.slow", id: 1 }]);
+    expect(s.answers[0].state).toBe("slow");
+    s = reduce(s, delta(1, "bullets", "a"));
+    expect(s.answers[0].state).toBe("writing");
+    expect(reduce(s, { type: "answer.slow", id: 1 })).toBe(s);
+  });
+
+  test("done stores the sources", () => {
+    const sources = [{ kind: "file" as const, name: "cv.pdf" }];
+    const s = run([started(1), delta(1, "body", "a"), { type: "answer.done", id: 1, sources }]);
+    expect(s.answers[0]).toMatchObject({ state: "done", sources, code: null });
+  });
+
+  test("failed keeps the text", () => {
+    const s = run([started(1), delta(1, "body", "Начало"), { type: "answer.failed", id: 1, code: "LLM_NETWORK" }]);
+    expect(s.answers[0]).toMatchObject({ body: "Начало", state: "failed", code: "LLM_NETWORK" });
+  });
+
+  test("answer.history replaces the list", () => {
+    const s = run([
+      started(1),
+      delta(1, "body", "старое"),
+      started(7),
+      {
+        type: "answer.history",
+        items: [
+          item(1, { body: "старое и новое", state: "done", sources: [{ kind: "general", name: null }] }),
+          item(2, { state: "failed", code: "LLM_REFUSED" }),
+          item(3, { bullets: "a" }),
+        ],
+      },
+      delta(3, "bullets", "b"),
+    ]);
+    expect(ids(s)).toEqual([3, 2, 1]);
+    expect(s.answers.map((a) => a.state)).toEqual(["writing", "failed", "done"]);
+    expect(s.answers[0].bullets).toBe("ab");
+    expect(s.answers[1].code).toBe("LLM_REFUSED");
+    expect(s.answers[2]).toMatchObject({ body: "старое и новое", sources: [{ kind: "general", name: null }] });
+    expect(reduce(s, { type: "answer.history", items: [] }).answers).toEqual([]);
+  });
+
+  test("repeated events do not duplicate a card", () => {
+    const done: Event = { type: "answer.done", id: 1, sources: [{ kind: "general", name: null }] };
+    const s = run([started(1), delta(1, "body", "текст"), started(1), done, started(1), done]);
+    expect(ids(s)).toEqual([1]);
+    expect(s.answers[0]).toMatchObject({ body: "текст", state: "done" });
+  });
+
+  test("a finished card takes no more text", () => {
+    const s = run([started(1), delta(1, "body", "a"), { type: "answer.done", id: 1, sources: [] }]);
+    expect(reduce(s, delta(1, "body", "b"))).toBe(s);
+  });
+
+  test("skip note disappears on the next final", () => {
+    const s = run([final(1), skip(1)]);
+    expect(s.skipped).toEqual({ utteranceId: 1, reason: "not_question", addressee: null });
+    expect(reduce(s, final(1)).skipped).not.toBeNull(); // the same phrase again
+    expect(reduce(s, final(2, "me")).skipped).not.toBeNull(); // not the other side
+    expect(reduce(s, final(2)).skipped).toBeNull();
+  });
+
+  test("an answer to the skipped phrase takes the note away", () => {
+    expect(run([final(1), skip(1), started(1, { forced: true })]).skipped).toBeNull();
+  });
+
+  test("no skip note while answers are blocked", () => {
+    const blocked: Event = { type: "answers.state", state: "blocked", code: "LLM_NO_KEY" };
+    expect(run([final(1), skip(1), blocked]).skipped).toBeNull();
+    expect(run([blocked, final(1), skip(1)]).skipped).toBeNull();
+  });
+
+  test("a snapshot keeps the note only of the last phrase", () => {
+    const s = run([final(1), skip(1)]);
+    const history = (...n: number[]): Event => ({
+      type: "transcript.history",
+      items: n.map((id) => final(id) as Extract<Event, { type: "transcript.final" }>),
+    });
+    expect(reduce(s, history(1)).skipped).not.toBeNull();
+    expect(reduce(s, history(1, 2)).skipped).toBeNull();
+    expect(reduce(s, history()).skipped).toBeNull();
+  });
+
+  test("«nothing to answer» goes away with the next phrase or answer", () => {
+    const s = run([{ type: "error", code: "NOTHING_TO_ANSWER", debug: "d" }]);
+    expect(s.error?.code).toBe("NOTHING_TO_ANSWER");
+    expect(reduce(s, final(1)).error).toBeNull();
+    expect(reduce(s, started(1)).error).toBeNull();
+    const other = run([{ type: "error", code: "RECORD_FAILED", debug: "d" }, final(1), started(1)]);
+    expect(other.error?.code).toBe("RECORD_FAILED");
+  });
+
+  test("answers.state, profiles.state and models.state are stored", () => {
+    const profile = { id: "p", name: "A", note: "", mode: "all" as const, names: [], answer_model: null, files: [], tokens: 0 };
+    const model = { id: "m", name: "M", line: "sonnet", can_detect: true };
+    const s = run([
+      { type: "answers.state", state: "blocked", code: "LLM_NO_BALANCE" },
+      { type: "profiles.state", items: [profile], active_id: "p" },
+      { type: "models.state", items: [model] },
+    ]);
+    expect(s.answersState).toEqual({ state: "blocked", code: "LLM_NO_BALANCE" });
+    expect(s.profiles).toEqual({ items: [profile], activeId: "p" });
+    expect(s.models).toEqual([model]);
+  });
+
+  test("the overlay size is unknown until settings.state", () => {
+    expect(initialView.overlaySize).toBeNull();
+    const s = run([
+      {
+        type: "settings.state",
+        stt_provider: "gladia",
+        stt_languages: ["ru"],
+        answer_model: "a",
+        detector_model: "d",
+        overlay_size: "large",
+      },
+    ]);
+    expect(s.overlaySize).toBe("large");
   });
 });

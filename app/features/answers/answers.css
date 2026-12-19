@@ -1,0 +1,103 @@
+/* One line height with the transcript above: the two share a block of whole lines. */
+.skip-note {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1.4rem;
+  color: #fcd34d;
+  overflow-wrap: anywhere;
+}
+/* Takes the height that is left; the cards scroll inside, the window never grows. */
+.answers {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-right: -8px;
+  padding-right: 2px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  /* the text must not wrap anew when the scrollbar comes */
+  scrollbar-gutter: stable;
+}
+.answers::-webkit-scrollbar {
+  width: 6px;
+}
+.answers::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.25);
+}
+.card {
+  margin-bottom: 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.card:last-child {
+  margin-bottom: 0;
+}
+.question {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  color: rgba(255, 255, 255, 0.7);
+}
+.question:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+}
+.question-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow-wrap: anywhere;
+}
+.question[aria-expanded="true"] .question-text {
+  -webkit-line-clamp: 3;
+}
+.flag {
+  flex: none;
+  margin-top: 0.25em;
+  border-radius: 2px;
+}
+.answer {
+  padding: 0 8px 8px;
+}
+.answer ul {
+  margin: 0;
+  padding-left: 16px;
+}
+.answer li {
+  margin-bottom: 2px;
+  color: #f4f4f5;
+}
+.answer strong {
+  color: #fff;
+  font-weight: 700;
+}
+.spoken p {
+  margin: 0;
+}
+.answer ul + .spoken {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+.waiting {
+  color: rgba(255, 255, 255, 0.6);
+}
+.failed {
+  color: #fca5a5;
+}
+.source {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+}
+.answer > * + .failed,
+.answer > :not(.source) + .source {
+  margin-top: 6px;
+}

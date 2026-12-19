@@ -1,16 +1,29 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Event, OverlaySize } from "../../lib/ws/protocol";
+import { errorText } from "../../ui/strings";
 import { initialView, useEngine } from "../engine/store";
 import { OverlayStatus } from "./OverlayStatus";
 
-const { openMainWindow } = vi.hoisted(() => ({ openMainWindow: vi.fn(() => Promise.resolve()) }));
-vi.mock("../../lib/tauri/engine", () => ({ openMainWindow }));
+type Press = (action: "answer-last" | "toggle-listening") => void;
+const { openMainWindow, setOverlaySize, onHotkey, offHotkey } = vi.hoisted(() => {
+  const offHotkey = vi.fn();
+  return {
+    openMainWindow: vi.fn(() => Promise.resolve()),
+    setOverlaySize: vi.fn((_size: string) => Promise.resolve()),
+    offHotkey,
+    onHotkey: vi.fn((_cb: Press) => Promise.resolve(offHotkey)),
+  };
+});
+vi.mock("../../lib/tauri/engine", () => ({ openMainWindow, setOverlaySize, onHotkey }));
+/** Presses a hotkey as the shell reports it. */
+const press: Press = (action) => act(() => onHotkey.mock.lastCall?.[0](action));
 
 const open = { conn: "open" as const, engine: "ready" as const };
 
 beforeEach(() => {
   useEngine.setState({ ...initialView });
-  openMainWindow.mockClear();
+  vi.clearAllMocks();
 });
 afterEach(cleanup);
 
@@ -334,5 +347,142 @@ describe("OverlayStatus: transcript and STT errors", () => {
     useEngine.setState({ ...open });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     expect(screen.queryByRole("button", { name: "Настроить" })).toBeNull();
+  });
+});
+
+describe("OverlayStatus: answers", () => {
+  const apply = (e: Event) => act(() => useEngine.getState().apply(e));
+  const settings = (overlay_size: OverlaySize): Event => ({
+    type: "settings.state",
+    stt_provider: "gladia",
+    stt_languages: ["ru"],
+    answer_model: "a",
+    detector_model: "d",
+    overlay_size,
+  });
+  const blocked = (code: "LLM_NO_KEY" | "LLM_BAD_KEY" | "LLM_NO_BALANCE" | "LLM_BAD_MODEL") =>
+    ({ type: "answers.state", state: "blocked", code }) as const;
+
+  test("shows the skip note and the cards", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply({ type: "question.skipped", utterance_id: 1, reason: "not_question", addressee: null });
+    expect(screen.getByText("Не похоже на вопрос. Ответить всё равно — Ctrl+Shift+A")).toBeTruthy();
+    apply({
+      type: "answer.started",
+      id: 1,
+      utterance_ids: [1],
+      question: "Кто ты?",
+      lang: "ru",
+      forced: true,
+      replaces: null,
+    });
+    expect(screen.queryByText(/Не похоже на вопрос/)).toBeNull();
+    expect(screen.getByRole("button", { name: /«Кто ты\?»/ })).toBeTruthy();
+  });
+
+  test.each(["LLM_NO_KEY", "LLM_BAD_KEY"] as const)("no key shows «Настроить»: %s", (code) => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply(blocked(code));
+    expect(screen.getByRole("status").textContent).toBe(errorText[code]());
+    fireEvent.click(screen.getByRole("button", { name: "Настроить" }));
+    expect(openMainWindow).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["LLM_NO_BALANCE", "LLM_BAD_MODEL"] as const)("%s is shown without «Настроить»", (code) => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply(blocked(code));
+    expect(screen.getByRole("status").textContent).toBe(errorText[code]());
+    expect(screen.queryByRole("button", { name: "Настроить" })).toBeNull();
+  });
+
+  test("recognition problems come before blocked answers, a saved file after them", () => {
+    useEngine.setState({
+      ...open,
+      answersState: { state: "blocked", code: "LLM_NO_BALANCE" },
+      sttError: { them: { code: "STT_FAILED" }, me: null },
+      record: { recording: false, seconds: 0, lastSaved: "C:\\r\\call.wav" },
+    });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByRole("status").textContent).toContain("Распознавание не работает");
+    apply({ type: "stt.state", source: "them", state: "live", provider: "gladia" });
+    expect(screen.getByRole("status").textContent).toBe(errorText.LLM_NO_BALANCE());
+    apply({ type: "answers.state", state: "ready", code: null });
+    expect(screen.getByRole("status").textContent).toBe("Сохранено: call.wav");
+  });
+
+  test("hotkey events send commands", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    press("answer-last");
+    expect(send).toHaveBeenLastCalledWith({ type: "answer.last" });
+    press("toggle-listening");
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.start" });
+    apply({ type: "stt.state", source: "them", state: "connecting", provider: "gladia" });
+    press("toggle-listening");
+    expect(send).toHaveBeenLastCalledWith({ type: "audio.stop" });
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  test("two quick presses both follow the engine's state, not a guess", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    const onPress = onHotkey.mock.lastCall?.[0];
+    act(() => {
+      onPress?.("toggle-listening");
+      onPress?.("toggle-listening"); // the engine has not answered yet: the same command, which it ignores
+      useEngine.getState().apply({ type: "audio.state", running: true, device: "A" });
+      onPress?.("toggle-listening"); // nothing is rendered in between
+    });
+    expect(send.mock.calls).toEqual([[{ type: "audio.start" }], [{ type: "audio.start" }], [{ type: "audio.stop" }]]);
+  });
+
+  test("a hotkey without the engine sends nothing, now or later", () => {
+    useEngine.setState({ ...open, conn: "closed", notice: "listeningInterrupted" });
+    const send = vi.fn(() => false);
+    render(<OverlayStatus send={send} />);
+    press("answer-last");
+    press("toggle-listening");
+    act(() => useEngine.getState().setConn("open"));
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByText("Движок перезапустился — прослушивание остановлено.")).toBeTruthy();
+  });
+
+  test("hotkeys are subscribed once and let go on unmount, even an early one", async () => {
+    useEngine.setState({ ...open });
+    const { unmount } = render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply({ type: "audio.level", db: -20 });
+    expect(onHotkey).toHaveBeenCalledTimes(1);
+    unmount(); // the subscription is still on its way
+    await act(async () => {});
+    expect(offHotkey).toHaveBeenCalledTimes(1);
+  });
+
+  test("sizes are applied from settings.state", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(setOverlaySize).not.toHaveBeenCalled();
+    apply(settings("medium")); // the first one too: the shell may have restored an old size
+    expect(setOverlaySize.mock.calls).toEqual([["medium"]]);
+    apply(settings("medium"));
+    expect(setOverlaySize).toHaveBeenCalledTimes(1);
+    apply(settings("large"));
+    expect(setOverlaySize.mock.calls).toEqual([["medium"], ["large"]]);
+  });
+
+  test("a size that could not be applied is only logged", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    setOverlaySize.mockRejectedValueOnce("no window");
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply(settings("small"));
+    await act(async () => {});
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toBe("");
+    warn.mockRestore();
   });
 });

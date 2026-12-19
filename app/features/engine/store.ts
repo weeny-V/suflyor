@@ -1,10 +1,16 @@
 import { create } from "zustand";
 import type { ConnState } from "../../lib/ws/client";
 import type {
+  AnswerHistoryItem,
+  AnswersStateEvent,
   ErrorCode,
   ErrorDetails,
   Event,
   KeyProvider,
+  ModelInfo,
+  OverlaySize,
+  Profile,
+  SkipReason,
   SttLanguage,
   SttProvider,
   Source,
@@ -20,9 +26,14 @@ export type Utterance = Pick<TranscriptFinalEvent, "id" | "text" | "lang">;
 export type SttView = { state: SttStateEvent["state"]; provider: SttProvider | null; retryIn?: number };
 export type TranscriptView = { finals: Utterance[]; partial: string };
 export type EngineError = { code: ErrorCode; details?: ErrorDetails };
+/** An answer card. "slow": still no first words after a long wait. */
+export type AnswerView = Omit<AnswerHistoryItem, "state"> & { state: AnswerHistoryItem["state"] | "slow" };
+/** Why the phrase `utteranceId` got no answer. */
+export type SkippedView = { utteranceId: number; reason: SkipReason; addressee: string | null };
 
 const SOURCES: Source[] = ["them", "me"];
 const KEEP_FINALS = 2;
+const KEEP_ANSWERS = 20; // as many as the engine keeps
 
 export type EngineView = {
   conn: ConnState;
@@ -38,8 +49,16 @@ export type EngineView = {
    * a later audio error cannot hide why recognition stopped. */
   sttError: Record<Source, EngineError | null>;
   transcript: Record<Source, TranscriptView>;
+  /** The newest first. Untouched cards keep their identity from one event to the next. */
+  answers: AnswerView[];
+  skipped: SkippedView | null;
+  answersState: Pick<AnswersStateEvent, "state" | "code">;
+  profiles: { items: Profile[]; activeId: string | null };
+  models: ModelInfo[];
   keys: Record<KeyProvider, boolean>;
   settings: { sttProvider: SttProvider; sttLanguages: SttLanguage[] };
+  /** The size of the overlay chosen by the user; null until the engine has told it. */
+  overlaySize: OverlaySize | null;
   /** True once the engine has sent the first `keys.state` / `settings.state` of this connection. */
   received: { keys: boolean; settings: boolean };
   /** Result of the last «check the key» request; dropped when a new check starts or the key changes. */
@@ -59,8 +78,14 @@ export const initialView: EngineView = {
   stt: { them: { state: "off", provider: null }, me: { state: "off", provider: null } },
   sttError: { them: null, me: null },
   transcript: { them: { finals: [], partial: "" }, me: { finals: [], partial: "" } },
+  answers: [],
+  skipped: null,
+  answersState: { state: "off", code: null },
+  profiles: { items: [], activeId: null },
+  models: [],
   keys: { soniox: false, gladia: false, anthropic: false },
   settings: { sttProvider: "gladia", sttLanguages: ["ru", "uk", "en"] },
+  overlaySize: null,
   received: { keys: false, settings: false },
   keyCheck: null,
 };
@@ -79,6 +104,17 @@ export function isListening(s: Pick<EngineView, "audio" | "stt">): boolean {
 
 function lastFinals(items: Utterance[]): Utterance[] {
   return items.slice(-KEEP_FINALS);
+}
+
+function isWriting(a: AnswerView): boolean {
+  return a.state === "writing" || a.state === "slow";
+}
+
+/** Changes the card `id` while it is being written; a card that is gone or finished
+ * leaves the view as it is. */
+function updateWriting(s: EngineView, id: number, change: (a: AnswerView) => Partial<AnswerView>): EngineView {
+  if (!s.answers.some((a) => a.id === id && isWriting(a))) return s;
+  return { ...s, answers: s.answers.map((a) => (a.id === id ? { ...a, ...change(a) } : a)) };
 }
 
 export function reduce(s: EngineView, e: Event): EngineView {
@@ -142,7 +178,13 @@ export function reduce(s: EngineView, e: Event): EngineView {
     case "transcript.final": {
       const prev = s.transcript[e.source].finals.filter((u) => u.id !== e.id);
       const finals = lastFinals([...prev, { id: e.id, text: e.text, lang: e.lang }]);
-      return { ...s, transcript: { ...s.transcript, [e.source]: { finals, partial: "" } } };
+      const view = { ...s, transcript: { ...s.transcript, [e.source]: { finals, partial: "" } } };
+      if (e.source !== "them") return view; // what is answered or skipped is always theirs
+      return {
+        ...view,
+        skipped: s.skipped?.utteranceId === e.id ? s.skipped : null,
+        error: clearIf(s.error, "NOTHING_TO_ANSWER"),
+      };
     }
     case "transcript.history": {
       const transcript = { ...s.transcript };
@@ -152,7 +194,8 @@ export function reduce(s: EngineView, e: Event): EngineView {
           .map((u): Utterance => ({ id: u.id, text: u.text, lang: u.lang }));
         transcript[source] = { ...s.transcript[source], finals: lastFinals(items) };
       }
-      return { ...s, transcript };
+      const last = transcript.them.finals.at(-1);
+      return { ...s, transcript, skipped: last && s.skipped?.utteranceId === last.id ? s.skipped : null };
     }
     case "stt.state": {
       const view: SttView = { state: e.state, provider: e.provider };
@@ -178,20 +221,64 @@ export function reduce(s: EngineView, e: Event): EngineView {
       };
     }
     case "settings.state":
-      return { ...s, settings: { sttProvider: e.stt_provider, sttLanguages: [...e.stt_languages] }, received: { ...s.received, settings: true } };
-    // Stage 3 events: the answer, profile and model state is wired up by the UI tasks that use it.
+      return {
+        ...s,
+        settings: { sttProvider: e.stt_provider, sttLanguages: [...e.stt_languages] },
+        overlaySize: e.overlay_size,
+        received: { ...s.received, settings: true },
+      };
     case "session.started":
-    case "answer.started":
+      return {
+        ...s,
+        transcript: initialView.transcript,
+        answers: [],
+        skipped: null,
+        error: clearIf(s.error, "NOTHING_TO_ANSWER"),
+      };
+    case "answer.started": {
+      if (s.answers.some((a) => a.id === e.id)) return s;
+      const card: AnswerView = {
+        id: e.id,
+        question: e.question,
+        lang: e.lang,
+        bullets: "",
+        body: "",
+        sources: [],
+        state: "writing",
+        code: null,
+      };
+      return {
+        ...s,
+        answers: [card, ...s.answers.filter((a) => a.id !== e.replaces)].slice(0, KEEP_ANSWERS),
+        skipped: null,
+        error: clearIf(s.error, "NOTHING_TO_ANSWER"),
+      };
+    }
     case "answer.delta":
+      return updateWriting(s, e.id, (a) => ({ [e.part]: a[e.part] + e.text, state: "writing" }));
     case "answer.slow":
+      if (s.answers.some((a) => a.id === e.id && (a.bullets || a.body))) return s;
+      return updateWriting(s, e.id, () => ({ state: "slow" }));
     case "answer.done":
+      return updateWriting(s, e.id, () => ({ state: "done", sources: e.sources }));
     case "answer.failed":
+      return updateWriting(s, e.id, () => ({ state: "failed", code: e.code }));
     case "answer.history":
+      return { ...s, answers: e.items.slice(-KEEP_ANSWERS).reverse() };
     case "question.skipped":
+      // while answers are blocked, the status line tells why there is none
+      if (s.answersState.state === "blocked") return s;
+      return { ...s, skipped: { utteranceId: e.utterance_id, reason: e.reason, addressee: e.addressee } };
     case "answers.state":
+      return {
+        ...s,
+        answersState: { state: e.state, code: e.code },
+        skipped: e.state === "blocked" ? null : s.skipped,
+      };
     case "profiles.state":
+      return { ...s, profiles: { items: e.items, activeId: e.active_id } };
     case "models.state":
-      return s;
+      return { ...s, models: e.items };
   }
 }
 
