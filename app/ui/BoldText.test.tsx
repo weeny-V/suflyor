@@ -92,7 +92,18 @@ describe("BoldText", () => {
     expect(show(text)).toMatchObject({ text: shown, bold });
   });
 
-  test("only between two Cyrillic letters: Latin letters and digits are a power", () => {
+  test.each([
+    ["**API**ом, **JOIN**ы", "APIом, JOINы", ["API", "JOIN"]],
+    ["**UTF**-8 и **DNS**-a", "UTF-8 и DNS-a", ["UTF", "DNS"]],
+    ["**map**() и **dict**[k]", "map() и dict[k]", ["map", "dict"]],
+    ["**Вопрос:**Ответ, **Итого:**42", "Вопрос:Ответ, Итого:42", ["Вопрос:", "Итого:"]],
+    ["**v**² = 2gh, **a**₁", "v² = 2gh, a₁", ["v", "a"]],
+    ["**num**2 + len**k** да", "num**2 + len**k да", ["num**2 + len**k"]],
+  ])("a whole word in bold is not the base of a power: %s", (text, shown, bold) => {
+    expect(show(text)).toMatchObject({ text: shown, bold });
+  });
+
+  test("a single letter or a digit is: Latin letters and digits are a power", () => {
     for (const power of ["x**y", "x**2", "2**x", "х**2", "2**х", "x**х", "х**x", "f'**х"]) {
       expect(show(`**${power}** да`)).toMatchObject({ text: `${power} да`, bold: [power] });
     }
@@ -133,6 +144,7 @@ describe("BoldText", () => {
     "**Процесс** — `x**2`, **O(2**n)** и `**kwargs` (**да**)",
     "***важно*** и **SELECT ***, дальше",
     "**TCP**-соединение",
+    "**UTF**-8, **API**ом, **map**(), **v**² и **Вопрос:**Ответ",
     "**поток**и, **індекс**ом, **об**ʼєкт і **обʼ**єкт",
   ])("what is already read does not change while the text grows: %s", (text) => {
     const whole = show(text);

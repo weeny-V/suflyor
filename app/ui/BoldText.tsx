@@ -9,11 +9,17 @@ const BEFORE_WORD = /(?:^|[\s([{«„“‘—–\-/])["']?$/;
 /** Not a word: "**, " and "(**)" talk about the stars themselves. */
 const NOT_WORD = /^[\s)\]}»”’,;]/;
 /** The word goes on, or it is an exponent: a letter, a number, a bracket, -1, -n, .5 */
-const GOES_ON = /^(?:[\p{L}\p{N}_([{√]|[-+](?:\d|[a-z]\b(?!$))|[.,]\d)/iu;
+const GOES_ON = /^(?:[\p{L}\p{Nd}_([{√]|[-+](?:\d|[a-z]\b(?!$))|[.,]\d)/iu;
 /** But a Cyrillic word may go on after a bold part ("**поток**и", "**індекс**ом"): nobody
  * writes a power of two Cyrillic letters. An apostrophe may stand on either side. */
 const CYRILLIC_END = /\p{Script=Cyrillic}['’ʼ]?$/u;
 const CYRILLIC_ENDING = /^['’ʼ\p{Script=Cyrillic}]/u;
+/** A word of two letters or more is the base of a power only before a Latin letter or a digit
+ * (num**2); "**API**ом", "**UTF**-8" and "**map**()" are bold words. */
+const WORD_END = /[\p{L}_]{2}$/u;
+const WORD_EXPONENT = /^[\p{Script=Latin}\p{Nd}_]/u;
+/** Nothing is raised to a power after this: "**Итого:**42" */
+const PUNCTUATION_END = /[:;!?.,…»”]$/;
 /** A backtick after this is an apostrophe or a prime: об`єкт, f(x)` */
 const IN_WORD = /[\p{L}\p{N})\]]$/u;
 
@@ -36,7 +42,11 @@ function parse(text: string, unfinished: boolean): ReactNode[] {
   const closes = (size: number, before: string, after: string) => {
     if (!after) return true;
     // not "****", which joins two bold parts
-    if (size <= 3 && CYRILLIC_END.test(before) && CYRILLIC_ENDING.test(after)) return true;
+    if (size <= 3) {
+      if (CYRILLIC_END.test(before) && CYRILLIC_ENDING.test(after)) return true;
+      if (WORD_END.test(before) && !WORD_EXPONENT.test(after)) return true;
+      if (PUNCTUATION_END.test(before)) return true;
+    }
     return !GOES_ON.test(after) && (size > opened || /\S$/.test(before));
   };
   let at = 0;
