@@ -38,6 +38,10 @@ INDENTED = "= r\n- a\n  ```python\n  if x:\n      y()\n z\n  ```\n---\nSpoken"
 LONG_FENCE = "= r\n````md\n```\ninside\n```\n````\n---\nSpoken"
 UNCLOSED = "= r\n- a\n```python\nx = 1\n---\n- y\n  "
 INLINE = "= r\n---\n`x` and ``y``\n```z``` is text\n` \n= 5 too\n@x\n"
+FORMULA_LINE = (
+    "= v ≈ 9,9 м/с\n- v² = 2gh = 98\n- v = √(2gh)\n= √98\n- v ≈ 9,9\n---\nСкорость.\n"
+)
+INDENTED_FORMULA_LINE = "= 42\n- S = a·b\n  = 6 · 7\n- done"
 ANSWERS = [
     FULL,
     TRICKY,
@@ -51,6 +55,8 @@ ANSWERS = [
     LONG_FENCE,
     UNCLOSED,
     INLINE,
+    FORMULA_LINE,
+    INDENTED_FORMULA_LINE,
 ]
 
 
@@ -184,8 +190,26 @@ def test_language_name_after_the_fence_is_dropped(name):
     assert parse([f"```{name}\nx\n```\n"])[0] == {"code": "x"}
 
 
-def test_code_on_the_line_of_the_fence_is_kept():
-    assert parse(["```print(1)\nx\n```\n"])[0] == {"code": "print(1)\nx"}
+@pytest.mark.parametrize(
+    "line",
+    [
+        'python title="a.py"',
+        "python title='my file.py' linenos=true",
+        "python 3",
+        "Python 3.12",
+        "C++ 17",
+        "js v22",
+    ],
+)
+def test_attributes_after_the_language_are_dropped_too(line):
+    assert parse([f"```{line}\nx\n```\n"])[0] == {"code": "x"}
+
+
+@pytest.mark.parametrize(
+    "line", ["print(1)", "int x=5", "let x=5", "x = 5", "python print(1)"]
+)
+def test_code_on_the_line_of_the_fence_is_kept(line):
+    assert parse([f"```{line}\ny\n```\n"])[0] == {"code": f"{line}\ny"}
 
 
 def test_text_without_markers_is_body():
@@ -262,6 +286,33 @@ def test_result_lines():
     assert parse(["= a\n- b\nSo v is\n= 5\n"])[0]["body"] == "So v is\n= 5"
     # the result came late
     assert parse(["So\n- b\nthen\n= 5\n"])[0]["result"] == "5"
+
+
+def test_formula_on_a_new_line_continues_the_step():
+    """It must not get into the final answer: it is an intermediate value."""
+    assert parse([FORMULA_LINE])[0] == {
+        "result": "v ≈ 9,9 м/с",
+        "bullets": "v² = 2gh = 98\nv = √(2gh) = √98\nv ≈ 9,9",
+        "body": "Скорость.",
+    }
+    assert parse([INDENTED_FORMULA_LINE])[0] == {
+        "result": "42",
+        "bullets": "S = a·b = 6 · 7\ndone",
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "steps"),
+    [
+        ("= r\n- a\n= b\n= c\n- d", "a = b = c\nd"),
+        ("= r\n- a\n\n=> b\n- c", "a => b\nc"),
+        ("- a\n= r\n- b\n== c", "a\nb == c"),
+        ("= r\n- a\n-  \n= b\n- c", "a = b\nc"),
+    ],
+)
+def test_step_goes_on_after_lines_with_equals(text, steps):
+    assert parse([text])[0] == {"result": "r", "bullets": steps}
+    assert parse(list(text))[0] == {"result": "r", "bullets": steps}
 
 
 def test_nothing_at_all():

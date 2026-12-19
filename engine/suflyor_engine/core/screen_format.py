@@ -4,10 +4,13 @@ The solution should be: "= result", step lines ("- text"), a fenced code block i
 task is about code, a line "---", the spoken text, a line "@@ ...". The model may
 deviate, so this parser takes out what a voice answer does not have and leaves the rest
 to AnswerParser, whose rules for steps, "---" and spoken text hold here too:
-- A line that starts with "=" (but not "==" or "=>") before "---" is the result. A
-  second one adds a line to it, unless other text came after the first: then it is text.
-- A line "```", alone or with a language name, opens a block of code, anywhere. Inside
-  it everything is code, until a line with nothing but as many backticks or more.
+- A line that starts with "=" (but not "==" or "=>") before "---" is the result. Another
+  one right after it adds a line to it.
+- Any other line that starts with "=" is a formula that goes on: among the steps it
+  continues the last step on the same line, elsewhere it is text.
+- A line "```", alone or with a language name (and its version or attributes), opens a
+  block of code, anywhere. Inside it everything is code, until a line with nothing but as
+  many backticks or more.
 - A line starting with "@@" is the source line; it is never shown. Unlike in a voice
   answer, what follows it is still read.
 - "---" is never shown when no spoken text has come yet, however often it is repeated.
@@ -38,6 +41,16 @@ ScreenPiece = tuple[ScreenPart, str]
 
 _FENCE_START = re.compile(r"`{1,2}|(`{3,})([^`]*)")
 _LANGUAGE = re.compile(r"[\w+#.:/-]*")
+# With more words on the line only a known name is a language: "int x=5" is code.
+_LANGUAGE_WITH_ATTRIBUTES = re.compile(
+    r"""(?:bash|c|c\+\+|c\#|clojure|cpp|cs|csharp|css|dart|diff|dockerfile|elixir|erlang
+    |f\#|fortran|fsharp|go|golang|graphql|groovy|haskell|html|java|javascript|js|json|jsx
+    |julia|kotlin|lua|makefile|matlab|mysql|objective-c|ocaml|pascal|perl|php|plsql
+    |postgresql|powershell|prolog|py|python|python2|python3|r|rb|ruby|rs|rust|scala|sh
+    |shell|sql|swift|text|toml|ts|tsx|typescript|vb|xml|yaml|yml|zig)
+    (?:\s+(?:v?\d+(?:\.\w+)*|[\w-]+=(?:"[^"]*"|'[^']*'|[^\s"']+)))+""",
+    re.IGNORECASE | re.VERBOSE,
+)
 
 
 class ScreenParser:
@@ -51,7 +64,7 @@ class ScreenParser:
         self._ws = ""  # spaces (and in code line breaks) held until text follows
         self._result_started = False
         self._result_has_text = False  # the current result line has text
-        self._text_since_mark = False  # other text came after the result or "---"
+        self._text_since_mark = False  # a step or text came after the result or "---"
         self._fence = 0  # backticks of the open block, 0: not in a block
         self._indent = 0  # spaces before the fence that opened the block
         self._code_started = False
@@ -109,7 +122,9 @@ class ScreenParser:
             return  # known at the end of the line
         if s.startswith("@@"):
             self._kind = "sources"
-        elif s[0] == "=" and s[1] not in "=>" and self._result_allowed():
+        elif s[0] != "=":
+            self._to_rest()
+        elif s[1] not in "=>" and self._result_allowed():
             self._kind = "result"
             self._result_has_text = False
             self._text_since_mark = False
@@ -117,6 +132,8 @@ class ScreenParser:
             for c in s[1:]:
                 self._result_char(c)
         else:
+            if self._rest.continue_bullet():
+                self._line = s
             self._to_rest()
 
     def _end_held_line(self) -> None:
@@ -139,8 +156,11 @@ class ScreenParser:
             self._indent = len(self._line) - len(self._line.lstrip())
             self._block_has_text = False
             self._ws = ""
-            if not _LANGUAGE.fullmatch(fence[2].strip()):
-                for c in fence[2].strip() + "\n":  # no language: code already
+            info = fence[2].strip()
+            if not (
+                _LANGUAGE.fullmatch(info) or _LANGUAGE_WITH_ATTRIBUTES.fullmatch(info)
+            ):
+                for c in info + "\n":  # no language: code already
                     self._code_char(c)
         elif s == "=":
             pass  # a result with nothing in it
@@ -187,8 +207,7 @@ class ScreenParser:
 
     def _deliver(self, pieces: list[tuple[Literal["bullets", "body"], str]]) -> None:
         for part, text in pieces:
-            if part == "body":
-                self._text_since_mark = True
+            self._text_since_mark = True
             self._emit(part, text)
 
     def _result_char(self, ch: str) -> None:

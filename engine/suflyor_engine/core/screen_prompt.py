@@ -29,6 +29,7 @@ Rules:
 - Only numbers that are in the picture.
 - Do not promise that this way is the right one or that the task is easy: say where you start, not where it ends.
 - Plain sentences only: no lists, headings, bold, code or formulas in signs.
+- If there are several tasks in the picture: for a test with several questions, start with the first question; otherwise take the task <conversation> is about, and if that is not clear, the first one that can be seen whole.
 - If only a part of the task can be seen, start from what is there.
 - If there is no task in the picture, say just that in one sentence.
 {_LANGUAGE}
@@ -47,9 +48,9 @@ what to say out loud: 2 to 6 spoken sentences that carry on from <said>
 @@ general
 
 The parts:
-- The "=" line. A test: the letter or number of the option and its text; if several options are right, all of them. A calculation: the formula or the number, with units. Code: the idea and its complexity.
+- The "=" line. A test: the letter or number of the option and its text; if several options are right, all of them on this same line, each with its letter or number. A calculation: the formula or the number, with units. Code: the idea and its complexity.
 - The steps: each on its own line starting with "- ", at most 12 words or one formula, key words in **bold**. Each step says what is done and what it gives.
-- The code: complete and ready to run, in the programming language of the task, in one block. If the task does not ask for code, leave the whole block out.
+- The code: complete and ready to run, in the programming language of the task, in one block. If the code itself contains ```, open and close the block with four backticks. If the task does not ask for code, leave the whole block out.
 - The line --- is always there, once, before the spoken part.
 - The last line: "@@ " and the numbers of the user's documents you relied on ("@@ 1,3"), or "@@ general" if you did not need them.
 
@@ -58,15 +59,17 @@ How the spoken part sounds:
 - The user has already said <said>. Carry on from its last words as the same person in the same breath: do not greet, do not say again what is given or asked. If it stops in the middle of a sentence, finish that sentence.
 - If <said> set off the wrong way, turn round like a person does: "хотя нет, тут проще так…", "actually, no, there's an easier way…".
 - If there is no <said>, begin with the first step.
+- Say formulas in words, not in signs: "корень из двух же аш", not "√(2gh)".
 - Lead to the answer and say it. For code, say what it does and why, do not read it out line by line.
 - Textbook: "Применяя закон сохранения энергии, получаем выражение для искомой скорости." Spoken: "Вся высота уходит в скорость, масса сокращается. Остаётся корень из двух же аш, это почти десять метров в секунду."
 - Textbook: "The utilisation of a hash table enables a reduction of the time complexity to linear." Spoken: "So instead of checking every pair, I just remember the numbers I've already seen. One pass and we're done."
 
 Rules:
 - Physics: numbers with units, and check that the units of the answer come out right.
+- If there are several tasks in the picture: for a test with several questions, answer all of them, listed shortly in the "=" line ("1 — B, 2 — A, 3 — D"); otherwise solve the task <conversation> is about, and if that is not clear, the first one that can be seen whole.
 - If a part of the task cannot be seen or read, say in the "=" line what is missing, and solve what can be solved. Never make up the missing part.
 - If there is no task in the picture, say so in the "=" line.
-- Formulas in plain text (v² = 2gh), never LaTeX.
+- Formulas in the result and the steps are plain text (v² = 2gh), never LaTeX.
 - Write every part, the result and the steps too, in one language.
 {_LANGUAGE}
 - Never invent facts about the user.

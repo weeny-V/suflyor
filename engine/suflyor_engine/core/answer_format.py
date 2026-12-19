@@ -81,6 +81,16 @@ class AnswerParser:
         """The line "---" has come."""
         return self._separated
 
+    def continue_bullet(self) -> bool:
+        """At the start of a line: what follows goes on with the last bullet, after a
+        space. False, and nothing changes, if the bullets have not begun or are over."""
+        if self._phase != "bullets" or not self._bullets_started or self._line:
+            return False
+        self._kind = "bullet"
+        self._bullet_has_text = True
+        self._ws = " "
+        return True
+
     def feed(self, chunk: str) -> list[Piece]:
         self._out = []
         text = ("\r" if self._cr else "") + chunk

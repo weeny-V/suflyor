@@ -41,7 +41,7 @@ def test_start_has_the_picture_and_no_files():
 
 
 def test_solution_has_the_picture_and_the_same_files_as_a_voice_answer():
-    """The same bytes, so that both can use one cache entry of the provider."""
+    """The same documents in the same order, so "@@ 1" means the same file in both."""
     a = active()
     prompt = build_solve_prompt(a, IMAGE, [utt("Реши задачу")], "Так, смотрим.")
     assert prompt.system == SOLVE_SYSTEM
@@ -122,6 +122,39 @@ def test_solution_rules():
     assert "several options are right" in SOLVE_SYSTEM
     assert "what is missing" in SOLVE_SYSTEM
     assert "<said>" in SOLVE_SYSTEM
+
+
+def lines_with(system: str, words: str) -> str:
+    [line] = [x for x in system.splitlines() if words in x]
+    return line
+
+
+def test_several_right_options_stay_on_one_line():
+    """On separate lines "1) TCP" would lose its number."""
+    rule = lines_with(SOLVE_SYSTEM, "several options are right")
+    assert "this same line" in rule
+    assert "letter or number" in rule
+
+
+def test_code_with_a_fence_in_it_gets_a_longer_fence():
+    assert "four backticks" in lines_with(SOLVE_SYSTEM, "The code:")
+
+
+def test_formulas_are_said_in_words():
+    assert "not in signs" in lines_with(SOLVE_SYSTEM, "Say formulas in words")
+
+
+@BOTH
+def test_which_of_several_tasks_is_taken(system):
+    rule = lines_with(system, "several tasks")
+    assert "a test with several questions" in rule
+    assert "<conversation> is about" in rule
+    assert "the first one that can be seen whole" in rule
+
+
+def test_all_questions_of_a_test_are_answered():
+    assert "1 — B, 2 — A, 3 — D" in lines_with(SOLVE_SYSTEM, "several tasks")
+    assert "start with the first question" in lines_with(START_SYSTEM, "several tasks")
 
 
 def test_the_parser_reads_the_form_that_is_asked_for():
