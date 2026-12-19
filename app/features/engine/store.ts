@@ -338,6 +338,9 @@ function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
         code_text: "",
         bullets: "",
         body: "",
+        check: null,
+        fix_result: "",
+        fix_why: "",
         sources: [],
         state: "writing",
         code: null,
@@ -352,6 +355,14 @@ function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
     case "answer.delta": {
       const field = FIELD[e.part];
       return updateWriting(s, e.id, (a) => ({ [field]: a[field] + e.text, state: "writing" }));
+    }
+    case "answer.check": {
+      const card = s.answers.find((a) => a.id === e.id);
+      if (!card) return s;
+      // a verdict is final: a repeated «checking» does not take it back, nor wake a finished card
+      if (e.state === "checking" && (card.check !== null || !isWriting(card))) return s;
+      const checked: AnswerView = { ...card, check: e.state, fix_result: e.result, fix_why: e.why };
+      return { ...s, answers: s.answers.map((a) => (a === card ? checked : a)) };
     }
     case "answer.slow":
       if (s.answers.some((a) => a.id === e.id && hasText(a))) return s;

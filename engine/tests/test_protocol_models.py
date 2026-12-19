@@ -219,7 +219,7 @@ def test_profiles_state_roundtrip():
 def test_answer_history_and_state_events():
     Event.model_validate_json(
         '{"type":"answer.history","items":[{"id":1,"kind":"speech","question":"q","lang":"en","start":"",'
-        '"result":"","code_text":"","bullets":"- a","body":"b","sources":[{"kind":"file","name":"cv.pdf"},{"kind":"general","name":null}],'
+        '"result":"","code_text":"","bullets":"- a","body":"b","check":null,"fix_result":"","fix_why":"","sources":[{"kind":"file","name":"cv.pdf"},{"kind":"general","name":null}],'
         '"state":"failed","code":"LLM_FAILED"}]}'
     )
     Event.model_validate_json(
@@ -285,7 +285,8 @@ def test_card_of_a_task_on_the_screen():
     Event.model_validate_json('{"type":"answer.failed","id":3,"code":"SCREEN_FAILED"}')
     item = (
         '{"id":3,"kind":"screen","question":"","lang":"other","start":"s","result":"r",'
-        '"code_text":"x = 1","bullets":"","body":"","sources":[],"state":"failed",'
+        '"code_text":"x = 1","bullets":"","body":"","check":"corrected",'
+        '"fix_result":"y","fix_why":"w","sources":[],"state":"failed",'
         '"code":"LLM_NETWORK"}'
     )
     history = Event.model_validate_json(
@@ -293,6 +294,15 @@ def test_card_of_a_task_on_the_screen():
     ).root
     assert isinstance(history, AnswerHistoryEvent)
     assert history.items[0].code_text == "x = 1"
+    assert history.items[0].fix_result == "y"
+
+
+def test_check_of_a_quick_answer():
+    check = {"type": "answer.check", "id": 3, "result": "", "why": ""}
+    for state in ("checking", "confirmed", "corrected", "failed"):
+        Event.model_validate(check | {"state": state})
+    with pytest.raises(pydantic.ValidationError):
+        Event.model_validate(check | {"state": "right"})
 
 
 def test_answer_commands_and_simple_events():

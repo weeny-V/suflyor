@@ -155,6 +155,10 @@
       "description": "`start`, `result` and `code` come only for a task on the screen",
       "enum": ["start", "result", "bullets", "code", "body"]
     },
+    "AnswerCheckState": {
+      "description": "A quick answer to a task on the screen is looked at again: `checking`, then one of the others",
+      "enum": ["checking", "confirmed", "corrected", "failed"]
+    },
     "AnswerLang": { "enum": ["ru", "uk", "en", "other"] },
     "ProfileMode": { "enum": ["all", "only_me"] },
     "OverlaySize": { "enum": ["small", "medium", "large"] },
@@ -221,6 +225,15 @@
         },
         "bullets": { "type": "string" },
         "body": { "type": "string" },
+        "check": {
+          "description": "null: not a quick answer, or not whole yet",
+          "oneOf": [{ "$ref": "#/$defs/AnswerCheckState" }, { "type": "null" }]
+        },
+        "fix_result": {
+          "description": "The right answer and why, as `result` and `why` of answer.check; empty unless corrected",
+          "type": "string"
+        },
+        "fix_why": { "type": "string" },
         "sources": { "type": "array", "items": { "$ref": "#/$defs/AnswerSource" } },
         "state": { "enum": ["writing", "done", "failed"] },
         "code": { "oneOf": [{ "$ref": "#/$defs/ErrorCode" }, { "type": "null" }] }
@@ -235,6 +248,9 @@
         "code_text",
         "bullets",
         "body",
+        "check",
+        "fix_result",
+        "fix_why",
         "sources",
         "state",
         "code"
@@ -560,6 +576,19 @@
       "required": ["type", "id", "part", "text"],
       "additionalProperties": false
     },
+    "AnswerCheckEvent": {
+      "description": "Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are the right answer when it is corrected, else empty",
+      "type": "object",
+      "properties": {
+        "type": { "const": "answer.check" },
+        "id": { "type": "integer" },
+        "state": { "$ref": "#/$defs/AnswerCheckState" },
+        "result": { "type": "string" },
+        "why": { "type": "string" }
+      },
+      "required": ["type", "id", "state", "result", "why"],
+      "additionalProperties": false
+    },
     "AnswerSlowEvent": {
       "type": "object",
       "properties": { "type": { "const": "answer.slow" }, "id": { "type": "integer" } },
@@ -654,6 +683,7 @@
         { "$ref": "#/$defs/SessionStartedEvent" },
         { "$ref": "#/$defs/AnswerStartedEvent" },
         { "$ref": "#/$defs/AnswerDeltaEvent" },
+        { "$ref": "#/$defs/AnswerCheckEvent" },
         { "$ref": "#/$defs/AnswerSlowEvent" },
         { "$ref": "#/$defs/AnswerDoneEvent" },
         { "$ref": "#/$defs/AnswerFailedEvent" },
@@ -683,6 +713,7 @@
           "session.started": "#/$defs/SessionStartedEvent",
           "answer.started": "#/$defs/AnswerStartedEvent",
           "answer.delta": "#/$defs/AnswerDeltaEvent",
+          "answer.check": "#/$defs/AnswerCheckEvent",
           "answer.slow": "#/$defs/AnswerSlowEvent",
           "answer.done": "#/$defs/AnswerDoneEvent",
           "answer.failed": "#/$defs/AnswerFailedEvent",

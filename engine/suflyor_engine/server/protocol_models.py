@@ -197,6 +197,17 @@ class AnswerPart(RootModel[Literal['start', 'result', 'bullets', 'code', 'body']
     ]
 
 
+class AnswerCheckState(
+    RootModel[Literal['checking', 'confirmed', 'corrected', 'failed']]
+):
+    root: Annotated[
+        Literal['checking', 'confirmed', 'corrected', 'failed'],
+        Field(
+            description='A quick answer to a task on the screen is looked at again: `checking`, then one of the others'
+        ),
+    ]
+
+
 class AnswerLang(RootModel[Literal['ru', 'uk', 'en', 'other']]):
     root: Literal['ru', 'uk', 'en', 'other']
 
@@ -274,6 +285,17 @@ class AnswerHistoryItem(BaseModel):
     ]
     bullets: str
     body: str
+    check: Annotated[
+        AnswerCheckState | None,
+        Field(description='null: not a quick answer, or not whole yet'),
+    ]
+    fix_result: Annotated[
+        str,
+        Field(
+            description='The right answer and why, as `result` and `why` of answer.check; empty unless corrected'
+        ),
+    ]
+    fix_why: str
     sources: list[AnswerSource]
     state: Literal['writing', 'done', 'failed']
     code: ErrorCode | None
@@ -575,6 +597,17 @@ class AnswerDeltaEvent(BaseModel):
     text: str
 
 
+class AnswerCheckEvent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer.check']
+    id: int
+    state: AnswerCheckState
+    result: str
+    why: str
+
+
 class AnswerSlowEvent(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -684,6 +717,7 @@ class Event(
         | SessionStartedEvent
         | AnswerStartedEvent
         | AnswerDeltaEvent
+        | AnswerCheckEvent
         | AnswerSlowEvent
         | AnswerDoneEvent
         | AnswerFailedEvent
@@ -712,6 +746,7 @@ class Event(
         | SessionStartedEvent
         | AnswerStartedEvent
         | AnswerDeltaEvent
+        | AnswerCheckEvent
         | AnswerSlowEvent
         | AnswerDoneEvent
         | AnswerFailedEvent

@@ -99,6 +99,9 @@ async def test_picture_to_card_without_listening(server, ready, caplog):
                 "lang": "other",
                 **parts,
                 "code_text": code,
+                "check": None,
+                "fix_result": "",
+                "fix_why": "",
                 "sources": sources,
                 "state": "done",
                 "code": None,
@@ -107,6 +110,31 @@ async def test_picture_to_card_without_listening(server, ready, caplog):
     assert ready.grabber.rects == [ScreenRect(**RECT)]
     for text in (KEY, START, "energy", "ten", "PICTURE"):
         assert text not in caplog.text
+
+
+async def test_quick_answer_is_checked_and_corrected(server, ready):
+    ready.llm.answers = [
+        list[AnswerStep](["= C. is cooking\n---\nBecause of now."]),
+        list[AnswerStep](["= B. cooks\n---\nIt is every morning."]),
+    ]
+    async with await open_client(server) as c:
+        await snapshot(c)
+        await c.send(SOLVE)
+        first, *_, checking, corrected, last = await card_events(c)
+        id = first["id"]
+        about = {"type": "answer.check", "id": id}
+        assert checking == about | {"state": "checking", "result": "", "why": ""}
+        assert corrected == about | {
+            "state": "corrected",
+            "result": "B. cooks",
+            "why": "It is every morning.",
+        }
+        assert last == {"type": "answer.done", "id": id, "sources": []}
+        async with await open_client(server) as late:
+            [item] = (await next_event(late, "answer.history"))["items"]
+    assert (item["result"], item["body"]) == ("C. is cooking", "Because of now.")
+    assert (item["check"], item["state"]) == ("corrected", "done")
+    assert (item["fix_result"], item["fix_why"]) == ("B. cooks", "It is every morning.")
 
 
 async def test_failed_picture_is_told_on_the_card(server, ready):

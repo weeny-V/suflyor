@@ -16,9 +16,11 @@ Cards. `_cards` are the shown runs, the newest last. A card is written to its en
 whatever is said next; only a card that replaces it, `start` and `aclose` cancel it.
 
 Tasks on the screen. `solve_screen` puts a `ScreenRun` among the cards; at most one of
-them is being written: a new one replaces it, finished ones stay. They have nothing to
-do with phrases: no question continues such a card, and `answer_last` does not see it.
-But every answer is told about `_solved`, the last solved one, while it is fresh.
+them is still without an answer: a new one replaces it, the others stay. A quick answer
+that is being checked is an answer already: its check goes on next to the new task, so
+several may run at once. These cards have nothing to do with phrases: no question
+continues such a card, and `answer_last` does not see it. But every answer is told about
+`_solved`, the newest solved one, while it is fresh.
 A picture goes with the conversation; while off, only if that is fresh (`_talk`).
 
 Modes. off <-> listening, then closed. Phrases are judged only while listening;
@@ -274,7 +276,9 @@ class AnswerService:
             (
                 card
                 for card in self._cards
-                if isinstance(card, ScreenRun) and card.phase == "writing"
+                if isinstance(card, ScreenRun)
+                and card.phase == "writing"
+                and not card.answered
             ),
             None,
         )
@@ -509,7 +513,8 @@ class AnswerService:
         error = await run.solve(
             self._llm, self._grabber, self._access.get_key, context, new_block
         )
-        if run.phase == "done":
+        # the check of an older task may end after a newer one is solved
+        if run.phase == "done" and (self._solved is None or run.id > self._solved.id):
             self._solved = run
         if error is not None:
             if error.kind != "bad_model":

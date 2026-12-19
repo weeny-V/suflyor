@@ -97,6 +97,9 @@ class Sink:
     def delta(self, id, part, text) -> None:
         self._add("delta", id, part, text)
 
+    def check(self, id, state, result, why) -> None:
+        self._add("check", id, state, result, why)
+
     def slow(self, id) -> None:
         self._add("slow", id)
 

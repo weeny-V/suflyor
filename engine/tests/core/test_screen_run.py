@@ -13,8 +13,10 @@ from suflyor_engine.adapters.llm.fake import AnswerStep, FakeLlm
 from suflyor_engine.adapters.screen.fake import FakeGrabber
 from suflyor_engine.core.llm_types import LlmError, LlmUsage, Prompt
 from suflyor_engine.core.profile import ActiveProfile
-from suflyor_engine.core.screen_prompt import START_SYSTEM
+from suflyor_engine.core.screen_prompt import CHECK_SYSTEM, START_SYSTEM
 from suflyor_engine.core.screen_run import (
+    ASKED_ABOUT_S,
+    CHECK_LIMIT_S,
     REPEAT_WITHIN_S,
     START_LIMIT_S,
     ScreenRun,
@@ -27,6 +29,8 @@ START = "Так, тело падает. Начну с энергии."
 SOLUTION = (
     "= 10 м/с\n- **энергия**\n```python\nv = 10\n```\n---\nЗначит, десять.\n@@ general"
 )
+QUICK = "= C. is cooking\n---\nБо є слово now."
+FIX = "= B. cooks\n---\nБо це щоранку."
 SAID = (Utterance("them", 1, "Решите задачу", "ru", 0, 900),)
 
 
@@ -352,6 +356,261 @@ async def test_new_block_stops_what_is_not_sent_yet(at: int) -> None:
     assert len(card.sink.of("failed")) == 1
 
 
+# --- a quick answer ---------------------------------------------------------
+
+
+def verdicts(card: Card) -> list[tuple[Any, ...]]:
+    return [e[1:] for e in card.sink.of("check")]
+
+
+async def test_quick_answer_is_shown_at_once_and_checked() -> None:
+    card = Card([QUICK], ["+"], active=profile("cv.pdf"))
+    assert await card.finish() is None
+    assert card.sink.events == [
+        ("screen_started", 7, None),
+        ("delta", 7, "result", "C. is cooking"),
+        ("delta", 7, "body", "Бо є слово now."),
+        ("check", 7, "checking", "", ""),
+        ("check", 7, "confirmed", "", ""),
+        ("done", 7, ()),
+    ]
+    look, check = card.llm.calls
+    assert [look.thorough, check.thorough] == [False, True]
+    assert [look.model, check.model] == [OPUS, OPUS]
+    prompt = card.prompt(1)
+    assert prompt.system == CHECK_SYSTEM
+    assert prompt.images == (IMAGE,) and prompt.stable != ()
+    assert lines_of("conversation", prompt.volatile) == ["them: Решите задачу"]
+    assert lines_of("answer", prompt.volatile) == ["C. is cooking", "Бо є слово now."]
+
+
+async def test_quick_answer_comes_in_pieces_and_is_whole_only_at_its_end() -> None:
+    card = Card([" \n", "=", " C", 1.0, ". is\n---\nБо", 1.0, " now"], ["+"])
+    card.begin()
+    await settle()
+    assert (card.text("result"), card.text("start")) == ("C", "")
+    await card.clock.advance(1)
+    assert (card.text("result"), card.text("body")) == ("C. is", "Бо")
+    assert not card.run.answered and card.run.record().check is None
+    await card.clock.advance(1)
+    assert card.run.answered
+    assert card.last_event[0] == "done"
+
+
+async def test_answers_to_several_questions() -> None:
+    card = Card(["= 1 — B\n= 2 — A"], ["= 1 — B\n= 2 — D\n---\nТам минуле."])
+    await card.finish()
+    assert card.text("result") == "1 — B\n2 — A"
+    assert lines_of("answer", card.prompt(1).volatile) == ["1 — B", "2 — A"]
+    assert verdicts(card)[-1] == ("corrected", "1 — B\n2 — D", "Там минуле.")
+
+
+async def test_correction_stands_next_to_the_quick_answer() -> None:
+    card = Card([QUICK], [5.0, FIX])
+    work = card.begin()
+    await settle()
+    r = card.run.record()
+    assert (r.state, r.check, r.fix_result, r.fix_why) == (
+        "writing",
+        "checking",
+        "",
+        "",
+    )
+    assert card.run.asked_about() is None
+    await card.clock.advance(5)
+    assert work.done() and card.error is None
+    assert verdicts(card) == [
+        ("checking", "", ""),
+        ("corrected", "B. cooks", "Бо це щоранку."),
+    ]
+    r = card.run.record()
+    assert (r.state, r.code, r.check) == ("done", None, "corrected")
+    assert (r.result, r.body) == ("C. is cooking", "Бо є слово now.")
+    assert (r.fix_result, r.fix_why) == ("B. cooks", "Бо це щоранку.")
+    assert card.run.asked_about() == "answer: B. cooks\nsaid:\nБо це щоранку."
+    await card.clock.advance(ASKED_ABOUT_S)
+    assert card.run.asked_about() is None
+
+
+async def test_confirmed_answer_is_what_is_asked_about() -> None:
+    card = Card([QUICK], ["+"])
+    await card.finish()
+    assert card.run.asked_about() == "answer: C. is cooking\nsaid:\nБо є слово now."
+
+
+@pytest.mark.parametrize(
+    ("quick", "fix", "state"),
+    [
+        ("C. is cooking", "**c)** Is Cooking.", "confirmed"),
+        ("1 — B\n= 2 — A", "1 - B\n= 2: A", "confirmed"),
+        ("2,5", "2,5.", "confirmed"),
+        ("B. cooks", "C. cooks", "corrected"),
+        ("5", "-5", "corrected"),
+        ("25", "2.5", "corrected"),
+        ("x > 3", "x < 3", "corrected"),
+        ("x - 5", "x + 5", "corrected"),
+    ],
+)
+async def test_the_same_answer_written_otherwise_is_no_correction(
+    quick: str, fix: str, state: str
+) -> None:
+    card = Card([f"= {quick}\n---\nТак."], [f"= {fix}\n---\nОсь так."])
+    await card.finish()
+    assert verdicts(card)[-1][0] == state
+    assert card.run.record().check == state
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        ["\n+ \n"],
+        ["+", " правильно"],
+        [LlmUsage(1, 0, 0, 1), " ", "+"],
+    ],
+)
+async def test_confirming_replies(reply: list[AnswerStep]) -> None:
+    card = Card([QUICK], reply)
+    await card.finish()
+    assert verdicts(card)[-1] == ("confirmed", "", "")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        [],
+        ["Усе правильно"],
+        ["=\n---\nБо так."],
+        ["=", LlmError("network")],
+        ["+", LlmError("network")],
+        [LlmError("refused")],
+        [RuntimeError("boom")],
+        [asyncio.Event()],
+        ["= B", asyncio.Event()],
+        [REPEAT_WITHIN_S, LlmError("network")],
+    ],
+)
+async def test_failed_check_leaves_the_answer(reply: list[AnswerStep]) -> None:
+    card = Card([QUICK], reply)
+    await card.finish(CHECK_LIMIT_S)
+    assert len(card.llm.calls) == 2
+    assert card.llm.calls[1].state != "running"
+    assert verdicts(card) == [("checking", "", ""), ("failed", "", "")]
+    assert card.last_event == ("done", 7, ())
+    r = card.run.record()
+    assert (r.state, r.code, r.check, r.fix_result) == ("done", None, "failed", "")
+    assert card.run.asked_about() is not None
+    assert CHECK_LIMIT_S == 60
+
+
+async def test_check_is_repeated_once_if_nothing_has_come() -> None:
+    card = Card([QUICK], [LlmError("network")], ["+"], ["+"])
+    assert await card.finish(1) is None
+    assert len(card.llm.calls) == 3
+    assert verdicts(card) == [("checking", "", ""), ("confirmed", "", "")]
+
+
+async def test_limit_of_the_check_counts_the_repeat_too() -> None:
+    card = Card([QUICK], [10.0, LlmError("network")], [asyncio.Event()])
+    work = card.begin()
+    await card.clock.advance(CHECK_LIMIT_S - 0.01)
+    assert len(card.llm.calls) == 3 and not work.done()
+    await card.clock.advance(0.01)
+    assert work.done() and verdicts(card)[-1][0] == "failed"
+
+
+@pytest.mark.parametrize("kind", ["no_balance", "bad_key"])
+async def test_error_of_the_check_is_told_to_the_service(kind: Any) -> None:
+    card = Card([QUICK], [LlmError(kind)])
+    error = await card.finish()
+    assert error is not None and error.kind == kind
+    assert card.last_event == ("done", 7, ())
+
+
+async def test_block_before_the_check() -> None:
+    card = Card([QUICK, 1.0], ["+"])
+    card.begin()
+    await settle()
+    card.block = "LLM_NO_BALANCE"
+    await card.clock.advance(1)
+    assert len(card.llm.calls) == 1
+    assert verdicts(card)[-1][0] == "failed"
+    assert card.last_event == ("done", 7, ())
+
+
+async def test_key_removed_before_the_check() -> None:
+    card = Card([QUICK], ["+"])
+    keys = [KEY]
+
+    async def read() -> str:
+        if not keys:
+            raise LlmError("no_key")
+        return keys.pop()
+
+    card.get_key = read
+    error = await card.finish()
+    assert error is not None and error.kind == "no_key"
+    assert verdicts(card)[-1][0] == "failed"
+    assert card.last_event == ("done", 7, ())
+
+
+@pytest.mark.parametrize("error", [LlmError("network"), RuntimeError("boom")])
+async def test_quick_answer_cut_in_the_middle_fails(error: Exception) -> None:
+    card = Card(["= C. is cooking\n---\nБо", error], [SOLUTION])
+    assert await card.finish(5) is not None
+    assert len(card.llm.calls) == 1
+    assert card.last_event[0] == "failed"
+    assert not card.run.answered
+    r = card.run.record()
+    assert (r.result, r.body, r.check) == ("C. is cooking", "Бо", None)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [["=\n---\n"], ["= ", LlmError("network")], ["="], ["=\n@@ general"]],
+)
+async def test_quick_answer_without_text_is_an_empty_start(
+    script: list[AnswerStep],
+) -> None:
+    card = Card(script, [SOLUTION])
+    assert await card.finish() is None
+    assert [c.thorough for c in card.llm.calls] == [False, True]
+    assert card.said() == []
+    assert card.text("result") == "10 м/с"
+    assert verdicts(card) == []
+    assert card.last_event[0] == "done"
+
+
+async def test_quick_answer_is_not_cut_by_the_limit_of_the_start() -> None:
+    card = Card([START_LIMIT_S - 1, "=", 5.0, " C\n---\nБо так."], ["+"])
+    await card.finish(START_LIMIT_S + 4)
+    assert card.text("result") == "C"
+    assert card.last_event == ("done", 7, ())
+
+
+@pytest.mark.parametrize(
+    "script",
+    [["?"], [" \n", "?", "\n"], ["?", LlmError("network")]],
+)
+async def test_pass_shows_nothing_and_the_solution_follows(
+    script: list[AnswerStep],
+) -> None:
+    card = Card(script, [SOLUTION])
+    assert await card.finish() is None
+    assert card.sink.events[1] == ("delta", 7, "result", "10 м/с")
+    assert card.text("start") == "" and card.said() == []
+    assert verdicts(card) == []
+    r = card.run.record()
+    assert (r.start, r.state, r.check) == ("", "done", None)
+
+
+@pytest.mark.parametrize("script", [["? Тут"], ["?", " Тут"]])
+async def test_nobody_waits_for_what_follows_a_pass(script: list[AnswerStep]) -> None:
+    card = Card([*script, asyncio.Event()], [SOLUTION])
+    await card.finish()
+    assert card.llm.calls[0].state == "cancelled"
+    assert card.text("start") == "" and card.last_event[0] == "done"
+
+
 # --- the picture ------------------------------------------------------------
 
 
@@ -373,7 +632,8 @@ async def test_no_picture_no_request(
 
 
 @pytest.mark.parametrize(
-    "stage", ["not begun", "picture", "start", "solution", "pause"]
+    "stage",
+    ["not begun", "picture", "start", "solution", "pause", "quick", "check", "repeat"],
 )
 async def test_cancel_at_any_stage_closes_the_request(
     stage: str, caplog: pytest.LogCaptureFixture
@@ -387,6 +647,9 @@ async def test_cancel_at_any_stage_closes_the_request(
         "start": [["Так", hang, START]],
         "solution": [[START], ["= 1\n", hang, SOLUTION]],
         "pause": [[START], [LlmError("network")], [SOLUTION]],
+        "quick": [["= C", hang, "\n---\nБо"], ["+"]],
+        "check": [[QUICK], ["+", hang]],
+        "repeat": [[QUICK], [LlmError("network")], ["+"]],
     }
     card = Card(*scripts.get(stage, []), grabber=grabber)
     work = card.begin()
@@ -427,9 +690,12 @@ async def test_log_line(caplog: pytest.LogCaptureFixture) -> None:
         "id": "7",
         "rect": "800x600",
         "bytes": "7",
+        "kind": "start",
+        "check": "-",
         "grab_ms": "250",
         "start_ms": "1250",
         "first_ms": "5250",
+        "check_ms": "-",
         "total_ms": "7250",
         "model": OPUS.id,
         "in": "10+11",
@@ -438,6 +704,36 @@ async def test_log_line(caplog: pytest.LogCaptureFixture) -> None:
         "out": "30+14",
         "outcome": "done",
     }
+
+
+async def test_log_line_of_a_quick_answer(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    card = Card(
+        [1.0, QUICK, LlmUsage(10, 0, 20, 30)], [4.0, "+", LlmUsage(11, 12, 13, 14)]
+    )
+    await card.finish(5)
+    [line] = screen_lines(caplog)
+    assert (line["kind"], line["check"], line["outcome"]) == (
+        "quick",
+        "confirmed",
+        "done",
+    )
+    assert (line["start_ms"], line["first_ms"]) == ("-", "1000")
+    assert (line["check_ms"], line["total_ms"]) == ("5000", "5000")
+    assert (line["in"], line["out"]) == ("10+11", "30+14")
+
+
+@pytest.mark.parametrize(
+    ("script", "kind"),
+    [(["?"], "pass"), ([LlmError("network")], "none"), (["="], "none")],
+)
+async def test_log_tells_what_the_quick_look_was(
+    caplog: pytest.LogCaptureFixture, script: list[AnswerStep], kind: str
+) -> None:
+    caplog.set_level(logging.INFO)
+    await Card(script, [SOLUTION]).finish()
+    [line] = screen_lines(caplog)
+    assert (line["kind"], line["check"], line["check_ms"]) == (kind, "-", "-")
 
 
 async def test_log_of_a_failure_has_dashes_for_what_never_came(
@@ -455,15 +751,21 @@ async def test_no_texts_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     secret = "СЕКРЕТ"
     active = profile(f"{secret}.pdf", note=secret)
-    for solution in (
-        [f"= {secret}\n---\n{secret}"],
-        [f"= {secret}", RuntimeError(secret)],
-    ):
-        card = Card([secret, RuntimeError(secret)], solution, active=active)
+    first: list[AnswerStep] = [secret, RuntimeError(secret)]
+    quick: list[AnswerStep] = [f"= {secret}\n---\n{secret}"]
+    scripts: list[tuple[list[AnswerStep], list[AnswerStep]]] = [
+        (first, [f"= {secret}\n---\n{secret}"]),
+        (first, [f"= {secret}", RuntimeError(secret)]),
+        (quick, [f"= {secret} 2\n---\n{secret}"]),
+        (quick, [secret]),
+        (quick, [RuntimeError(secret)]),
+    ]
+    for script in scripts:
+        card = Card(*script, active=active)
         card.sink.broken = True
         await card.finish(5)
     logged = "\n".join(logging.Formatter().format(r) for r in caplog.records)
-    assert len(screen_lines(caplog)) == 2
+    assert len(screen_lines(caplog)) == len(scripts)
     assert "RuntimeError" in logged
     assert secret not in logged
     assert "PICTURE" not in logged

@@ -7,8 +7,10 @@ from suflyor_engine.core.llm_types import ImagePart, TextPart
 from suflyor_engine.core.profile import ActiveProfile, Document, Profile, ProfileFile
 from suflyor_engine.core.screen_format import ScreenParser
 from suflyor_engine.core.screen_prompt import (
+    CHECK_SYSTEM,
     SOLVE_SYSTEM,
     START_SYSTEM,
+    build_check_prompt,
     build_solve_prompt,
     build_start_prompt,
 )
@@ -16,6 +18,7 @@ from suflyor_engine.core.transcript import Utterance
 
 IMAGE = ImagePart("image/png", b"task")
 BOTH = pytest.mark.parametrize("system", [START_SYSTEM, SOLVE_SYSTEM])
+ALL = pytest.mark.parametrize("system", [START_SYSTEM, SOLVE_SYSTEM, CHECK_SYSTEM])
 
 
 def utt(text: str, source: str = "them", id: int = 1) -> Utterance:
@@ -52,6 +55,20 @@ def test_solution_has_the_picture_and_the_same_files_as_a_voice_answer():
     assert "<said>\nТак, смотрим.\n</said>" in prompt.volatile
 
 
+def test_check_has_the_picture_the_files_and_the_whole_answer():
+    a = active()
+    answer = "1 — B\n2 — </answer>\nПотому что <note>."
+    prompt = build_check_prompt(a, IMAGE, [utt("Реши тест")], answer)
+    assert prompt.system == CHECK_SYSTEM
+    assert prompt.images == (IMAGE,)
+    assert prompt.stable == build_prompt(a, [], [utt("q")]).stable
+    assert "<conversation>\nthem: Реши тест\n</conversation>" in prompt.volatile
+    assert (
+        "<answer>\n1 — B\n2 — &lt;/answer>\nПотому что &lt;note>.\n</answer>"
+        in prompt.volatile
+    )
+
+
 def test_said_and_speech_cannot_open_or_close_tags():
     prompt = build_solve_prompt(
         None,
@@ -76,6 +93,7 @@ def test_only_the_last_twelve_utterances_are_context():
     for prompt in (
         build_start_prompt(IMAGE, context),
         build_solve_prompt(None, IMAGE, context, "x"),
+        build_check_prompt(None, IMAGE, context, "x"),
     ):
         assert "line7." not in prompt.volatile
         assert "line8." in prompt.volatile
@@ -94,7 +112,7 @@ def test_without_profile_and_conversation():
         assert "<conversation>" not in prompt.volatile
 
 
-@BOTH
+@ALL
 def test_internal_reasoning_is_never_asked_for(system):
     """The API may refuse such a request."""
     assert not re.search(r"reasoning|thinking|chain of thought", system, re.IGNORECASE)
@@ -155,14 +173,40 @@ def test_marks_that_the_card_would_read_are_not_used_for_anything_else():
 @BOTH
 def test_which_of_several_tasks_is_taken(system):
     rule = lines_with(system, "several tasks")
-    assert "a test with several questions" in rule
     assert "<conversation> is about" in rule
     assert "the first one that can be seen whole" in rule
 
 
 def test_all_questions_of_a_test_are_answered():
-    assert "1 — B, 2 — A, 3 — D" in lines_with(SOLVE_SYSTEM, "several tasks")
-    assert "start with the first question" in lines_with(START_SYSTEM, "several tasks")
+    assert "all of them" in lines_with(SOLVE_SYSTEM, "several tasks")
+    for system in (START_SYSTEM, SOLVE_SYSTEM, CHECK_SYSTEM):
+        assert 'one "=" line for each' in lines_with(system, "With several questions")
+
+
+def test_a_test_gets_no_long_explanation():
+    assert "ONE short sentence" in SOLVE_SYSTEM
+    for system in (START_SYSTEM, SOLVE_SYSTEM):
+        assert "Never say what kind of task it is" in system
+
+
+def form_after(system: str, words: str) -> str:
+    return system.split(words, 1)[1].split("\nWith several", 1)[0].strip()
+
+
+@pytest.mark.parametrize(
+    ("system", "words"),
+    [(START_SYSTEM, "at a glance. Reply exactly:"), (CHECK_SYSTEM, "reply exactly:")],
+)
+def test_the_parser_reads_a_short_answer(system, words):
+    parser = ScreenParser()
+    pieces = parser.feed(form_after(system, words)) + parser.finish()[0]
+    assert [part for part, _ in pieces] == ["result", "body"]
+
+
+def test_the_ways_to_reply_are_told_apart_by_the_first_character():
+    assert "\n?\n" in START_SYSTEM
+    assert 'never start with "=" or "?"' in START_SYSTEM
+    assert "\n+\n" in CHECK_SYSTEM
 
 
 def test_the_parser_reads_the_form_that_is_asked_for():

@@ -13,6 +13,18 @@
 .screen-part .spoken {
   margin-top: 2px;
 }
+/* a part without a heading, under the steps or the code */
+.screen-part > .spoken:first-child {
+  margin-top: 8px;
+}
+/* a quick answer that turned out wrong: still there, so that nothing jumps */
+del.screen-answer {
+  display: block;
+  color: var(--soft);
+}
+del.screen-answer :is(.screen-result, .screen-steps, strong) {
+  color: inherit;
+}
 /* the result is looked for first: larger than the rest */
 .screen-result {
   margin-top: 2px;

@@ -16,7 +16,7 @@ from typing import Any, Literal
 
 from suflyor_engine.adapters.storage.settings import Settings
 from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
-from suflyor_engine.core.answer_run import AnswerSource, CardPart
+from suflyor_engine.core.answer_run import AnswerSource, CardPart, CheckState
 from suflyor_engine.core.answer_service import AnswerConfig, AnswerService, AnswerSink
 from suflyor_engine.core.llm_types import (
     DEFAULT_MODELS,
@@ -31,6 +31,7 @@ from suflyor_engine.core.screen_types import ScreenGrabber, ScreenRect
 from suflyor_engine.core.stt_types import KeyStore
 from suflyor_engine.server.events import Send
 from suflyor_engine.server.protocol_models import (
+    AnswerCheckEvent,
     AnswerDeltaEvent,
     AnswerDoneEvent,
     AnswerFailedEvent,
@@ -109,6 +110,19 @@ class AnswerRelay(AnswerSink):
         self._broadcast(
             AnswerDeltaEvent.model_validate(
                 {"type": "answer.delta", "id": id, "part": part, "text": text}
+            )
+        )
+
+    def check(self, id: int, state: CheckState, result: str, why: str) -> None:
+        self._broadcast(
+            AnswerCheckEvent.model_validate(
+                {
+                    "type": "answer.check",
+                    "id": id,
+                    "state": state,
+                    "result": result,
+                    "why": why,
+                }
             )
         )
 
@@ -192,6 +206,9 @@ class AnswersController:
                 "code_text": r.code_text,
                 "bullets": r.bullets,
                 "body": r.body,
+                "check": r.check,
+                "fix_result": r.fix_result,
+                "fix_why": r.fix_why,
                 "sources": _sources(r.sources),
                 "state": r.state,
                 "code": r.code,

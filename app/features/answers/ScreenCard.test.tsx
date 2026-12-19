@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import type { AnswerHistoryItem, AnswerPart, ErrorCode, Event } from "../../lib/ws/protocol";
+import type { AnswerCheckState, AnswerHistoryItem, AnswerPart, ErrorCode, Event } from "../../lib/ws/protocol";
 import { errorText } from "../../ui/strings";
 import { initialView, useEngine } from "../engine/store";
 import { AnswerList } from "./AnswerList";
@@ -197,6 +197,96 @@ describe("a task on the screen: the look shared with the voice answers", () => {
   });
 });
 
+const check = (id: number, state: AnswerCheckState, result = "", why = ""): Event => ({
+  type: "answer.check",
+  id,
+  state,
+  result,
+  why,
+});
+const done = (id: number): Event => ({ type: "answer.done", id, sources: [] });
+
+describe("a task on the screen: an answer without a start", () => {
+  const headings = () => screen.queryAllByRole("heading").map((h) => h.textContent);
+  const quick = (id = 1) => [
+    started(id),
+    part(id, "result", "C. is cooking"),
+    part(id, "body", "Тут є слово now. Отже, зараз."),
+  ];
+
+  test("no headings: the result and why, a sentence to a line", () => {
+    render(<AnswerList />);
+    apply(...quick());
+    expect(headings()).toEqual([]);
+    expect([...document.querySelectorAll("p")].map((x) => x.textContent)).toEqual([
+      "C. is cooking",
+      "Тут є слово now.",
+      "Отже, зараз.",
+    ]);
+  });
+
+  test("the steps and the code of a test stand between them, as in any solution", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "body", "Бо так."), part(1, "bullets", "Шаг"), part(1, "result", "C"));
+    expect(headings()).toEqual([]);
+    expect(before(screen.getByText("C"), screen.getByRole("listitem"))).toBe(true);
+    expect(before(screen.getByRole("listitem"), screen.getByText("Бо так."))).toBe(true);
+  });
+
+  test("the check has a line below the answer, the card is being written until it ends", () => {
+    render(<AnswerList />);
+    apply(...quick());
+    expect(screen.queryByText(/Перепровер/)).toBeNull();
+    apply(check(1, "checking"));
+    expect(before(screen.getByText("Отже, зараз."), screen.getByText("Перепроверяю…"))).toBe(true);
+    expect(header().closest("article")?.classList.contains("writing")).toBe(true);
+    const answer = screen.getByText("C. is cooking");
+    apply(check(1, "confirmed"), done(1));
+    expect(screen.queryByText("Перепроверяю…")).toBeNull();
+    expect(screen.getByText("Перепроверено")).toBeTruthy();
+    expect(screen.getByText("C. is cooking")).toBe(answer);
+    expect(header().closest("article")?.classList.contains("writing")).toBe(false);
+  });
+
+  test("an answer being checked is whole: a star at its end is a star", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "SELECT *"));
+    expect(screen.queryByText("SELECT *")).toBeNull();
+    apply(check(1, "checking"));
+    expect(screen.getByText("SELECT *")).toBeTruthy();
+  });
+
+  test("a check that failed says so and leaves the answer", () => {
+    render(<AnswerList />);
+    apply(...quick(), check(1, "checking"), check(1, "failed"), done(1));
+    expect(screen.getByText("Перепроверить не вышло")).toBeTruthy();
+    expect(screen.getByText("C. is cooking").closest("del, s")).toBeNull();
+  });
+
+  test("a wrong answer is struck through in its place, the right one is below", () => {
+    render(<AnswerList />);
+    apply(...quick(), check(1, "checking"), check(1, "corrected", "B. cooks\n2 — A", "Це щоранку."), done(1));
+    for (const text of ["C. is cooking", "Отже, зараз."]) {
+      expect(screen.getByText(text).closest("del"), text).not.toBeNull();
+    }
+    expect(screen.getByRole("deletion")).toBeTruthy();
+    expect(headings()).toEqual(["Поправка"]);
+    const order = ["Отже, зараз.", "Поправка", "B. cooks", "2 — A", "Це щоранку."].map((x) => screen.getByText(x));
+    order.slice(1).forEach((node, i) => expect(before(order[i]!, node), `${i}`).toBe(true));
+    for (const node of order.slice(1)) expect(node.closest("del")).toBeNull();
+    expect(screen.queryByText(/Перепровер/)).toBeNull();
+  });
+
+  test("the folded title tells the right answer", () => {
+    render(<AnswerList />);
+    apply(...quick(), check(1, "checking"));
+    fireEvent.click(header());
+    expect(header().textContent).toBe("Задача с экрана — C. is cooking");
+    apply(check(1, "corrected", "**B.** cooks", "Це щоранку."));
+    expect(header().textContent).toBe("Задача с экрана — B. cooks");
+  });
+});
+
 describe("a task on the screen: waiting", () => {
   test("«Разбираюсь с задачей…» until the start, then «Решаю задачу…» below the start", () => {
     render(<AnswerList />);
@@ -304,6 +394,9 @@ describe("a task on the screen: from the history", () => {
     start: "Начну",
     result: "7",
     code_text: "print(7)",
+    check: null,
+    fix_result: "",
+    fix_why: "",
     bullets: "Шаг **один**",
     body: "Итого семь",
     sources: [],
@@ -318,6 +411,14 @@ describe("a task on the screen: from the history", () => {
     for (const text of ["Начну", "7", "Итого семь"]) expect(screen.getByText(text)).toBeTruthy();
     expect(document.querySelector("pre")?.textContent).toBe("print(7)");
     expect(header().getAttribute("aria-expanded")).toBe("true");
+  });
+
+  test("a corrected answer is restored with its correction", () => {
+    render(<AnswerList />);
+    const fixed = { start: "", bullets: "", code_text: "", check: "corrected", fix_result: "8", fix_why: "Бо так." };
+    apply({ type: "answer.history", items: [item(fixed as Partial<AnswerHistoryItem>)] });
+    expect(screen.getByText("7").closest("del")).not.toBeNull();
+    expect(before(screen.getByText("7"), screen.getByText("8"))).toBe(true);
   });
 
   test("a card cut off by an error is restored with its error", () => {

@@ -41,6 +41,7 @@ export type Event =
   | SessionStartedEvent
   | AnswerStartedEvent
   | AnswerDeltaEvent
+  | AnswerCheckEvent
   | AnswerSlowEvent
   | AnswerDoneEvent
   | AnswerFailedEvent
@@ -89,6 +90,10 @@ export type AnswerLang = "ru" | "uk" | "en" | "other";
  * `start`, `result` and `code` come only for a task on the screen
  */
 export type AnswerPart = "start" | "result" | "bullets" | "code" | "body";
+/**
+ * A quick answer to a task on the screen is looked at again: `checking`, then one of the others
+ */
+export type AnswerCheckState = "checking" | "confirmed" | "corrected" | "failed";
 export type SkipReason = "not_question" | "other_person" | "check_failed";
 
 export interface ProtocolRoot {
@@ -320,6 +325,16 @@ export interface AnswerDeltaEvent {
   part: AnswerPart;
   text: string;
 }
+/**
+ * Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are the right answer when it is corrected, else empty
+ */
+export interface AnswerCheckEvent {
+  type: "answer.check";
+  id: number;
+  state: AnswerCheckState;
+  result: string;
+  why: string;
+}
 export interface AnswerSlowEvent {
   type: "answer.slow";
   id: number;
@@ -355,6 +370,15 @@ export interface AnswerHistoryItem {
   code_text: string;
   bullets: string;
   body: string;
+  /**
+   * null: not a quick answer, or not whole yet
+   */
+  check: AnswerCheckState | null;
+  /**
+   * The right answer and why, as `result` and `why` of answer.check; empty unless corrected
+   */
+  fix_result: string;
+  fix_why: string;
   sources: AnswerSource[];
   state: "writing" | "done" | "failed";
   code: ErrorCode | null;

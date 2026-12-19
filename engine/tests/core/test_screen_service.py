@@ -45,12 +45,18 @@ from suflyor_engine.core.answer_service import (
     AnswerService,
 )
 from suflyor_engine.core.llm_types import ImagePart, LlmError
-from suflyor_engine.core.screen_run import ASKED_ABOUT_S, START_LIMIT_S
+from suflyor_engine.core.screen_prompt import CHECK_SYSTEM
+from suflyor_engine.core.screen_run import (
+    ASKED_ABOUT_S,
+    CHECK_LIMIT_S,
+    START_LIMIT_S,
+)
 from suflyor_engine.core.screen_types import ScreenError, ScreenRect
 
 RECT = ScreenRect(0, 0, 800, 600)
 START = "Начну с энергии."
 SOLUTION = "= 10\n---\nЗначит, десять.\n@@ general"
+QUICK = "= C. is cooking\n---\nБо є слово now."
 
 
 def warm_ups(rig: Rig) -> int:
@@ -202,6 +208,64 @@ async def test_only_the_last_cards_are_kept(make: MakeRig) -> None:
         rig.svc.solve_screen(RECT)
         await settle()
     assert [r.id for r in rig.svc.history] == list(range(4, HISTORY_SIZE + 4))
+
+
+async def test_new_picture_lets_a_check_go_on(make: MakeRig) -> None:
+    rig = make(
+        [[QUICK], [5.0, "+"], [QUICK], [2.0, "= B\n---\nТак."], [START], [SOLUTION]]
+    )
+    for _ in range(3):
+        await solve(rig)
+        await settle()
+    assert rig.sink.of("screen_started") == [(1, None), (2, None), (3, None)]
+    assert [r.state for r in rig.svc.history] == ["writing", "writing", "done"]
+    await rig.clock.advance(5)
+    assert [(r.id, r.check) for r in rig.svc.history] == [
+        (1, "confirmed"),
+        (2, "corrected"),
+        (3, None),
+    ]
+    assert [r.state for r in rig.svc.history] == ["done"] * 3
+
+
+async def test_new_picture_replaces_the_unfinished_task_next_to_a_check(
+    make: MakeRig,
+) -> None:
+    hang = asyncio.Event()
+    rig = make([[QUICK], [hang, "+"], [START], ["= 1\n", hang], ["= C", hang], [QUICK]])
+    for _ in range(4):
+        await solve(rig)
+        await settle()
+    # a quick answer that is not whole yet is not an answer
+    assert rig.sink.of("screen_started") == [(1, None), (2, None), (3, 2), (4, 3)]
+    assert [r.id for r in rig.svc.history] == [1, 4]
+
+
+async def test_checks_do_not_outlive_the_session(make: MakeRig) -> None:
+    hang = asyncio.Event()
+    for end in ("start", "aclose"):
+        rig = make([[QUICK], ["+", hang], [QUICK], [hang]])
+        for _ in range(2):
+            await solve(rig)
+            await settle()
+        seen = len(rig.sink.events)
+        await (rig.svc.start() if end == "start" else rig.svc.aclose())
+        hang.set()
+        await settle()
+        assert [c.state for c in rig.answers if c.thorough] == ["cancelled"] * 2
+        assert [e for e in rig.sink.events[seen:] if e[0] != "state"] == []
+        hang.clear()
+
+
+async def test_card_pushed_out_takes_its_check_along(make: MakeRig) -> None:
+    rig = make([[QUICK], [asyncio.Event()]])
+    await solve(rig)
+    await settle()
+    rig.grabber.result = ScreenError("SCREEN_BLACK")
+    for _ in range(HISTORY_SIZE):
+        rig.svc.solve_screen(RECT)
+        await settle()
+    assert rig.answers[-1].state == "cancelled"
 
 
 # --- next to the voice ------------------------------------------------------
@@ -394,6 +458,30 @@ async def test_the_last_solved_task_counts(make: MakeRig) -> None:
     assert told(rig) == ["answer: 10", "said:", "Значит, десять."]
 
 
+async def test_corrected_answer_is_the_one_that_counts(make: MakeRig) -> None:
+    rig = make([[QUICK], [5.0, "= B. cooks\n---\nЩоранку."], [ANSWER], [ANSWER]])
+    await rig.start()
+    await solve(rig)
+    await settle()
+    await rig.say()
+    assert "screen_task" not in rig.volatile()
+    await rig.clock.advance(5)
+    await rig.say()
+    assert told(rig) == ["answer: B. cooks", "said:", "Щоранку."]
+
+
+async def test_check_that_ends_late_does_not_hide_a_newer_task(make: MakeRig) -> None:
+    rig = make([[QUICK], [5.0, "+"], [START], [SOLVED]])
+    await rig.start()
+    for _ in range(2):
+        await solve(rig)
+        await settle()
+    await rig.clock.advance(5)
+    assert [r.state for r in rig.svc.history] == ["done", "done"]
+    await rig.say()
+    assert told(rig)[0] == "answer: O(n)"
+
+
 async def test_task_stays_known_when_answers_push_its_card_out(make: MakeRig) -> None:
     rig = make([[START], [SOLVED]])
     await rig.start()
@@ -517,6 +605,16 @@ async def test_money_runs_out_during_a_task_blocks_the_answers(make: MakeRig) ->
     assert len(rig.llm.calls) == sent
 
 
+async def test_money_runs_out_during_a_check_blocks_the_answers(make: MakeRig) -> None:
+    rig = make([[QUICK], [LlmError("no_balance")]])
+    await rig.start()
+    await solve(rig)
+    await settle()
+    assert rig.svc.state == ("blocked", "LLM_NO_BALANCE")
+    [card] = rig.svc.history
+    assert (card.state, card.check, card.code) == ("done", "failed", None)
+
+
 async def test_solution_that_works_lifts_the_money_block(make: MakeRig) -> None:
     rig = make([[LlmError("no_balance")], [START], [SOLUTION]])
     await rig.start()
@@ -625,6 +723,15 @@ class SdkLikeLlm(FakeLlm):
         ("start cancelled", None),
         ("solution cancelled", None),
         ("pause cancelled", None),
+        ("passed", "done"),
+        ("confirmed", "done"),
+        ("corrected", "done"),
+        ("check repeated", "done"),
+        ("check failed", "done"),
+        ("check crashed", "done"),
+        ("check cut by its limit", "done"),
+        ("quick answer failed", "failed"),
+        ("check cancelled", None),
     ],
 )
 async def test_picture_is_gone_once_the_task_is_over(
@@ -643,6 +750,15 @@ async def test_picture_is_gone_once_the_task_is_over(
         "start cancelled": [["Так", hang]],
         "solution cancelled": [[START], ["= 1\n", hang]],
         "pause cancelled": [[START], [LlmError("network")]],
+        "passed": [["? ", "нет"], [SOLUTION]],
+        "confirmed": [[QUICK], ["+"]],
+        "corrected": [[QUICK], ["= B"]],
+        "check repeated": [[QUICK], [LlmError("network")], ["+"]],
+        "check failed": [[QUICK], [LlmError("refused")]],
+        "check crashed": [[QUICK], [RuntimeError("boom")]],
+        "check cut by its limit": [[QUICK], ["+", hang]],
+        "quick answer failed": [["= C", RuntimeError("boom")]],
+        "check cancelled": [[QUICK], ["+", hang]],
     }
     rig = make(scripts.pop(how), llm=llm)
     scripts.clear()  # an exception would keep the frames it has passed
@@ -657,7 +773,7 @@ async def test_picture_is_gone_once_the_task_is_over(
         await rig.start()
         await settle()
     else:
-        await rig.clock.advance(START_LIMIT_S)
+        await rig.clock.advance(CHECK_LIMIT_S if "check" in how else START_LIMIT_S)
         assert rig.svc.history[0].state == state
     # the fakes keep what they are given and what they give
     rig.grabber.result = IMAGE
@@ -715,6 +831,7 @@ class ScreenSink(CheckedSink):
     def __init__(self, clock: Clock) -> None:
         super().__init__(clock)
         self.tasks: set[int] = set()
+        self.checks: dict[int, str] = {}  # a card with one has an answer
         self.shown: set[int] = set()
 
     def _add(self, name: str, *args: Any) -> None:
@@ -725,7 +842,7 @@ class ScreenSink(CheckedSink):
             self.last_id = 0
         if name == "screen_started":
             id, replaces = args
-            unfinished = self.tasks & self.writing.keys()
+            unfinished = (self.tasks & self.writing.keys()) - self.checks.keys()
             self._expect(unfinished == {replaces} - {None}, (name, *args))
             self.tasks.add(id)
             self.writing.pop(replaces, None)
@@ -736,6 +853,14 @@ class ScreenSink(CheckedSink):
             return
         if name == "started":
             self._expect(args[-1] not in self.tasks, (name, *args))
+        if name == "check":
+            id, state, result, why = args
+            before = self.checks.get(id)
+            self._expect(before == (None if state == "checking" else "checking"), args)
+            self._expect(bool(result) is (state == "corrected"), args)
+            self.checks[id] = state
+        if name in ("done", "failed"):
+            self._expect(self.checks.get(args[0]) != "checking", (name, *args))
         super()._add(name, *args)
 
 
@@ -756,6 +881,10 @@ async def test_any_order_with_pictures_makes_sense(
 
     def script() -> list[AnswerStep]:
         steps: list[AnswerStep] = []
+        if (short := rng.random()) < 0.3:  # as the quick look or as the check
+            steps.append(rng.choice([0, 1, 10]))
+            steps.append("+" if short < 0.15 else "?")
+            return steps
         for chunk in ("= СЕКРЕТ\n", "- два\n```py\nx\n", "```\n---\nтело\n@@ general"):
             steps.append(rng.choice([0, 0, 0.25, 1, 4, 10, 20]))
             if rng.random() < errors:
@@ -813,7 +942,14 @@ async def test_any_order_with_pictures_makes_sense(
                 await svc.key_changed()
             case "config":
                 await svc.config_changed()
-        running = [c for c in rig.llm.calls if c.state == "running" and c.thorough]
+        running = [
+            c
+            for c in rig.llm.calls
+            if c.state == "running"
+            and c.thorough
+            and c.prompt is not None
+            and c.prompt.system != CHECK_SYSTEM
+        ]
         await settle(5)
         assert len([c for c in running if c.state == "running"]) <= 1
     await rig.clock.advance(300)

@@ -45,6 +45,8 @@ RETRY_PAUSE_S = 0.5
 AnswerSource = tuple[str, str | None]
 # "start" is what to say until a task on the screen is solved
 CardPart = AnswerPart | ScreenPart | Literal["start"]
+# of an answer given at a glance: it is looked at again
+CheckState = Literal["checking", "confirmed", "corrected", "failed"]
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,9 @@ class AnswerRecord:
     start: str = ""
     result: str = ""
     code_text: str = ""
+    check: CheckState | None = None
+    fix_result: str = ""  # only when corrected, like fix_why
+    fix_why: str = ""
 
 
 class AnswerSink(Protocol):
@@ -83,6 +88,11 @@ class AnswerSink(Protocol):
         ...
 
     def delta(self, id: int, part: CardPart, text: str) -> None: ...
+    def check(self, id: int, state: CheckState, result: str, why: str) -> None:
+        """About a quick answer, before `done`: "checking", then one of the others.
+        `result` and `why` are the right answer when it is corrected, else ""."""
+        ...
+
     def slow(self, id: int) -> None: ...
     def done(self, id: int, sources: tuple[AnswerSource, ...]) -> None: ...
     def failed(self, id: int, code: str) -> None: ...

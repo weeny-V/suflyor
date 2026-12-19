@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { AnswerPart, Event } from "../../lib/ws/protocol";
+import type { AnswerCheckState, AnswerPart, Event } from "../../lib/ws/protocol";
 import { initialView, isHearing, isListening, reduce, type EngineView } from "./store";
 
 describe("reduce", () => {
@@ -398,6 +398,9 @@ describe("reduce: answers", () => {
     lang: "ru" as const,
     bullets: "",
     body: "",
+    check: null,
+    fix_result: "",
+    fix_why: "",
     sources: [],
     state: "writing" as const,
     code: null,
@@ -434,6 +437,9 @@ describe("reduce: answers", () => {
       lang: "uk",
       bullets: "",
       body: "",
+      check: null,
+      fix_result: "",
+      fix_why: "",
       sources: [],
       state: "writing",
       code: null,
@@ -483,6 +489,46 @@ describe("reduce: answers", () => {
     expect(s.answers[0]).toMatchObject({ ...parts, state: "writing", code: null });
     const failed = reduce(s, { type: "answer.failed", id: 1, code: "LLM_NETWORK" });
     expect(failed.answers[0]).toMatchObject({ ...parts, state: "failed", code: "LLM_NETWORK" });
+  });
+
+  const check = (id: number, state: AnswerCheckState, result = "", why = ""): Event => ({
+    type: "answer.check",
+    id,
+    state,
+    result,
+    why,
+  });
+  const done = (id: number): Event => ({ type: "answer.done", id, sources: [] });
+
+  test("a quick answer is checked while its card is being written", () => {
+    let s = run([task(1), delta(1, "result", "C"), check(1, "checking")]);
+    expect(s.answers[0]).toMatchObject({ state: "writing", check: "checking" });
+    s = run([check(1, "corrected", "B", "Бо так."), done(1)], s);
+    expect(s.answers[0]).toMatchObject({
+      state: "done",
+      result: "C",
+      check: "corrected",
+      fix_result: "B",
+      fix_why: "Бо так.",
+    });
+  });
+
+  test("a check may come late, again or for a card that is gone", () => {
+    const s = run([task(1), started(2), delta(1, "result", "C"), done(1), check(1, "confirmed")]);
+    expect(s.answers.map((a) => a.check)).toEqual([null, "confirmed"]);
+    expect(reduce(s, check(1, "checking"))).toBe(s);
+    expect(reduce(s, check(1, "confirmed")).answers).toEqual(s.answers);
+    expect(reduce(s, check(9, "confirmed"))).toBe(s);
+    expect(reduce(s, check(1, "confirmed")).answers[0]).toBe(s.answers[0]);
+    // nobody would ever take «checking» off a finished card
+    const finished = run([task(3), done(3)]);
+    expect(reduce(finished, check(3, "checking"))).toBe(finished);
+  });
+
+  test("a check goes on after a reconnect", () => {
+    const saved = item(4, { kind: "screen", question: "", result: "C", check: "checking" });
+    const s = run([{ type: "answer.history", items: [saved] }, check(4, "failed")]);
+    expect(s.answers[0]).toMatchObject({ result: "C", check: "failed", state: "writing" });
   });
 
   test("a new task takes the place of the unfinished one, also when an answer is above it", () => {
