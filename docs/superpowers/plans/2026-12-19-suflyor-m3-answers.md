@@ -230,7 +230,7 @@
 - Produces (`answer_prompt.py`): `ANSWER_SYSTEM: str`; `build_prompt(active: ActiveProfile | None, context: Sequence[Utterance], question: Sequence[Utterance]) -> Prompt`.
 - Produces (`answer_format.py`): `Source = tuple[Literal["file","general","template"], int | None]` (номер документа с 1); `class AnswerParser: def feed(self, chunk: str) -> list[tuple[Literal["bullets","body"], str]]; def finish(self) -> tuple[list[tuple[Literal["bullets","body"], str]], tuple[Source, ...]]`.
 
-`ANSWER_SYSTEM` дословно:
+`ANSWER_SYSTEM` — первый вариант; после приёмки дополнен (язык пунктов, разговорная речь), действующий текст — в коде:
 
 ```text
 You are a prompter for a live call. The user reads your text off a small on-screen card while the other person is waiting, so it must help within two seconds and sound like natural speech.

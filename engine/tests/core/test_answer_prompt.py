@@ -56,6 +56,19 @@ def test_language_rules_for_ukrainian_written_as_russian():
     assert "really asked in Russian or English" in switching
 
 
+def test_full_answer_is_asked_for_in_spoken_words():
+    """The user reads it aloud; on 2026-12-19 it still sounded like a textbook."""
+    assert "not like a textbook" in ANSWER_SYSTEM
+    # one written and one spoken wording in each alphabet, to show the difference
+    assert ANSWER_SYSTEM.count("- Textbook: ") == 2
+    assert ANSWER_SYSTEM.count(" Spoken: ") == 2
+
+
+def test_bullets_are_in_the_language_of_the_question_too():
+    [rule] = [x for x in ANSWER_SYSTEM.splitlines() if "language of the question" in x]
+    assert "the bullets too" in rule
+
+
 def test_stable_is_identical_between_questions():
     a = active([("cv.txt", (TextPart("Python"),), None)], note="Be brief")
     p1 = build_prompt(a, [utt("one")], [utt("question one")])
