@@ -86,6 +86,7 @@ test("the same file dropped again does not go twice", async () => {
     ["old.pdf", "failed"],
   ]);
   expect(useUploads.getState().items[1].problem).toBe("alreadyThere");
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1)); // the queue is free for the next test
 });
 
 test("another file with the name of one on its way is refused with a message", async () => {
