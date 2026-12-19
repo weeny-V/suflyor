@@ -20,6 +20,7 @@ a = Analysis(  # noqa: F821
         "pypdfium2",
         "PIL.Image",
         "PIL.ImageOps",
+        "PIL.ImageGrab",
         # the Claude SDK is imported in a worker thread, after READY
         "anthropic",
         # its HTTP library is httpx2, not httpx; truststore gives it the Windows
