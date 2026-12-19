@@ -6,7 +6,8 @@ import "./answers.css";
 
 /** The newest card is open, the older ones are closed. A new answer is in view at once, also
  * when the user has scrolled down: in a call the question just asked is the one that counts.
- * Text that comes to a card moves nothing. */
+ * While text comes to a card, the browser's scroll anchoring keeps the text being read in place
+ * (not at the very top of the list): do not turn `overflow-anchor` off. */
 function Cards({ answers }: { answers: AnswerView[] }) {
   const list = useRef<HTMLElement>(null);
   const newest = answers[0].id;
