@@ -124,11 +124,6 @@
   border: 2px solid var(--bad);
   padding: 7px 9px;
 }
-.app input:disabled,
-.app textarea:disabled {
-  background: var(--disabled-bg);
-  color: var(--disabled-ink);
-}
 
 /* a white block of a page */
 .section {

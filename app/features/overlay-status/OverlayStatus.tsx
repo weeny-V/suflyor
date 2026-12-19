@@ -108,7 +108,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   const isStation = needsSetup && listening && !hasAnswers;
 
   const linked = connected && engine !== "restarting" && !reconnecting;
-  // the same reasons as in the status: what the strip says and the station must not disagree
+  // the strip says whether listening is on and linked; the station says whether speech can be heard now (the red message gives the reason)
   const hears = listening && linked && !sttDown && !error?.code.startsWith("AUDIO_");
   const station = !hears ? "heard off" : skipped ? "heard missed" : "heard";
   const { finals, partial } = transcript.them;
