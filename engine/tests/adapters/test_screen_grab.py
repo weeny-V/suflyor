@@ -14,7 +14,6 @@ from PIL import Image
 from suflyor_engine.adapters.screen.fake import FakeGrabber
 from suflyor_engine.adapters.screen.grab import (
     MAX_EDGE,
-    MAX_PNG_BYTES,
     MAX_TOKENS,
     PillowGrabber,
     fit_size,
