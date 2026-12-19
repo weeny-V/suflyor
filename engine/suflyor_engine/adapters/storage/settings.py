@@ -13,12 +13,21 @@ log = logging.getLogger(__name__)
 _PROVIDERS = ("soniox", "gladia")
 # Canonical order: the order the languages are stored and sent to a provider in.
 STT_LANGUAGES = ("ru", "uk", "en")
+_OVERLAY_SIZES = ("small", "medium", "large")
 
 
 @dataclass
 class Settings:
     stt_provider: str = "gladia"
     stt_languages: list[str] = field(default_factory=lambda: list(STT_LANGUAGES))
+    answer_model: str = "claude-sonnet-5-5"
+    detector_model: str = "claude-haiku-5-5"
+    overlay_size: str = "medium"
+    active_profile: str | None = None  # profile id
+
+
+class SettingsNotSaved(Exception):
+    """The file could not be written; the settings are as they were."""
 
 
 class SettingsStore:
@@ -58,6 +67,17 @@ class SettingsStore:
                 settings.stt_languages = [x for x in STT_LANGUAGES if x in languages]
             else:
                 log.warning("bad stt_languages in settings, using default")
+        for name in ("answer_model", "detector_model", "active_profile"):
+            value = data.get(name)
+            if isinstance(value, str) and value:
+                setattr(settings, name, value)
+            elif value is not None:
+                log.warning("bad %s in settings, using default", name)
+        size = data.get("overlay_size")
+        if size in _OVERLAY_SIZES:
+            settings.overlay_size = size
+        elif size is not None:
+            log.warning("unknown overlay_size in settings, using default")
         return settings
 
     def save(self, s: Settings) -> None:

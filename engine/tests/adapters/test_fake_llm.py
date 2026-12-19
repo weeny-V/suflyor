@@ -109,3 +109,12 @@ async def test_verdict_released_in_time_is_returned():
     await asyncio.sleep(0)
     release.set()
     assert await verdict == {"a": 1}
+
+
+async def test_preload_is_counted_and_can_fail():
+    fake = FakeLlm()
+    await fake.preload()
+    assert fake.preloads == 1 and fake.calls == []
+    fake.errors["preload"] = ImportError("x")
+    with pytest.raises(ImportError):
+        await fake.preload()

@@ -52,8 +52,8 @@ class FakeLlm:
     Each answer takes the next script from `answers`, each classify the next one from
     `verdicts` (a script or just its result); when they run out, the defaults are used.
     An answer script without an LlmUsage gets `USAGE` at the end. `errors` makes the
-    other methods fail: {"warm_up": LlmError(...)}. `sleep` replaces the real pauses
-    and also measures the time limit of classify.
+    other methods fail: {"warm_up": LlmError(...)}. `preloads` counts `preload`.
+    `sleep` replaces the real pauses and also measures the time limit of classify.
     """
 
     def __init__(
@@ -71,8 +71,9 @@ class FakeLlm:
         self.models = list(models)
         self.default_answer = list(default_answer)
         self.default_verdict = default_verdict if default_verdict is not None else {}
-        self.errors: dict[str, LlmError] = {}
+        self.errors: dict[str, Exception] = {}
         self.calls: list[LlmCall] = []
+        self.preloads = 0
         self.closed = False
         self._sleep = sleep
 
@@ -80,6 +81,11 @@ class FakeLlm:
         return [call for call in self.calls if call.method == method]
 
     # --- LlmClient ----------------------------------------------------
+
+    async def preload(self) -> None:
+        self.preloads += 1
+        if "preload" in self.errors:
+            raise self.errors["preload"]
 
     async def answer(
         self, key: str, model: LlmModel, prompt: Prompt

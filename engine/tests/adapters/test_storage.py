@@ -164,3 +164,51 @@ def test_settings_never_contains_keys(tmp_path: Path):
 def test_settings_file_path(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     assert settings_file() == tmp_path / "Suflyor" / "settings.json"
+
+
+def test_settings_old_file_loads_with_defaults(tmp_path: Path):
+    """A file saved before stage 3 has none of the new fields."""
+    path = tmp_path / "settings.json"
+    path.write_text(
+        json.dumps({"stt_provider": "soniox", "stt_languages": ["uk"]}),
+        encoding="utf-8",
+    )
+    assert SettingsStore(path).load() == Settings(
+        stt_provider="soniox",
+        stt_languages=["uk"],
+        answer_model="claude-sonnet-5-5",
+        detector_model="claude-haiku-5-5",
+        overlay_size="medium",
+        active_profile=None,
+    )
+
+
+def test_settings_stage3_roundtrip(tmp_path: Path):
+    store = SettingsStore(tmp_path / "settings.json")
+    settings = Settings(
+        answer_model="claude-opus-5-5",
+        detector_model="claude-sonnet-5-5",
+        overlay_size="large",
+        active_profile="0" * 32,
+    )
+    store.save(settings)
+    assert store.load() == settings
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"answer_model": 5},
+        {"answer_model": ""},
+        {"detector_model": None},
+        {"overlay_size": "huge"},
+        {"overlay_size": ["large"]},
+        {"active_profile": 1},
+    ],
+)
+def test_settings_bad_stage3_fields_fall_back_to_default(
+    tmp_path: Path, bad: dict[str, object]
+):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"stt_provider": "soniox", **bad}), encoding="utf-8")
+    assert SettingsStore(path).load() == Settings(stt_provider="soniox")

@@ -51,6 +51,18 @@ class AnswerConfig:
         return self.active.profile.names if self.active else ()
 
 
+async def read_key(keys: KeyStore) -> str:
+    """The saved key. Raises LlmError if there is none or the store fails."""
+    try:  # Credential Manager is blocking I/O
+        key = await asyncio.to_thread(keys.get, PROVIDER)
+    except Exception as e:
+        log_crash("answer key store", e)
+        raise LlmError("failed", f"key store: {type(e).__name__}") from None
+    if not key:
+        raise LlmError("no_key", "no API key saved")
+    return key
+
+
 class ModelAccess:
     def __init__(
         self,
@@ -82,13 +94,7 @@ class ModelAccess:
         if self._key is not None:
             return self._key
         epoch = self.epoch
-        try:  # Credential Manager is blocking I/O
-            key = await asyncio.to_thread(self._keys.get, PROVIDER)
-        except Exception as e:
-            log_crash("answer key store", e)
-            raise LlmError("failed", f"key store: {type(e).__name__}") from None
-        if not key:
-            raise LlmError("no_key", "no API key saved")
+        key = await read_key(self._keys)
         if epoch == self.epoch:
             self._key = key
         return key

@@ -47,6 +47,8 @@ CONNECT_TIMEOUT_S = 3.0
 FIRST_CHUNK_TIMEOUT_S = 12.0
 NEXT_CHUNK_TIMEOUT_S = 10.0
 REQUEST_TIMEOUT_S = 15.0
+# The import takes about 4 s, and several times that on a cold disk.
+SDK_TIMEOUT_S = 30.0
 # How long to wait for the end of the HTTP body once the answer is complete.
 BODY_END_TIMEOUT_S = 0.5
 # Questions come a minute or two apart; a new connection costs each of them a TCP and
@@ -330,11 +332,12 @@ class ClaudeClient:
         # telling a replaced key from one that was only checked.
         self._clients: dict[str, AsyncAnthropic] = {}
         self._creating = asyncio.Lock()
+        self._loading: asyncio.Task[None] | None = None  # the SDK import
         self._closed = False
 
     async def preload(self) -> None:
         """Get the SDK ready in advance, so that the first request does not wait."""
-        await asyncio.to_thread(_load_sdk)
+        await self._sdk_loaded()
 
     async def answer(
         self, key: str, model: LlmModel, prompt: Prompt
@@ -441,17 +444,39 @@ class ClaudeClient:
         for client in clients:
             await client.close()
 
+    async def _sdk_loaded(self) -> None:
+        """Wait for the import of the SDK, one for everybody: requests may come and go
+        meanwhile. If it has failed, try again."""
+        loading = self._loading
+        if loading is None or (
+            loading.done() and (loading.cancelled() or loading.exception())
+        ):
+            loading = asyncio.create_task(asyncio.to_thread(_load_sdk))
+            self._loading = loading
+        try:
+            async with asyncio.timeout(SDK_TIMEOUT_S):
+                await asyncio.shield(loading)
+        except TimeoutError:
+            raise LlmError("failed", "the SDK is not loaded yet") from None
+
     async def _client(self, key: str) -> AsyncAnthropic:
-        """The client for this key. Waits for the SDK import, however long it takes:
-        request time limits start after it."""
+        """The client for this key. Waits for the SDK import, which has a time limit of
+        its own: those of the requests start after it."""
         _reject_unusable_key(key)
+        try:
+            await self._sdk_loaded()
+        except LlmError:
+            raise
+        except Exception as exc:
+            log.exception("claude: cannot load the SDK")
+            raise LlmError("failed", f"SDK: {type(exc).__name__}") from None
         async with self._creating:
             if self._closed:
                 raise LlmError("failed", "client is closed")
             client = self._clients.get(key)
             if client is None:
                 try:
-                    # in a thread: the import and the TLS setup both block
+                    # in a thread: the TLS setup blocks
                     client = await asyncio.to_thread(self._create_client, key)
                 except Exception as exc:
                     log.exception("claude: cannot create the SDK client")
@@ -465,7 +490,6 @@ class ClaudeClient:
             return client
 
     def _create_client(self, key: str) -> AsyncAnthropic:
-        _load_sdk()
         import anthropic
 
         # The SDK adds the headers in this variable to every request, over the key and

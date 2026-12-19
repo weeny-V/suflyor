@@ -733,6 +733,59 @@ async def test_preload_imports_the_sdk():
     assert "anthropic" in sys.modules
 
 
+async def test_sdk_that_never_gets_ready_fails_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A question of the first seconds waits for the SDK import, but not forever, and
+    however many have waited and gone, one thread is busy with it."""
+    release = threading.Event()
+    imports: list[None] = []
+
+    def stuck() -> None:
+        imports.append(None)
+        release.wait(30)
+
+    monkeypatch.setattr(claude, "_load_sdk", stuck)
+    monkeypatch.setattr(claude, "SDK_TIMEOUT_S", 0.05)
+    api = replying({"data": [], "has_more": False})
+    preload = asyncio.create_task(api.client.preload())
+    try:
+        for _ in range(3):
+            with pytest.raises(LlmError) as info:
+                await api.client.classify(KEY, HAIKU, "s", "u", SCHEMA)
+            assert info.value.kind == "failed"
+        dropped = asyncio.create_task(api.client.check_key(KEY))
+        await asyncio.sleep(0.01)
+        dropped.cancel()  # the next phrase replaced the question
+        with pytest.raises(asyncio.CancelledError):
+            await dropped
+        with pytest.raises(LlmError):
+            await preload
+        assert len(imports) == 1
+    finally:
+        release.set()
+    monkeypatch.setattr(claude, "SDK_TIMEOUT_S", 5)
+    await api.client.check_key(KEY)  # it got ready after all
+    assert len(imports) == 1
+
+
+async def test_failed_sdk_import_is_tried_again(monkeypatch: pytest.MonkeyPatch):
+    outcomes = [ImportError("locked"), ImportError("still locked"), None]
+
+    def load() -> None:
+        if (error := outcomes.pop(0)) is not None:
+            raise error
+
+    monkeypatch.setattr(claude, "_load_sdk", load)
+    api = replying({"data": [], "has_more": False})
+    with pytest.raises(ImportError):
+        await api.client.preload()
+    with pytest.raises(LlmError) as info:
+        await api.client.check_key(KEY)
+    assert info.value.kind == "failed"
+    await api.client.check_key(KEY)
+
+
 # --- connections (a real HTTP client against a local server) -------------
 
 

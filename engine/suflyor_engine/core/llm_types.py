@@ -124,6 +124,11 @@ DEFAULT_MODELS: tuple[LlmModel, ...] = (
 class LlmClient(Protocol):
     """Every method raises LlmError on failure and sends nothing twice by itself."""
 
+    async def preload(self) -> None:
+        """Get ready in advance; sends nothing. The first request does it otherwise.
+        May raise anything: the requests will report what is wrong."""
+        ...
+
     def answer(
         self, key: str, model: LlmModel, prompt: Prompt
     ) -> AsyncGenerator[str | LlmUsage, None]:

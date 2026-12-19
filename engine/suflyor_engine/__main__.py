@@ -6,20 +6,24 @@ import argparse
 import asyncio
 import logging
 import logging.handlers
+import os
 import sys
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TextIO
+from typing import NoReturn, TextIO
 
 from suflyor_engine import paths
 from suflyor_engine.adapters.audio.base import AudioSource
 from suflyor_engine.adapters.audio.wasapi_loopback import WasapiLoopbackSource
+from suflyor_engine.adapters.llm.claude import ClaudeClient
 from suflyor_engine.adapters.storage.keys import KeyringKeyStore
+from suflyor_engine.adapters.storage.profiles import ProfileStore
 from suflyor_engine.adapters.storage.settings import SettingsStore
 from suflyor_engine.adapters.stt.gladia import check_gladia_key, connect_gladia
 from suflyor_engine.adapters.stt.soniox import check_soniox_key, connect_soniox
 from suflyor_engine.core.audio_service import AudioService, AudioSink
+from suflyor_engine.core.llm_types import LlmClient
 from suflyor_engine.core.recorder import WavRecorder
 from suflyor_engine.core.stt_types import KeyStore
 from suflyor_engine.server.app import EngineServer, KeyCheck, SttConnector
@@ -73,15 +77,19 @@ async def run(
     settings_store: SettingsStore | None = None,
     connectors: Mapping[str, SttConnector] | None = None,
     checkers: Mapping[str, KeyCheck] | None = None,
+    llm: LlmClient | None = None,
+    profiles: ProfileStore | None = None,
 ) -> None:
     """Serve until SHUTDOWN/EOF on stdin. The keyword arguments replace the real
-    Credential Manager, settings file and providers (tests)."""
+    Credential Manager, data folder and providers (tests)."""
 
     def factory(sink: AudioSink) -> AudioService:
         return AudioService(source_factory, sink, WavRecorder(recordings))
 
     if settings_store is None:
         settings_store = SettingsStore(await asyncio.to_thread(paths.settings_file))
+    if profiles is None:
+        profiles = ProfileStore(await asyncio.to_thread(paths.profiles_dir))
     server = EngineServer(
         token,
         factory,
@@ -94,6 +102,8 @@ async def run(
         checkers=checkers
         if checkers is not None
         else {"soniox": check_soniox_key, "gladia": check_gladia_key},
+        llm=llm if llm is not None else ClaudeClient(),
+        profiles=profiles,
     )
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
@@ -117,9 +127,9 @@ async def run(
         serving.result()  # re-raise a server crash
         return
     log.info("shutdown requested")
-    # While clients are still connected: close the speech streams, finish an active
-    # recording and deliver record.saved. Only then cancel serve(), which closes
-    # every connection.
+    # While clients are still connected: drop the answers, close the speech streams,
+    # finish an active recording and deliver record.saved. Only then cancel serve(),
+    # which closes every connection.
     try:
         await server.shutdown()
     except Exception:
@@ -131,22 +141,28 @@ async def run(
     log.info("engine stopped")
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> NoReturn:
     parser = argparse.ArgumentParser(prog="suflyor_engine")
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--token", required=True)
     args = parser.parse_args(argv)
     setup_logging(paths.logs_dir())
     log.info("engine starting on port %d", args.port)
+    code = 0
     try:
-        asyncio.run(run(args.port, args.token, paths.recordings_dir()))
+        # Neither asyncio.run() nor a normal exit: both wait for every worker thread,
+        # and one may be importing the SDK or parsing a file, which cannot be stopped.
+        # run() has closed everything that has to be closed; a file being written is
+        # replaced as a whole or not at all.
+        asyncio.Runner().run(run(args.port, args.token, paths.recordings_dir()))
     except KeyboardInterrupt:
         pass
     except Exception:
         log.exception("engine crashed")
-        return 1
-    return 0
+        code = 1
+    logging.shutdown()
+    os._exit(code)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
