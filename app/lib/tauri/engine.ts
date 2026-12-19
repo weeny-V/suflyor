@@ -30,11 +30,11 @@ export async function onHotkey(cb: (action: HotkeyAction) => void): Promise<() =
   return listen<HotkeyAction>("hotkey", (e) => cb(e.payload));
 }
 
-/** Subscribes to `engine://status`; returns a synchronous unsubscribe. */
-export function onEngineStatus(cb: (s: EngineStatus) => void): () => void {
+/** An unsubscribe that can be called before the subscription is in place. */
+function later(subscription: Promise<() => void>): () => void {
   let stopped = false;
   let unlisten: (() => void) | null = null;
-  listen<EngineStatus>("engine://status", (e) => cb(e.payload)).then(
+  subscription.then(
     (u) => {
       if (stopped) u();
       else unlisten = u;
@@ -45,4 +45,15 @@ export function onEngineStatus(cb: (s: EngineStatus) => void): () => void {
     stopped = true;
     unlisten?.();
   };
+}
+
+/** Subscribes to `engine://status`; returns a synchronous unsubscribe. */
+export function onEngineStatus(cb: (s: EngineStatus) => void): () => void {
+  return later(listen<EngineStatus>("engine://status", (e) => cb(e.payload)));
+}
+
+/** The user has closed the main window; the shell only hides it, and the page goes on. */
+export function onMainWindowClosed(cb: () => void): () => void {
+  const target = { kind: "WebviewWindow", label: "main" } as const;
+  return later(listen("tauri://close-requested", cb, { target }));
 }

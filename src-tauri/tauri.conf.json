@@ -39,7 +39,8 @@
         "skipTaskbar": true,
         "contentProtected": true,
         "generalAutofillEnabled": false,
-        "browserAcceleratorKeys": false
+        "browserAcceleratorKeys": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

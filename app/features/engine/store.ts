@@ -3,8 +3,8 @@ import type { ConnState } from "../../lib/ws/client";
 import type {
   AnswerHistoryItem,
   AnswersStateEvent,
+  Command,
   ErrorCode,
-  ErrorDetails,
   Event,
   KeyProvider,
   ModelInfo,
@@ -17,7 +17,18 @@ import type {
   SttStateEvent,
   TranscriptFinalEvent,
 } from "../../lib/ws/protocol";
+import {
+  answeredBy,
+  isActionError,
+  withoutContent,
+  type ActionError,
+  type Ended,
+  type EngineError,
+  type Outcome,
+  type Pending,
+} from "./pending";
 
+export type { ActionError, EngineError } from "./pending";
 export type EngineStatus = "starting" | "ready" | "restarting";
 /** One-line hint after an engine restart cut off what the user was doing. */
 export type Notice = "recordingInterrupted" | "listeningInterrupted";
@@ -25,7 +36,6 @@ export type Notice = "recordingInterrupted" | "listeningInterrupted";
 export type Utterance = Pick<TranscriptFinalEvent, "id" | "text" | "lang">;
 export type SttView = { state: SttStateEvent["state"]; provider: SttProvider | null; retryIn?: number };
 export type TranscriptView = { finals: Utterance[]; partial: string };
-export type EngineError = { code: ErrorCode; details?: ErrorDetails };
 /** An answer card. "slow": still no first words after a long wait. */
 export type AnswerView = Omit<AnswerHistoryItem, "state"> & { state: AnswerHistoryItem["state"] | "slow" };
 /** Why the phrase `utteranceId` got no answer. */
@@ -42,6 +52,10 @@ export type EngineView = {
   record: { recording: boolean; seconds: number; lastSaved: string | null };
   /** The last problem outside speech recognition (audio, recording, protocol). */
   error: EngineError | null;
+  /** Why the last command about profiles, settings, keys or models failed; for the main window. */
+  actionError: ActionError | null;
+  /** Commands of this window on their way, the oldest first; see `request`. */
+  pending: Pending[];
   notice: Notice | null;
   /** Both sources are always present; the overlay renders only `them`. */
   stt: Record<Source, SttView>;
@@ -57,6 +71,9 @@ export type EngineView = {
   models: ModelInfo[];
   keys: Record<KeyProvider, boolean>;
   settings: { sttProvider: SttProvider; sttLanguages: SttLanguage[] };
+  /** Model ids from the settings; null until the engine has told them. They may be missing
+   * from `models`, which is not saved by the engine. */
+  chosenModels: { answer: string; detector: string } | null;
   /** The size of the overlay chosen by the user; null until the engine has told it. */
   overlaySize: OverlaySize | null;
   /** True once the engine has sent the first `keys.state` / `settings.state` of this connection. */
@@ -74,6 +91,8 @@ export const initialView: EngineView = {
   audio: { running: false, device: null, db: FLOOR_DB },
   record: { recording: false, seconds: 0, lastSaved: null },
   error: null,
+  actionError: null,
+  pending: [],
   notice: null,
   stt: { them: { state: "off", provider: null }, me: { state: "off", provider: null } },
   sttError: { them: null, me: null },
@@ -85,6 +104,7 @@ export const initialView: EngineView = {
   models: [],
   keys: { soniox: false, gladia: false, anthropic: false },
   settings: { sttProvider: "gladia", sttLanguages: ["ru", "uk", "en"] },
+  chosenModels: null,
   overlaySize: null,
   received: { keys: false, settings: false },
   keyCheck: null,
@@ -117,7 +137,28 @@ function updateWriting(s: EngineView, id: number, change: (a: AnswerView) => Par
   return { ...s, answers: s.answers.map((a) => (a.id === id ? { ...a, ...change(a) } : a)) };
 }
 
+function withoutEnded(pending: Pending[], ended: Ended[]): Pending[] {
+  return ended.length === 0 ? pending : pending.filter((p) => !ended.some((x) => x.id === p.id));
+}
+
+/** The commands that will get no answer any more: not sent, or the connection is gone. */
+function unanswered(s: EngineView, lost: Pending[]): EngineView {
+  if (lost.length === 0) return s;
+  const shown = lost.some((p) => p.cmd.type !== "profiles.add_file");
+  return {
+    ...s,
+    pending: s.pending.filter((p) => !lost.includes(p)),
+    actionError: shown ? "noConnection" : s.actionError,
+  };
+}
+
 export function reduce(s: EngineView, e: Event): EngineView {
+  const pending = withoutEnded(s.pending, answeredBy(s.pending, e, s.profiles.items));
+  return apply(pending === s.pending ? s : { ...s, pending }, e, s.pending);
+}
+
+/** `asked`: the commands that were on their way when the event came. */
+function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
   switch (e.type) {
     case "engine.ready":
       // a (possibly new) engine: its own audio.state / record.state snapshots follow,
@@ -164,6 +205,13 @@ export function reduce(s: EngineView, e: Event): EngineView {
       const error: EngineError = e.details ? { code: e.code, details: e.details } : { code: e.code };
       // errors carry no source yet: every STT error is about the only stream, `them` (stage 3b adds `me`)
       if (e.code.startsWith("STT_")) return { ...s, sttError: { ...s.sttError, them: error } };
+      if (isActionError(e.code, asked)) {
+        // a file shows its own error; one that was not understood may be a file or not
+        const ofFile =
+          e.details?.file !== undefined ||
+          (e.code === "BAD_MESSAGE" && asked.every((p) => p.cmd.type === "profiles.add_file"));
+        return ofFile ? s : { ...s, actionError: error };
+      }
       return { ...s, error };
     }
     case "pong":
@@ -213,7 +261,6 @@ export function reduce(s: EngineView, e: Event): EngineView {
         ...s,
         keys,
         received: { ...s.received, keys: true },
-        error: clearIf(s.error, "KEY_SAVE_FAILED"),
         keyCheck: s.keyCheck && keys[s.keyCheck.provider] !== s.keys[s.keyCheck.provider] ? null : s.keyCheck,
         sttError: keys[s.settings.sttProvider]
           ? { them: clearIf(s.sttError.them, "STT_NO_KEY"), me: clearIf(s.sttError.me, "STT_NO_KEY") }
@@ -224,6 +271,7 @@ export function reduce(s: EngineView, e: Event): EngineView {
       return {
         ...s,
         settings: { sttProvider: e.stt_provider, sttLanguages: [...e.stt_languages] },
+        chosenModels: { answer: e.answer_model, detector: e.detector_model },
         overlaySize: e.overlay_size,
         received: { ...s.received, settings: true },
       };
@@ -288,13 +336,54 @@ type Actions = {
   setEngine: (s: EngineStatus) => void;
   clearNotice: () => void;
   clearKeyCheck: () => void;
+  setActionError: (e: ActionError | null) => void;
+  /** Use `request` instead: these two are its halves. */
+  begin: (cmd: Command) => { id: number; outcome: Promise<Outcome> };
+  notSent: (id: number) => void;
 };
 
-export const useEngine = create<EngineView & Actions>()((set) => ({
-  ...initialView,
-  apply: (e) => set((s) => reduce(s, e)),
-  setConn: (conn) => set({ conn }),
-  setEngine: (engine) => set({ engine }),
-  clearNotice: () => set({ notice: null }),
-  clearKeyCheck: () => set({ keyCheck: null }),
-}));
+let lastId = 0;
+const waiting = new Map<number, (outcome: Outcome) => void>();
+
+function tell(ended: Ended[]): void {
+  for (const { id, outcome } of ended) {
+    waiting.get(id)?.(outcome);
+    waiting.delete(id);
+  }
+}
+
+const NO_ANSWER: Outcome = { ok: false, error: "noConnection" };
+
+export const useEngine = create<EngineView & Actions>()((set, get) => {
+  const giveUp = (lost: Pending[]) => {
+    set((s) => unanswered(s, lost));
+    tell(lost.map(({ id }) => ({ id, outcome: NO_ANSWER })));
+  };
+  return {
+    ...initialView,
+    apply: (e) => {
+      const ended = answeredBy(get().pending, e, get().profiles.items);
+      set((s) => reduce(s, e));
+      tell(ended);
+    },
+    setConn: (conn) => {
+      set({ conn });
+      if (conn !== "open") giveUp(get().pending);
+    },
+    setEngine: (engine) => set({ engine }),
+    clearNotice: () => set({ notice: null }),
+    clearKeyCheck: () => set({ keyCheck: null }),
+    setActionError: (actionError) => set({ actionError }),
+    begin: (cmd) => {
+      const id = ++lastId;
+      const outcome = new Promise<Outcome>((resolve) => waiting.set(id, resolve));
+      set((s) => ({
+        pending: [...s.pending, { id, cmd: withoutContent(cmd) }],
+        // files follow each other by themselves: the user has not acted
+        actionError: cmd.type === "profiles.add_file" ? s.actionError : null,
+      }));
+      return { id, outcome };
+    },
+    notSent: (id) => giveUp(get().pending.filter((p) => p.id === id)),
+  };
+});

@@ -211,13 +211,11 @@ describe("reduce: transcript and stt", () => {
     expect(silence.sttError.them?.code).toBe("STT_BAD_KEY");
   });
 
-  test("a key that could not be saved is not an STT error and goes away when a key is saved", () => {
+  test("a key that could not be saved is shown in the main window, not as an STT error", () => {
     const s = reduce(initialView, error("KEY_SAVE_FAILED"));
-    expect(s.error?.code).toBe("KEY_SAVE_FAILED");
+    expect(s.actionError).toMatchObject({ code: "KEY_SAVE_FAILED" });
+    expect(s.error).toBeNull();
     expect(s.sttError.them).toBeNull();
-    const saved = { type: "keys.state", soniox: true, gladia: false, anthropic: false } as const;
-    expect(reduce(s, saved).error).toBeNull();
-    expect(reduce(reduce(s, error("AUDIO_SILENCE")), saved).error?.code).toBe("AUDIO_SILENCE");
   });
 
   test.each(["STT_NO_KEY", "STT_BAD_KEY", "STT_NO_BALANCE"] as const)(
@@ -541,8 +539,9 @@ describe("reduce: answers", () => {
     expect(s.models).toEqual([model]);
   });
 
-  test("the overlay size is unknown until settings.state", () => {
+  test("the models and the overlay size are unknown until settings.state", () => {
     expect(initialView.overlaySize).toBeNull();
+    expect(initialView.chosenModels).toBeNull();
     const s = run([
       {
         type: "settings.state",
@@ -554,5 +553,6 @@ describe("reduce: answers", () => {
       },
     ]);
     expect(s.overlaySize).toBe("large");
+    expect(s.chosenModels).toEqual({ answer: "a", detector: "d" });
   });
 });

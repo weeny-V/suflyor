@@ -1,4 +1,12 @@
-import type { ErrorCode, KeyProvider, SkipReason, SttLanguage, SttProvider } from "../lib/ws/protocol";
+import type {
+  ErrorCode,
+  KeyProvider,
+  OverlaySize,
+  ProfileMode,
+  SkipReason,
+  SttLanguage,
+  SttProvider,
+} from "../lib/ws/protocol";
 
 type ErrorDetails = { device?: string; seconds?: number; provider?: KeyProvider; file?: string };
 
@@ -10,10 +18,10 @@ const PROVIDER_CONSOLE: Record<KeyProvider, string> = {
 function providerConsole(p?: KeyProvider): string {
   return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.gladia;
 }
-// Order is the order of the provider picker: the default (Gladia) first.
-// Order is the canonical order of the call languages (it is also the order they are sent in).
 export const languageNames: Record<SttLanguage, string> = { ru: "Русский", uk: "Украинский", en: "Английский" };
+// Order is the canonical order of the call languages (it is also the order they are sent in).
 export const languageOrder: SttLanguage[] = ["ru", "uk", "en"];
+// Order is the order of the provider picker: the default (Gladia) first.
 export const providerNames: Record<SttProvider, string> = { gladia: "Gladia", soniox: "Soniox" };
 
 export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
@@ -58,11 +66,13 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
 
 /** The result of «check the key» in the main window: nothing reconnects there, and the
  * hotkey to open this very window would be no help. */
-export function keyCheckText(code: ErrorCode | undefined, provider: SttProvider): string {
+export function keyCheckText(code: ErrorCode | undefined, provider: KeyProvider): string {
   switch (code) {
     case "STT_NO_KEY":
+    case "LLM_NO_KEY":
       return "Ключ не сохранён. Введи его и проверь ещё раз.";
     case "STT_BAD_KEY":
+    case "LLM_BAD_KEY":
       return `Ключ не подошёл. Проверь его в консоли ${providerConsole(provider)} и введи заново.`;
     case "STT_RATE_LIMIT":
       return "Сервис распознавания временно ограничил запросы. Подожди минуту и проверь ещё раз.";
@@ -70,10 +80,69 @@ export function keyCheckText(code: ErrorCode | undefined, provider: SttProvider)
       return "Нет связи с сервисом распознавания. Проверь интернет и проверь ключ ещё раз.";
     case "STT_NO_BALANCE":
       return errorText.STT_NO_BALANCE({ provider });
+    case "LLM_NO_BALANCE":
+      return errorText.LLM_NO_BALANCE();
+    case "LLM_RATE_LIMIT":
+      return "Слишком много запросов к Claude. Подожди минуту и попробуй ещё раз.";
+    case "LLM_NETWORK":
+      return "Нет связи с Claude. Проверь интернет и попробуй ещё раз.";
+    case "LLM_OVERLOADED":
+      return "Claude сейчас перегружен. Подожди минуту и попробуй ещё раз.";
+    case "LLM_REJECTED":
+      return "Claude не принял запрос. Чаще всего это лимит трат — проверь Billing в консоли platform.claude.com.";
+    case "LLM_FAILED":
+      return "Claude не ответил из-за внутренней ошибки. Попробуй ещё раз; подробности — в логе.";
     default:
       return "Не удалось проверить ключ из-за внутренней ошибки. Попробуй ещё раз; подробности — в логе.";
   }
 }
+
+const NO_CONNECTION = "Нет связи с движком, попробуй ещё раз";
+
+/** Why a command of the main window failed. */
+export function actionErrorText(error: { code: ErrorCode; details?: ErrorDetails } | "noConnection"): string {
+  if (error === "noConnection") return NO_CONNECTION;
+  // the texts for the overlay speak of an answer and of the hotkey to open this window
+  if (error.code.startsWith("LLM_")) return keyCheckText(error.code, "anthropic");
+  return errorText[error.code](error.details);
+}
+
+/** Why a file was not added, when it is not the engine that says so. */
+export const uploadProblemText = {
+  folder: "Это папка. Открой её и перетащи сами файлы.",
+  alreadyThere: "Файл с таким именем уже добавлен. Чтобы заменить его, сначала убери старый.",
+} as const;
+
+/** What a line of models is good for, next to the model. */
+export function modelHint(line: string | null): string {
+  switch (line) {
+    case "haiku":
+      return "быстрее и дешевле всего";
+    case "sonnet":
+      return "быстро и умно — по умолчанию";
+    case "opus":
+      return "умнее, но медленнее и вдвое дороже";
+    case "fable":
+    case "mythos":
+      return "самая умная, медленная и дорогая";
+    default:
+      return "цена — на claude.com/pricing";
+  }
+}
+
+/** The same for the model that tells questions from talk: another one is the default there. */
+export function detectorHint(line: string | null): string {
+  if (line === "haiku") return "быстрее и дешевле всего — по умолчанию";
+  if (line === "sonnet") return "быстро и умно";
+  return modelHint(line);
+}
+
+export const overlaySizeNames: Record<OverlaySize, string> = {
+  small: "Маленькое",
+  medium: "Среднее",
+  large: "Большое",
+};
+export const profileModeNames: Record<ProfileMode, string> = { all: "На все вопросы", only_me: "Только мне" };
 
 export const strings = {
   configure: "Настроить",
@@ -83,18 +152,37 @@ export const strings = {
   sttLanguagesHint:
     "Перед созвоном только на украинском сними «Русский» — так распознавание не спутает украинский с русским.",
   sttKeyLabel: "Ключ API",
-  sttKeyConsole: (provider: SttProvider) => `Ключ берётся в консоли ${providerConsole(provider)}`,
+  sttKeyConsole: (provider: KeyProvider) => `Ключ берётся в консоли ${providerConsole(provider)}`,
   sttKeySave: "Сохранить ключ",
   sttKeySaved: "Ключ сохранён",
   sttKeyMissing: "Ключа нет",
   sttKeyCheck: "Проверить ключ",
   sttKeyWorks: "Ключ работает",
   sttKeyDelete: "Удалить ключ",
+  keyPasteHint: "Вставь ключ клавишами Ctrl+V: правая кнопка мыши здесь не работает.",
+  keySaving: "Сохраняю…",
+  keyChecking: "Проверяю ключ…",
+  claudeTitle: "Claude — ответы",
+  answerModelLabel: "Модель ответов",
+  detectorModelLabel: "Модель проверки «это вопрос?»",
+  modelsRefresh: "Обновить список моделей",
+  modelsRefreshing: "Обновляю список…",
+  modelsNeedKey: "Список моделей обновится, когда появится ключ.",
+  overlayWindowTitle: "Окно подсказок",
+  overlaySizeLabel: "Размер",
   wizardTitle: "Первый запуск: подключи распознавание речи",
   wizardCheck: "Проверить",
   wizardStep2: "Включи любое видео",
   wizardStep2Hint: "Полоска ниже должна двигаться, пока звук идёт. Так ты увидишь, что Суфлёр слышит созвон.",
   wizardDone: "Готово",
+  wizardNext: "Дальше",
+  wizardSkip: "Пропустить",
+  wizardClaude: "Добавь ключ Claude",
+  wizardClaudeHint:
+    "Ответы пишет Claude. Без ключа ты увидишь только расшифровку речи. Ключ можно добавить и позже, на вкладке «Настройки».",
+  wizardProfile: "Создай первый профиль",
+  wizardProfileHint:
+    "В профиле лежат твои файлы и заметка к разговору: ответы будут опираться на них. Без профиля ответы идут из общих знаний. Профиль можно создать и позже.",
   sttReconnecting: (seconds: number) => `Нет связи с распознаванием, повтор через ${seconds} с…`,
   sttRetrySuffix: (seconds: number) => ` Повтор через ${seconds} с…`,
   answersLabel: "Ответы",
@@ -129,6 +217,63 @@ export const strings = {
   recordingInterrupted: "Движок перезапустился — запись прервана, начни заново.",
   listeningInterrupted: "Движок перезапустился — прослушивание остановлено.",
   mainTitle: "Суфлёр",
+  tabsLabel: "Разделы",
+  tabProfiles: "Профили",
+  tabSettings: "Настройки",
+  tabHotkeys: "Клавиши",
+  cancel: "Отмена",
+  profilesHint: "Профиль — это файлы и заметка к разговору. Ответы опираются на выбранный профиль.",
+  profileNone: "Без профиля — ответы из общих знаний",
+  profileNew: "Новый профиль",
+  profileSelect: "Выбрать",
+  profileSelecting: "Выбираю…",
+  profileSelected: "✓ Выбрано",
+  profileEdit: "Изменить",
+  profileDuplicate: "Дублировать",
+  profileDuplicating: "Дублирую…",
+  profileDelete: "Удалить",
+  profileDeleting: "Удаляю…",
+  profileDeleteAsk: (name: string) => `Удалить профиль «${name}» и его файлы?`,
+  profileBack: "← К списку профилей",
+  profileEditTitle: "Профиль",
+  profileName: "Название",
+  profileNamePlaceholder: "Собеседование — Компания X",
+  profileNameMissing: "Впиши название",
+  profileNote: "Заметка для ответов",
+  profileNotePlaceholder: "Позиция Junior Python, отвечай от первого лица",
+  profileNoteTooLong: (length: number) => `Заметка слишком длинная: ${length} знаков, а можно 4000. Сократи её.`,
+  profileMode: "На какие вопросы отвечать",
+  profileNames: "Как к тебе обращаются",
+  profileNamesHint: "Через запятую, например: Влад, Владислав, Vlad",
+  profileNamesMissing: "Впиши, как к тебе обращаются",
+  profileNamesTooMany: "Можно не больше 10 обращений, каждое — до 40 знаков",
+  profileModel: "Модель ответов",
+  profileModelDefault: "Как в настройках",
+  profileSave: "Сохранить",
+  profileSaving: "Сохраняю…",
+  profileSaved: "Сохранено",
+  profileCreated: "Профиль сохранён, но ещё не выбран: ответы пока не опираются на него.",
+  profileSelectThis: "Выбрать этот профиль",
+  profileNowSelected: "Профиль выбран: ответы будут опираться на него.",
+  profileGone: "Этот профиль уже удалён. Нажми «Сохранить», чтобы создать его заново; файлы придётся добавить ещё раз.",
+  unsavedAsk: "Есть несохранённые изменения. Выйти без сохранения?",
+  unsavedLeave: "Выйти без сохранения",
+  unsavedStay: "Остаться",
+  filesTitle: "Файлы",
+  filesNeedProfile: "Сначала сохрани профиль — потом сюда можно будет добавить файлы.",
+  filesDrop: "Перетащи файлы сюда или",
+  filesAdd: "Добавить файлы",
+  filesKinds: "Подойдут PDF, DOCX, TXT, MD, PNG и JPG до 20 МБ.",
+  filesDialogHint: "Окно выбора файла видно в демонстрации экрана — добавляй файлы до созвона",
+  filesPrivacy: "Файлы хранятся на этом компьютере и отправляются в Claude вместе с вопросами",
+  fileRemove: "Убрать",
+  fileRemoving: "Убираю…",
+  fileWaiting: "в очереди",
+  fileSending: "добавляю…",
+  filesCount: (n: number) => `файлов: ${n}`,
+  tokens: (n: number) => (n < 1000 ? "меньше 1 тыс. токенов" : `≈ ${Math.round(n / 1000)} тыс. токенов`),
+  profileSize: (tokens: string) => `Объём профиля: ${tokens}`,
+  profileTooBig: "Профиль большой: ответы будут медленнее и дороже",
   overlayTitle: "Суфлёр — оверлей",
   hotkeysTitle: "Горячие клавиши",
   // keep in step with src-tauri/src/hotkeys.rs

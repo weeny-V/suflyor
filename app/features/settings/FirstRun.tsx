@@ -1,100 +1,152 @@
-import { useEffect, useRef, useState } from "react";
-import type { Command } from "../../lib/ws/protocol";
-import { LevelMeter } from "../../ui/LevelMeter";
+import { useEffect, useState, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
+import type { KeyProvider } from "../../lib/ws/protocol";
 import { keyCheckText, strings } from "../../ui/strings";
-import { isListening, useEngine } from "../engine/store";
-import { KeyInput, ProviderPicker, useKeyInput } from "./KeyField";
+import { WaitButton } from "../../ui/WaitButton";
+import { request, type Send } from "../engine/request";
+import { useEngine } from "../engine/store";
+import { ProfileEditor } from "../profiles/ProfileEditor";
+import { KeyInput, ProviderPicker, useKey, useKeyInput } from "./KeyField";
+import { SoundStep } from "./SoundStep";
+import { StepTitle } from "./StepTitle";
+import { useWantedSettings } from "./useWantedSettings";
 import "./settings.css";
 
-type Props = {
-  send: (cmd: Command) => boolean;
-  onDone: () => void;
-  /** Called when the user submits a key: from then on the wizard must outlive `keys.state`. */
-  onPin?: () => void;
+type KeyStepProps = {
+  provider: KeyProvider;
+  send: Send;
+  title: ReactNode;
+  onSubmit?: () => void;
+  onWorks: () => void;
+  onSkip?: () => void;
+  children: ReactNode;
 };
 
-export function FirstRun({ send, onDone, onPin }: Props) {
-  const { settings, keys, keyCheck, audio, stt, clearKeyCheck } = useEngine();
-  const listening = isListening({ audio, stt });
-  const provider = settings.sttProvider;
+/** A step that asks for a key and goes on when the key works. */
+function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }: KeyStepProps) {
+  const { saved, saving, checking, result } = useKey(provider);
+  const clearKeyCheck = useEngine((s) => s.clearKeyCheck);
+  // then the check was made with the old key
+  const notSaved = useEngine((s) => s.actionError !== "noConnection" && s.actionError?.code === "KEY_SAVE_FAILED");
   const input = useKeyInput();
-  const [step, setStep] = useState<1 | 2>(1);
   const [submitted, setSubmitted] = useState(false);
-  const startedHere = useRef(false);
-  const result = keyCheck && keyCheck.provider === provider ? keyCheck : null;
+  const answered = submitted && !checking && !notSaved && result !== null;
+  const works = answered && result.ok;
+  const failed = answered && !result.ok;
 
-  const failed = submitted && result !== null && !result.ok;
-
-  // only a result that answers a check made in this wizard moves on
+  // only a result that answers a check made in this step moves on
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- deliberate: the wizard advances when the engine's answer arrives
-    if (submitted && result?.ok) setStep(2);
-  }, [submitted, result]);
+    if (works) onWorks();
+    // oxlint-disable-next-line react/exhaustive-deps -- deliberate: once per answer, not per new callback
+  }, [works]);
 
   const check = () => {
-    onPin?.();
+    onSubmit?.();
     clearKeyCheck();
     setSubmitted(true);
     // an empty (or blank) field with a key already saved is a retry: only the check goes
     // out; a blank key would make the engine delete the saved one
-    if (input.value.trim() !== "") send({ type: "keys.set", provider, key: input.take() });
-    send({ type: "keys.check", provider });
+    if (input.value.trim() !== "") void request(send, { type: "keys.set", provider, key: input.take() });
+    void request(send, { type: "keys.check", provider });
   };
 
   const remove = () => {
     clearKeyCheck();
-    send({ type: "keys.set", provider, key: "" });
+    void request(send, { type: "keys.set", provider, key: "" });
   };
-
-  const listen = () => {
-    startedHere.current = true;
-    send({ type: "audio.start" });
-  };
-
-  const done = () => {
-    if (startedHere.current) send({ type: "audio.stop" });
-    onDone();
-  };
-
-  if (step === 2) {
-    return (
-      <section className="stt wizard">
-        <h2>{strings.wizardStep2}</h2>
-        <p className="hint">{strings.wizardStep2Hint}</p>
-        <LevelMeter db={audio.db} />
-        <div className="row">
-          {!listening && (
-            <button type="button" onClick={listen}>
-              {strings.listen}
-            </button>
-          )}
-          <button type="button" onClick={done}>
-            {strings.wizardDone}
-          </button>
-        </div>
-      </section>
-    );
-  }
 
   return (
-    <section className="stt wizard">
-      <h2>{strings.wizardTitle}</h2>
-      <ProviderPicker value={provider} onChange={(p) => send({ type: "settings.set", stt_provider: p })} />
-      <KeyInput value={input.value} onChange={input.setValue} />
-      <p className="hint">{strings.sttKeyConsole(provider)}</p>
+    <section className="section">
+      {title}
+      {children}
+      <KeyInput provider={provider} value={input.value} onChange={input.setValue} />
       <div className="row">
-        <button type="button" disabled={input.value.trim() === "" && !keys[provider]} onClick={check}>
+        <WaitButton
+          waiting={saving || checking}
+          disabled={input.value.trim() === "" && !saved && !checking}
+          onClick={check}
+        >
           {strings.wizardCheck}
-        </button>
-        {failed && keys[provider] && (
+        </WaitButton>
+        {failed && saved && (
           <button type="button" onClick={remove}>
             {strings.sttKeyDelete}
           </button>
         )}
+        {onSkip && (
+          <button type="button" onClick={onSkip}>
+            {strings.wizardSkip}
+          </button>
+        )}
       </div>
-      <div role="status" className="result error">
-        {failed && result ? keyCheckText(result.code, provider) : ""}
+      <div role="status" className={failed ? "result error" : "result"}>
+        {checking ? strings.keyChecking : failed ? keyCheckText(result.code, provider) : ""}
       </div>
     </section>
   );
+}
+
+type Props = {
+  send: Send;
+  onDone: () => void;
+  /** Called when the user submits a key: from then on the wizard must outlive `keys.state`. */
+  onPin?: () => void;
+  onDirty?: (dirty: boolean) => void;
+};
+
+/** Recognition, sound, the Claude key, the first profile. The last two can be skipped, and
+ * are not asked for if they are there already. */
+export function FirstRun({ send, onDone, onPin, onDirty }: Props) {
+  const [step, setStep] = useState<"stt" | "sound" | "claude" | "profile">("stt");
+  const { hasClaude, hasProfile } = useEngine(
+    useShallow((s) => ({ hasClaude: s.keys.anthropic, hasProfile: s.profiles.items.length > 0 })),
+  );
+  const { sttProvider } = useWantedSettings();
+
+  const afterClaude = () => (hasProfile ? onDone() : setStep("profile"));
+  const afterSound = () => (hasClaude ? afterClaude() : setStep("claude"));
+
+  switch (step) {
+    case "stt":
+      return (
+        <KeyStep
+          provider={sttProvider}
+          send={send}
+          title={<StepTitle>{strings.wizardTitle}</StepTitle>}
+          onSubmit={onPin}
+          onWorks={() => setStep("sound")}
+        >
+          <ProviderPicker
+            value={sttProvider}
+            onChange={(p) => void request(send, { type: "settings.set", stt_provider: p })}
+          />
+        </KeyStep>
+      );
+    case "sound":
+      return <SoundStep send={send} last={hasClaude && hasProfile} onNext={afterSound} />;
+    case "claude":
+      return (
+        <KeyStep
+          key="claude"
+          provider="anthropic"
+          send={send}
+          title={<StepTitle focus>{strings.wizardClaude}</StepTitle>}
+          onWorks={afterClaude}
+          onSkip={afterClaude}
+        >
+          <p className="hint">{strings.wizardClaudeHint}</p>
+        </KeyStep>
+      );
+    case "profile":
+      return (
+        <ProfileEditor
+          wizard
+          send={send}
+          profileId={null}
+          title={<StepTitle focus>{strings.wizardProfile}</StepTitle>}
+          onLeave={onDone}
+          onDirty={onDirty}
+        />
+      );
+  }
 }

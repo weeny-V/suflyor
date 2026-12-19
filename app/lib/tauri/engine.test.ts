@@ -5,7 +5,7 @@ const listen = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: (...a: unknown[]) => listen(...a) }));
 
-import { onHotkey, setOverlaySize } from "./engine";
+import { onHotkey, onMainWindowClosed, setOverlaySize } from "./engine";
 
 beforeEach(() => {
   invoke.mockReset();
@@ -27,4 +27,18 @@ it("passes the hotkey payload on and returns the unsubscribe", async () => {
   listen.mock.calls[0]?.[1]({ payload: "answer-last" });
   expect(seen).toEqual(["answer-last"]);
   expect(stop).toBe(unlisten);
+});
+
+it("hears the closing of the main window only, and can stop before it has started to listen", async () => {
+  const unlisten = vi.fn();
+  listen.mockResolvedValue(unlisten);
+  const closed = vi.fn();
+  const stop = onMainWindowClosed(closed);
+  const [event, handler, options] = listen.mock.calls[0];
+  expect([event, options]).toEqual(["tauri://close-requested", { target: { kind: "WebviewWindow", label: "main" } }]);
+  handler({});
+  expect(closed).toHaveBeenCalledTimes(1);
+  stop();
+  await Promise.resolve();
+  expect(unlisten).toHaveBeenCalledTimes(1);
 });

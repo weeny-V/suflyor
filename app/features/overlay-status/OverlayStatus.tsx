@@ -108,8 +108,7 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   };
 
   return (
-    // a middle click would start autoscroll with its own cursor, and the cursor is seen in a screen share
-    <div className="overlay" onMouseDown={(e) => e.button === 1 && e.preventDefault()}>
+    <div className="overlay">
       <div className="drag" data-tauri-drag-region />
       <div className="device">{audio.device ?? strings.noDevice}</div>
       <LevelMeter db={audio.db} />

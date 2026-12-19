@@ -432,28 +432,6 @@ describe("OverlayStatus: answers", () => {
     expect(screen.queryByRole("button", { name: "Настроить" })).toBeNull();
   });
 
-  test("a middle click does not start autoscroll, which has its own cursor", () => {
-    useEngine.setState({ ...open });
-    render(<OverlayStatus send={vi.fn(() => true)} />);
-    apply({
-      type: "answer.started",
-      id: 1,
-      utterance_ids: [1],
-      question: "Кто ты?",
-      lang: "ru",
-      forced: false,
-      replaces: null,
-    });
-    for (const el of [
-      screen.getByRole("region", { name: "Ответы" }),
-      screen.getByText("«Кто ты?»"),
-      screen.getByRole("status"),
-    ]) {
-      expect(fireEvent.mouseDown(el, { button: 1 })).toBe(false); // false: prevented
-      expect(fireEvent.mouseDown(el, { button: 0 })).toBe(true);
-    }
-  });
-
   test("nothing here opens a window of its own: no tooltips, no suggestions", () => {
     const device = "Наушники (Realtek High Definition Audio)";
     useEngine.setState({ ...open, audio: { running: true, device, db: -30 } });

@@ -1,0 +1,112 @@
+.section.profiles,
+.section.editor {
+  max-width: 640px;
+}
+.profiles ul,
+.files ul {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+.profiles li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid #00000018;
+}
+.profiles li.chosen {
+  border-left-color: #16a34a;
+  background: #16a34a14;
+}
+.profiles .about {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profiles .about .hint {
+  margin: 0;
+}
+.profiles .confirm {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+}
+.editor .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 0 4px;
+}
+.editor .field input,
+.editor .field textarea {
+  font: inherit;
+  padding: 4px 6px;
+}
+.editor .field textarea {
+  resize: vertical;
+}
+.editor > .error {
+  margin: 4px 0;
+}
+.editor .label {
+  margin: 12px 0 4px;
+}
+.editor .row {
+  align-items: center;
+}
+.editor .created {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #16a34a14;
+}
+.leave .confirm {
+  margin-top: 8px;
+}
+.files {
+  margin: 24px 0;
+}
+/* the last column is for the button, also while there is none */
+.files li {
+  display: grid;
+  grid-template-columns: 1fr 1fr 80px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid #00000018;
+}
+.files li button {
+  justify-self: end;
+}
+.files .file-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.files li .hint,
+.files li .error {
+  margin: 0;
+}
+.files .drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  margin: 12px 0;
+  padding: 20px 12px;
+  border: 2px dashed #00000040;
+  border-radius: 8px;
+}
+.files .drop.over {
+  border-color: #16a34a;
+  background: #16a34a14;
+}

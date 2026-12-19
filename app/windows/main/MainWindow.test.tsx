@@ -1,0 +1,163 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Command, Event, SttProvider } from "../../lib/ws/protocol";
+import { initialView, useEngine } from "../../features/engine/store";
+import { MainWindow } from "./MainWindow";
+
+const quitApp = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("../../lib/tauri/engine", () => ({ quitApp, onMainWindowClosed: () => () => {} }));
+
+beforeEach(() => {
+  quitApp.mockClear();
+  useEngine.setState({ ...initialView });
+});
+afterEach(cleanup);
+
+const apply = (e: Event) => act(() => useEngine.getState().apply(e));
+const keys = (soniox: boolean, gladia: boolean, anthropic = true) =>
+  apply({ type: "keys.state", soniox, gladia, anthropic });
+const settings = (stt_provider: SttProvider) =>
+  apply({
+    type: "settings.state",
+    stt_provider,
+    stt_languages: ["ru", "uk", "en"],
+    answer_model: "claude-sonnet-5-5",
+    detector_model: "claude-haiku-5-5",
+    overlay_size: "medium",
+  });
+const setup = (send = vi.fn((_cmd: Command) => true)) => {
+  render(<MainWindow send={send} />);
+  return send;
+};
+const button = (name: string) => screen.getByRole("button", { name });
+const tab = (name: string) => screen.getByRole("tab", { name });
+
+describe("wizard or tabs", () => {
+  test("shows neither before the engine snapshots arrive", () => {
+    setup();
+    expect(screen.getByText("Подключаюсь к движку…")).toBeTruthy();
+    keys(false, false);
+    expect(screen.getByText("Подключаюсь к движку…")).toBeTruthy(); // settings.state still missing
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByText(/Первый запуск/)).toBeNull();
+  });
+
+  test("without a key for the chosen provider: the wizard", () => {
+    setup();
+    keys(false, true);
+    settings("soniox");
+    expect(screen.getByText(/Первый запуск/)).toBeTruthy();
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });
+
+  test("with a key: the tabs", () => {
+    setup();
+    keys(true, false);
+    settings("soniox");
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Профили", "Настройки", "Клавиши"]);
+    expect(tab("Профили").getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByText(/Первый запуск/)).toBeNull();
+  });
+
+  test("without a Claude key the settings come first: «Настроить» in the overlay leads here", () => {
+    setup();
+    keys(true, false, false);
+    settings("soniox");
+    expect(tab("Настройки").getAttribute("aria-selected")).toBe("true");
+  });
+
+  test("the wizard goes away when the key turns out to be there", () => {
+    setup();
+    keys(false, false);
+    settings("soniox");
+    expect(screen.getByText(/Первый запуск/)).toBeTruthy();
+    keys(true, false);
+    expect(screen.queryByText(/Первый запуск/)).toBeNull();
+  });
+
+  test("a key submitted in the wizard does not pull it away", () => {
+    setup();
+    keys(false, false);
+    settings("soniox");
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    fireEvent.click(button("Проверить"));
+    keys(true, false);
+    apply({ type: "keys.checked", provider: "soniox", ok: true });
+    expect(screen.getByText("Включи любое видео")).toBeTruthy();
+    fireEvent.click(button("Дальше"));
+    fireEvent.click(button("Пропустить")); // the first profile
+    expect(screen.getByRole("tablist")).toBeTruthy();
+  });
+
+  test("a provider without a key, or a deleted key, in the settings is not a first run", () => {
+    setup();
+    keys(false, true);
+    settings("gladia");
+    settings("soniox");
+    keys(false, false);
+    expect(screen.queryByText(/Первый запуск/)).toBeNull();
+    fireEvent.click(tab("Настройки"));
+    expect(screen.getByRole("radio", { name: "Soniox" })).toBeTruthy();
+  });
+});
+
+describe("around them", () => {
+  const open = (send?: ReturnType<typeof setup>) => {
+    const used = setup(send);
+    keys(true, true);
+    settings("gladia");
+    return used;
+  };
+
+  test("failed send shows a message", () => {
+    open(vi.fn(() => false));
+    fireEvent.click(tab("Настройки"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Русский" }));
+    expect(screen.getByRole("alert").textContent).toBe("Нет связи с движком, попробуй ещё раз");
+    fireEvent.click(tab("Клавиши")); // it was about the other tab
+    expect(screen.getByRole("alert").textContent).toBe("");
+  });
+
+  test("the hotkeys have a tab", () => {
+    open();
+    fireEvent.click(tab("Клавиши"));
+    expect(screen.getByText("Ctrl+Shift+A")).toBeTruthy();
+    expect(screen.getByText(/значок и это окно вернутся/)).toBeTruthy();
+  });
+
+  test("the app can be quit from anywhere", () => {
+    setup();
+    fireEvent.click(button("Выйти из Суфлёра")); // not even connected
+    keys(true, true);
+    settings("gladia");
+    for (const name of ["Профили", "Настройки", "Клавиши"]) {
+      fireEvent.click(tab(name));
+      expect(button("Выйти из Суфлёра")).toBeTruthy();
+    }
+    expect(quitApp).toHaveBeenCalledTimes(1);
+  });
+
+  test("quitting asks first if a profile is not saved", () => {
+    open();
+    fireEvent.click(button("Новый профиль"));
+    fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Экзамен" } });
+    fireEvent.click(tab("Клавиши"));
+    button("Выйти из Суфлёра").focus();
+    fireEvent.click(button("Выйти из Суфлёра"));
+    expect(quitApp).not.toHaveBeenCalled();
+    fireEvent.click(button("Остаться"));
+    expect(document.activeElement).toBe(button("Выйти из Суфлёра"));
+    fireEvent.click(button("Выйти из Суфлёра"));
+    fireEvent.click(button("Выйти без сохранения"));
+    expect(quitApp).toHaveBeenCalledTimes(1);
+  });
+
+  test("nothing here opens a window of its own", () => {
+    open();
+    const { body } = document;
+    expect(body.querySelector("select, datalist, [title], [list], [required]")).toBeNull();
+    for (const field of body.querySelectorAll("input:not([type=radio], [type=checkbox], [type=file]), textarea")) {
+      expect(field.getAttribute("autocomplete")).toBe("off");
+    }
+  });
+});
