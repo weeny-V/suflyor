@@ -27,5 +27,9 @@ def logs_dir() -> Path:
     return _sub("logs")
 
 
+def profiles_dir() -> Path:
+    return _sub("profiles")
+
+
 def settings_file() -> Path:
     return data_dir() / "settings.json"

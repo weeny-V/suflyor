@@ -17,6 +17,9 @@ a = Analysis(  # noqa: F821
         "comtypes",
         "pycaw.pycaw",
         "pycaw.constants",
+        "pypdfium2",
+        "PIL.Image",
+        "PIL.ImageOps",
         # keyring picks its backend through entry points, invisible to the analysis
         "keyring.backends.Windows",
         "httpx",
