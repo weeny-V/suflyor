@@ -170,6 +170,7 @@ export function reduce(s: EngineView, e: Event): EngineView {
         ...s,
         keys,
         received: { ...s.received, keys: true },
+        error: clearIf(s.error, "KEY_SAVE_FAILED"),
         keyCheck: s.keyCheck && keys[s.keyCheck.provider] !== s.keys[s.keyCheck.provider] ? null : s.keyCheck,
         sttError: keys[s.settings.sttProvider]
           ? { them: clearIf(s.sttError.them, "STT_NO_KEY"), me: clearIf(s.sttError.me, "STT_NO_KEY") }

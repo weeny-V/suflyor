@@ -34,7 +34,8 @@
         "FILE_PASSWORD",
         "FILE_BROKEN",
         "FILE_EMPTY",
-        "SETTINGS_SAVE_FAILED"
+        "SETTINGS_SAVE_FAILED",
+        "KEY_SAVE_FAILED"
       ]
     },
     "ErrorDetails": {

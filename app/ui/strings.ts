@@ -53,6 +53,7 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   FILE_BROKEN: () => "Не удалось прочитать файл. Открой его и сохрани заново.",
   FILE_EMPTY: () => "В файле нет текста.",
   SETTINGS_SAVE_FAILED: () => "Не удалось сохранить настройки. Проверь место на диске; подробности — в логе.",
+  KEY_SAVE_FAILED: () => "Не удалось сохранить или удалить ключ в Windows. Попробуй ещё раз; подробности — в логе.",
 };
 
 /** The result of «check the key» in the main window: nothing reconnects there, and the

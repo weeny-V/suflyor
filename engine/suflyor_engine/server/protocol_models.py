@@ -45,6 +45,7 @@ class ErrorCode(
             'FILE_BROKEN',
             'FILE_EMPTY',
             'SETTINGS_SAVE_FAILED',
+            'KEY_SAVE_FAILED',
         ]
     ]
 ):
@@ -79,6 +80,7 @@ class ErrorCode(
         'FILE_BROKEN',
         'FILE_EMPTY',
         'SETTINGS_SAVE_FAILED',
+        'KEY_SAVE_FAILED',
     ]
 
 

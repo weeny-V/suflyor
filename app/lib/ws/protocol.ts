@@ -78,7 +78,8 @@ export type ErrorCode =
   | "FILE_PASSWORD"
   | "FILE_BROKEN"
   | "FILE_EMPTY"
-  | "SETTINGS_SAVE_FAILED";
+  | "SETTINGS_SAVE_FAILED"
+  | "KEY_SAVE_FAILED";
 export type Source = "them" | "me";
 export type AnswerLang = "ru" | "uk" | "en" | "other";
 export type AnswerPart = "bullets" | "body";

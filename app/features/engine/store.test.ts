@@ -223,6 +223,15 @@ describe("reduce: transcript and stt", () => {
     expect(silence.sttError.them?.code).toBe("STT_BAD_KEY");
   });
 
+  test("a key that could not be saved is not an STT error and goes away when a key is saved", () => {
+    const s = reduce(initialView, error("KEY_SAVE_FAILED"));
+    expect(s.error?.code).toBe("KEY_SAVE_FAILED");
+    expect(s.sttError.them).toBeNull();
+    const saved = { type: "keys.state", soniox: true, gladia: false, anthropic: false } as const;
+    expect(reduce(s, saved).error).toBeNull();
+    expect(reduce(reduce(s, error("AUDIO_SILENCE")), saved).error?.code).toBe("AUDIO_SILENCE");
+  });
+
   test.each(["STT_NO_KEY", "STT_BAD_KEY", "STT_NO_BALANCE"] as const)(
     "%s survives a silence error and the sound coming back",
     (code) => {

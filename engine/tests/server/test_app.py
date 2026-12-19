@@ -600,7 +600,24 @@ class BrokenKeyStore:
         raise RuntimeError("no backend")
 
 
-async def test_key_store_failure_reports_stt_failed(tmp_path, stt, caplog):
+@pytest.mark.parametrize("provider", ["soniox", "gladia", "anthropic"])
+@pytest.mark.parametrize("key", ["SECRET", ""])
+async def test_key_that_cannot_be_saved_or_deleted(tmp_path, stt, provider, key):
+    """One code for all: it is neither the recognition nor an answer that failed."""
+    stt.keys = BrokenKeyStore()  # type: ignore[assignment]
+    async with running(make_server(tmp_path, stt)) as srv, await open_client(srv) as a:
+        await snapshot(a)
+        command = {"type": "keys.set", "provider": provider, "key": key}
+        await a.send(json.dumps(command))
+        await a.send('{"type":"ping"}')
+        await next_event(a, "pong")
+        errors = [m for m in map(json.loads, a.frames) if m["type"] == "error"]
+        assert [(e["code"], e["details"]) for e in errors[-1:]] == [
+            ("KEY_SAVE_FAILED", {"provider": provider})
+        ]
+
+
+async def test_key_store_failure_is_reported(tmp_path, stt, caplog):
     stt.keys = BrokenKeyStore()  # type: ignore[assignment]
     srv = make_server(tmp_path, stt)
     ready = asyncio.Event()
@@ -610,7 +627,8 @@ async def test_key_store_failure_reports_stt_failed(tmp_path, stt, caplog):
         async with await open_client(srv) as a:
             await next_event(a, "settings.state")  # the snapshot still arrives
             await a.send('{"type":"keys.set","provider":"soniox","key":"SECRET"}')
-            err = await next_event(a, "error", code="STT_FAILED")
+            err = await next_event(a, "error", code="KEY_SAVE_FAILED")
+            assert err["details"] == {"provider": "soniox"}
             assert "SECRET" not in json.dumps(err)
             await a.send('{"type":"keys.check","provider":"soniox"}')
             checked = await next_event(a, "keys.checked")

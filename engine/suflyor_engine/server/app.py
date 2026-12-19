@@ -419,7 +419,7 @@ class EngineServer(AudioSink):
             log.exception("cannot save the %s key", provider)
             reply(
                 make_error(
-                    "LLM_FAILED" if provider == CLAUDE else "STT_FAILED",
+                    "KEY_SAVE_FAILED",
                     f"cannot save the key: {type(e).__name__}",
                     {"provider": provider},
                 )

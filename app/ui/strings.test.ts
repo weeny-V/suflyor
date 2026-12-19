@@ -15,6 +15,12 @@ describe("errorText", () => {
     }
   });
 
+  test("a key that could not be saved or deleted: one text for both", () => {
+    expect(errorText.KEY_SAVE_FAILED()).toBe(
+      "Не удалось сохранить или удалить ключ в Windows. Попробуй ещё раз; подробности — в логе.",
+    );
+  });
+
   test("the Claude key texts point at the Claude console", () => {
     expect(errorText.LLM_BAD_KEY()).toContain("platform.claude.com");
     expect(errorText.LLM_NO_KEY()).toBe("Чтобы получать ответы, добавь ключ Claude — Ctrl+Shift+Alt+O");
