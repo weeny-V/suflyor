@@ -178,7 +178,7 @@ what to say aloud: 2 to 6 spoken sentences that carry on from <said>
 
 **Files:** Modify `core/answer_prompt.py`, `core/answer_service.py` и тесты.
 
-**Interfaces — Produces:** `build_prompt(active, context, question, screen: str | None = None)`; при `screen` в `volatile` перед `<question>` идёт `<screen_task>…</screen_task>` (ответ, шаги, код, ≤ 6000 знаков). В `ANSWER_SYSTEM` — одно правило: если вопрос о ней, отвечать по ней, иначе не упоминать.
+**Interfaces — Produces:** `build_prompt(active, context, question, screen: str | None = None)`; при `screen` в `volatile` перед `<question>` идёт `<screen_task>…</screen_task>` (ответ, шаги, код; ≤ 6000 знаков, лишнее срезается с конца кода, ответ и шаги остаются целыми). В `ANSWER_SYSTEM` — одно правило: если вопрос о ней, отвечать по ней, иначе не упоминать.
 
 - [ ] **Step 1: Тесты** — последняя готовая задача моложе 10 минут попадает в запрос, старше или незаконченная — нет; после `start()` — нет; без задачи `volatile` прежний байт в байт; текст экранирован.
 - [ ] **Step 2–3:** FAIL → реализация → зелёные. Прежние тесты промпта проходят.
