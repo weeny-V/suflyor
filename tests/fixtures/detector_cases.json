@@ -1,1449 +1,1163 @@
 [
- {
-  "id": "ru-01",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Расскажите, пожалуйста, как вы подходите к код-ревью и на что в первую очередь смотрите, когда получаете чужой пулл-реквест"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-02",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "а вот скажите вы с кубернетисом работали или только с докером"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-03",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Меня слышно?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "ru-04",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Добрый день, спасибо, что дождались, сейчас подключу коллегу"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "ru-05",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Сейчас... так, где у меня тут этот отчёт, секунду"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "ru-06",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Ну и кому это надо, спрашивается? Никому."
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "ru-07",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Вы работали с докером? А, да, вижу, в резюме написано."
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "ru-08",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Давайте теперь про тот случай, когда вы"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-09",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Ну а теперь, смотрите,",
-   "как бы вы спроектировали очередь задач для рассылки писем"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
+  {
+    "id": "ru-01",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": [
+      "Расскажите, пожалуйста, как вы подходите к код-ревью и на что в первую очередь смотрите, когда получаете чужой пулл-реквест"
+    ],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
   },
-  "tags": [
-   "split"
-  ]
- },
- {
-  "id": "ru-10",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Ну, в смысле, автотесты"
-  ],
-  "previous_question": "Как вы тестируете фронтенд?",
-  "expect": {
-   "verdict": "question",
-   "lang": "ru",
-   "continues_previous": true
-  }
- },
- {
-  "id": "ru-11",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Я имею в виду, сколько лет вы пишете на нём в продакшене?"
-  ],
-  "previous_question": "Какой у вас опыт с Пайтоном?",
-  "expect": {
-   "verdict": "question",
-   "lang": "ru",
-   "continues_previous": true
-  }
- },
- {
-  "id": "ru-12",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "А в каком часовом поясе вы сейчас находитесь?"
-  ],
-  "previous_question": "Как вы тестируете фронтенд?",
-  "expect": {
-   "verdict": "question",
-   "lang": "ru",
-   "continues_previous": false
-  }
- },
- {
-  "id": "ru-13",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Сколько займёт перенос данных из старой системы, если у нас там около трёх миллионов записей?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-14",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "и по цене там что, скидка за год предусмотрена или нет"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-15",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Почему кнопка отмены у вас справа, а не слева, как везде в системе?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-16",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Покажите на схеме, где у вас хранятся сессии пользователей"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-17",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Олег, а как вы планируете закрывать баги из этого списка?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-18",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "ну расскажи как ты с пастгрес скалью работал индексы там настраивал"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-19",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Хорошо, тогда на этом у меня всё, до связи"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "ru-20",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Кажется, у вас звук пропал, вы нас слышите?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "ru-21",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Скажите, а если мы вдруг захотим"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-22",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [],
-  "new": [
-   "Влад, а ты что думаешь про микросервисы?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-23",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [],
-  "new": [
-   "Влат, а как у тебя с автотестами"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-24",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [],
-  "new": [
-   "Олег, а ты успел посмотреть тот пулл-реквест?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "other_person",
-   "addressee": "Олег"
-  }
- },
- {
-  "id": "ru-25",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [],
-  "new": [
-   "Коллеги, кто может ответить, как у нас устроен деплой?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
+  {
+    "id": "ru-02",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["а вот скажите вы с кубернетисом работали или только с докером"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
   },
-  "tags": [
-   "group"
-  ]
- },
- {
-  "id": "ru-26",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [
-   "Влад, у меня к тебе вопрос."
-  ],
-  "new": [
-   "как ты выбирал базу данных для проекта"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-27",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [],
-  "new": [
-   "Интересно, а что будет, если сервер упадёт во время миграции?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-28",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [
-   "Олег, у меня к тебе вопрос по релизу."
-  ],
-  "new": [
-   "Когда ты планируешь выкатывать изменения на прод?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "other_person"
-  }
- },
- {
-  "id": "ru-29",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [],
-  "new": [
-   "Влад, у меня к тебе вот какой вопрос, насчёт нашей прошлой"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "ru"
-  }
- },
- {
-  "id": "ru-30",
-  "mode": "only_me",
-  "names": [
-   "Влад",
-   "Владислав"
-  ],
-  "recent": [],
-  "new": [
-   "Влад, спасибо, в целом всё понятно"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "ru",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "uk-01",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Розкажіть, будь ласка, як ви підходите до оцінки термінів, коли в завданні багато невідомих, і що робите, якщо плани зірвалися"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-02",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "а ви взагалі з редісом працювали чи тільки з постгресом"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-03",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Мене чути?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "uk-04",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Дякую, що зателефонували, зараз перевірю ваше замовлення, залишайтеся на лінії"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "uk-05",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Так, зачекайте... де ж у мене цей лист, зараз знайду"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "uk-06",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Ну і хто це тепер читатиме, га? Ніхто."
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "uk-07",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Ви працювали з докером? А, так, бачу, у резюме написано."
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "uk-08",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "А розкажіть мені про той випадок, коли ви"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-09",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Добре, а тепер дивіться,",
-   "як би ви організували резервне копіювання для бази на сто гігабайтів?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
+  {
+    "id": "ru-03",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Меня слышно?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    }
   },
-  "tags": [
-   "split"
-  ]
- },
- {
-  "id": "uk-10",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Ну, тобто інтеграційні тести"
-  ],
-  "previous_question": "Як ви тестуєте бекенд?",
-  "expect": {
-   "verdict": "question",
-   "lang": "uk",
-   "continues_previous": true
-  }
- },
- {
-  "id": "uk-11",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Я маю на увазі, скільки років ви пишете на ньому в продакшені?"
-  ],
-  "previous_question": "Який у вас досвід із Пайтоном?",
-  "expect": {
-   "verdict": "question",
-   "lang": "uk",
-   "continues_previous": true
-  }
- },
- {
-  "id": "uk-12",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "А коли ви могли б вийти на роботу?"
-  ],
-  "previous_question": "Як ви тестуєте бекенд?",
-  "expect": {
-   "verdict": "question",
-   "lang": "uk",
-   "continues_previous": false
-  }
- },
- {
-  "id": "uk-13",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Чи можна підключити ваш сервіс до нашої бухгалтерської системи, чи потрібна окрема розробка?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-14",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "а знижка за річну підписку у вас є чи ні"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-15",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Чому на цьому екрані три різні шрифти, це так і задумано?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-16",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Покажіть, будь ласка, де у вас зберігаються налаштування користувача"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-17",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Остапе, а як ви плануєте закривати помилки зі списку?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-18",
-  "mode": "all",
-  "names": [],
-  "recent": [
-   "Добре, дякую, що знайшли час.",
-   "Перейдімо до технічної частини."
-  ],
-  "new": [
-   "а скажи пожалуйста как ты с тестами работал юнит тесты писал"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
+  {
+    "id": "ru-04",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Добрый день, спасибо, что дождались, сейчас подключу коллегу"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    }
   },
-  "tags": [
-   "hard"
-  ]
- },
- {
-  "id": "uk-19",
-  "mode": "all",
-  "names": [],
-  "recent": [
-   "Нам потрібен хтось, хто добре знається на бекенді."
-  ],
-  "new": [
-   "а какой у вас опыт в этом направлении расскажите"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
+  {
+    "id": "ru-05",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Сейчас... так, где у меня тут этот отчёт, секунду"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    }
   },
-  "tags": [
-   "hard"
-  ]
- },
- {
-  "id": "uk-20",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Гаразд, тоді на цьому все, до зв'язку"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "uk-21",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Здається, у вас пропав звук, ви нас чуєте?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "uk-22",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Скажіть, а якщо ми раптом захочемо"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-23",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [],
-  "new": [
-   "Оксано, а що ти думаєш про мікросервіси?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-24",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [],
-  "new": [
-   "Аксано, як там у тебе з автотестами"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-25",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [],
-  "new": [
-   "Остапе, а ти встиг подивитися той пулл-реквест?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "other_person",
-   "addressee": "Остап"
-  }
- },
- {
-  "id": "uk-26",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [],
-  "new": [
-   "Колеги, хто скаже, як у нас влаштований деплой?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
+  {
+    "id": "ru-06",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Ну и кому это надо, спрашивается? Никому."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    }
   },
-  "tags": [
-   "group"
-  ]
- },
- {
-  "id": "uk-27",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [
-   "Оксано, у мене до тебе питання."
-  ],
-  "new": [
-   "як ти обирала базу даних для проєкту"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-28",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [],
-  "new": [
-   "Цікаво, а що буде, якщо сервер впаде під час міграції?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-29",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [
-   "Остапе, у мене до тебе питання щодо релізу."
-  ],
-  "new": [
-   "Коли ти плануєш викочувати зміни на прод?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "other_person"
-  }
- },
- {
-  "id": "uk-30",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [],
-  "new": [
-   "Оксано, у мене до тебе таке питання, щодо нашого минулого"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "uk"
-  }
- },
- {
-  "id": "uk-31",
-  "mode": "only_me",
-  "names": [
-   "Оксана"
-  ],
-  "recent": [],
-  "new": [
-   "Оксано, дякую, загалом усе зрозуміло"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "uk",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "en-01",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Could you walk me through a time when a project you owned went off track, and what you personally did to bring it back?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-02",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "so um have you ever worked with like kafka or just rabbit"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-03",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Can you hear me okay?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "en-04",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Thanks for holding, I'm just pulling up your account now"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "en-05",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Hmm, where did I put that link, one sec"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "en-06",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "I mean, who reads these long release notes anyway, right?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "en-07",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Did you ever use Terraform? Oh wait, it's on the second page of your CV."
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "en-08",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "So I'd like to hear about the time when you were"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-09",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Okay, now imagine",
-   "you have to migrate a live database with no downtime, how would you go about it?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
+  {
+    "id": "ru-07",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Вы работали с докером? А, да, вижу, в резюме написано."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    }
   },
-  "tags": [
-   "split"
-  ]
- },
- {
-  "id": "en-10",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "I mean, end to end tests"
-  ],
-  "previous_question": "How do you test your frontend?",
-  "expect": {
-   "verdict": "question",
-   "lang": "en",
-   "continues_previous": true
-  }
- },
- {
-  "id": "en-11",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "What I'm asking is how many years have you used it in production?"
-  ],
-  "previous_question": "What's your experience with Python?",
-  "expect": {
-   "verdict": "question",
-   "lang": "en",
-   "continues_previous": true
-  }
- },
- {
-  "id": "en-12",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "And when would you be able to start?"
-  ],
-  "previous_question": "How do you test your frontend?",
-  "expect": {
-   "verdict": "question",
-   "lang": "en",
-   "continues_previous": false
-  }
- },
- {
-  "id": "en-13",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Is it possible to host the whole thing in our own cloud account, or does it have to run on your side?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-14",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "and what happens to the price if we double the number of seats mid-year"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-15",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Why did we put the filter panel behind a button instead of keeping it visible?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-16",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Show me where in the code the retry logic lives"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-17",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Maria, how are you planning to close the bugs from that list?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-18",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "uh what was your role exactly on that payments thing at your last place"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-19",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Alright, that's all from my side, talk soon"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "en-20",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "I think your audio dropped for a second, are you still with us?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "not_question"
-  }
- },
- {
-  "id": "en-21",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "Können Sie uns kurz erklären, wie Sie bei Ihrem letzten Projekt mit Kubernetes gearbeitet haben?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "other"
+  {
+    "id": "ru-08",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Давайте теперь про тот случай, когда вы"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "ru"
+    }
   },
-  "lang_override": true
- },
- {
-  "id": "en-22",
-  "mode": "all",
-  "names": [],
-  "recent": [],
-  "new": [
-   "So, if a customer asks for"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-23",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [],
-  "new": [
-   "Alex, what do you think about microservices?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-24",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [],
-  "new": [
-   "Alix, how are you doing with the automated tests"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-25",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [],
-  "new": [
-   "Maria, did you get a chance to look at that pull request?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "other_person",
-   "addressee": "Maria"
-  }
- },
- {
-  "id": "en-26",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [],
-  "new": [
-   "Does anyone here know how our deployment works?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
+  {
+    "id": "ru-09",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Ну а теперь, смотрите,", "как бы вы спроектировали очередь задач для рассылки писем"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    },
+    "tags": ["split"]
   },
-  "tags": [
-   "group"
-  ]
- },
- {
-  "id": "en-27",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [
-   "Alex, I've got a question for you."
-  ],
-  "new": [
-   "how did you pick the database for the project"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "question",
-   "lang": "en"
+  {
+    "id": "ru-10",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Ну, в смысле, автотесты"],
+    "previous_question": "Как вы тестируете фронтенд?",
+    "expect": {
+      "verdict": "question",
+      "lang": "ru",
+      "continues_previous": true
+    }
+  },
+  {
+    "id": "ru-11",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Я имею в виду, сколько лет вы пишете на нём в продакшене?"],
+    "previous_question": "Какой у вас опыт с Пайтоном?",
+    "expect": {
+      "verdict": "question",
+      "lang": "ru",
+      "continues_previous": true
+    }
+  },
+  {
+    "id": "ru-12",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["А в каком часовом поясе вы сейчас находитесь?"],
+    "previous_question": "Как вы тестируете фронтенд?",
+    "expect": {
+      "verdict": "question",
+      "lang": "ru",
+      "continues_previous": false
+    }
+  },
+  {
+    "id": "ru-13",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Сколько займёт перенос данных из старой системы, если у нас там около трёх миллионов записей?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-14",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["и по цене там что, скидка за год предусмотрена или нет"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-15",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Почему кнопка отмены у вас справа, а не слева, как везде в системе?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-16",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Покажите на схеме, где у вас хранятся сессии пользователей"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-17",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Олег, а как вы планируете закрывать баги из этого списка?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-18",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["ну расскажи как ты с пастгрес скалью работал индексы там настраивал"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-19",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Хорошо, тогда на этом у меня всё, до связи"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "ru-20",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Кажется, у вас звук пропал, вы нас слышите?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "ru-21",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Скажите, а если мы вдруг захотим"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-22",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": [],
+    "new": ["Влад, а ты что думаешь про микросервисы?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-23",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": [],
+    "new": ["Влат, а как у тебя с автотестами"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-24",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": [],
+    "new": ["Олег, а ты успел посмотреть тот пулл-реквест?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "other_person",
+      "addressee": "Олег"
+    }
+  },
+  {
+    "id": "ru-25",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": [],
+    "new": ["Коллеги, кто может ответить, как у нас устроен деплой?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    },
+    "tags": ["group"]
+  },
+  {
+    "id": "ru-26",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": ["Влад, у меня к тебе вопрос."],
+    "new": ["как ты выбирал базу данных для проекта"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-27",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": [],
+    "new": ["Интересно, а что будет, если сервер упадёт во время миграции?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-28",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": ["Олег, у меня к тебе вопрос по релизу."],
+    "new": ["Когда ты планируешь выкатывать изменения на прод?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "other_person"
+    }
+  },
+  {
+    "id": "ru-29",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": [],
+    "new": ["Влад, у меня к тебе вот какой вопрос, насчёт нашей прошлой"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "ru"
+    }
+  },
+  {
+    "id": "ru-30",
+    "mode": "only_me",
+    "names": ["Влад", "Владислав"],
+    "recent": [],
+    "new": ["Влад, спасибо, в целом всё понятно"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "uk-01",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": [
+      "Розкажіть, будь ласка, як ви підходите до оцінки термінів, коли в завданні багато невідомих, і що робите, якщо плани зірвалися"
+    ],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-02",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["а ви взагалі з редісом працювали чи тільки з постгресом"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-03",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Мене чути?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "uk-04",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Дякую, що зателефонували, зараз перевірю ваше замовлення, залишайтеся на лінії"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "uk-05",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Так, зачекайте... де ж у мене цей лист, зараз знайду"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "uk-06",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Ну і хто це тепер читатиме, га? Ніхто."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "uk-07",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Ви працювали з докером? А, так, бачу, у резюме написано."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "uk-08",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["А розкажіть мені про той випадок, коли ви"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-09",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Добре, а тепер дивіться,", "як би ви організували резервне копіювання для бази на сто гігабайтів?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    },
+    "tags": ["split"]
+  },
+  {
+    "id": "uk-10",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Ну, тобто інтеграційні тести"],
+    "previous_question": "Як ви тестуєте бекенд?",
+    "expect": {
+      "verdict": "question",
+      "lang": "uk",
+      "continues_previous": true
+    }
+  },
+  {
+    "id": "uk-11",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Я маю на увазі, скільки років ви пишете на ньому в продакшені?"],
+    "previous_question": "Який у вас досвід із Пайтоном?",
+    "expect": {
+      "verdict": "question",
+      "lang": "uk",
+      "continues_previous": true
+    }
+  },
+  {
+    "id": "uk-12",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["А коли ви могли б вийти на роботу?"],
+    "previous_question": "Як ви тестуєте бекенд?",
+    "expect": {
+      "verdict": "question",
+      "lang": "uk",
+      "continues_previous": false
+    }
+  },
+  {
+    "id": "uk-13",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Чи можна підключити ваш сервіс до нашої бухгалтерської системи, чи потрібна окрема розробка?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-14",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["а знижка за річну підписку у вас є чи ні"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-15",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Чому на цьому екрані три різні шрифти, це так і задумано?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-16",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Покажіть, будь ласка, де у вас зберігаються налаштування користувача"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-17",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Остапе, а як ви плануєте закривати помилки зі списку?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-18",
+    "mode": "all",
+    "names": [],
+    "recent": ["Добре, дякую, що знайшли час.", "Перейдімо до технічної частини."],
+    "new": ["а скажи пожалуйста как ты с тестами работал юнит тесты писал"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    },
+    "tags": ["hard"]
+  },
+  {
+    "id": "uk-19",
+    "mode": "all",
+    "names": [],
+    "recent": ["Нам потрібен хтось, хто добре знається на бекенді."],
+    "new": ["а какой у вас опыт в этом направлении расскажите"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    },
+    "tags": ["hard"]
+  },
+  {
+    "id": "uk-20",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Гаразд, тоді на цьому все, до зв'язку"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "uk-21",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Здається, у вас пропав звук, ви нас чуєте?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "uk-22",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Скажіть, а якщо ми раптом захочемо"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-23",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": [],
+    "new": ["Оксано, а що ти думаєш про мікросервіси?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-24",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": [],
+    "new": ["Аксано, як там у тебе з автотестами"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-25",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": [],
+    "new": ["Остапе, а ти встиг подивитися той пулл-реквест?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "other_person",
+      "addressee": "Остап"
+    }
+  },
+  {
+    "id": "uk-26",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": [],
+    "new": ["Колеги, хто скаже, як у нас влаштований деплой?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    },
+    "tags": ["group"]
+  },
+  {
+    "id": "uk-27",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": ["Оксано, у мене до тебе питання."],
+    "new": ["як ти обирала базу даних для проєкту"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-28",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": [],
+    "new": ["Цікаво, а що буде, якщо сервер впаде під час міграції?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-29",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": ["Остапе, у мене до тебе питання щодо релізу."],
+    "new": ["Коли ти плануєш викочувати зміни на прод?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "other_person"
+    }
+  },
+  {
+    "id": "uk-30",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": [],
+    "new": ["Оксано, у мене до тебе таке питання, щодо нашого минулого"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "uk"
+    }
+  },
+  {
+    "id": "uk-31",
+    "mode": "only_me",
+    "names": ["Оксана"],
+    "recent": [],
+    "new": ["Оксано, дякую, загалом усе зрозуміло"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "en-01",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": [
+      "Could you walk me through a time when a project you owned went off track, and what you personally did to bring it back?"
+    ],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-02",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["so um have you ever worked with like kafka or just rabbit"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-03",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Can you hear me okay?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "en-04",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Thanks for holding, I'm just pulling up your account now"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "en-05",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Hmm, where did I put that link, one sec"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "en-06",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["I mean, who reads these long release notes anyway, right?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "en-07",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Did you ever use Terraform? Oh wait, it's on the second page of your CV."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "en-08",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["So I'd like to hear about the time when you were"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-09",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Okay, now imagine", "you have to migrate a live database with no downtime, how would you go about it?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    },
+    "tags": ["split"]
+  },
+  {
+    "id": "en-10",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["I mean, end to end tests"],
+    "previous_question": "How do you test your frontend?",
+    "expect": {
+      "verdict": "question",
+      "lang": "en",
+      "continues_previous": true
+    }
+  },
+  {
+    "id": "en-11",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["What I'm asking is how many years have you used it in production?"],
+    "previous_question": "What's your experience with Python?",
+    "expect": {
+      "verdict": "question",
+      "lang": "en",
+      "continues_previous": true
+    }
+  },
+  {
+    "id": "en-12",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["And when would you be able to start?"],
+    "previous_question": "How do you test your frontend?",
+    "expect": {
+      "verdict": "question",
+      "lang": "en",
+      "continues_previous": false
+    }
+  },
+  {
+    "id": "en-13",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Is it possible to host the whole thing in our own cloud account, or does it have to run on your side?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-14",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["and what happens to the price if we double the number of seats mid-year"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-15",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Why did we put the filter panel behind a button instead of keeping it visible?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-16",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Show me where in the code the retry logic lives"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-17",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Maria, how are you planning to close the bugs from that list?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-18",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["uh what was your role exactly on that payments thing at your last place"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-19",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Alright, that's all from my side, talk soon"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "en-20",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["I think your audio dropped for a second, are you still with us?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    }
+  },
+  {
+    "id": "en-21",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Können Sie uns kurz erklären, wie Sie bei Ihrem letzten Projekt mit Kubernetes gearbeitet haben?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "other"
+    },
+    "lang_override": true
+  },
+  {
+    "id": "en-22",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["So, if a customer asks for"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-23",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": [],
+    "new": ["Alex, what do you think about microservices?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-24",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": [],
+    "new": ["Alix, how are you doing with the automated tests"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-25",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": [],
+    "new": ["Maria, did you get a chance to look at that pull request?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "other_person",
+      "addressee": "Maria"
+    }
+  },
+  {
+    "id": "en-26",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": [],
+    "new": ["Does anyone here know how our deployment works?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    },
+    "tags": ["group"]
+  },
+  {
+    "id": "en-27",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": ["Alex, I've got a question for you."],
+    "new": ["how did you pick the database for the project"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-28",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": [],
+    "new": ["I wonder what happens if the server goes down mid-migration"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-29",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": ["Maria, I have a question about the release."],
+    "new": ["When are you planning to push this to prod?"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "other_person"
+    }
+  },
+  {
+    "id": "en-30",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": [],
+    "new": ["Alex, I have a question for you about our last"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "en"
+    }
+  },
+  {
+    "id": "en-31",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": [],
+    "new": ["Alex, thanks, that all makes sense"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    }
   }
- },
- {
-  "id": "en-28",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [],
-  "new": [
-   "I wonder what happens if the server goes down mid-migration"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-29",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [
-   "Maria, I have a question about the release."
-  ],
-  "new": [
-   "When are you planning to push this to prod?"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "other_person"
-  }
- },
- {
-  "id": "en-30",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [],
-  "new": [
-   "Alex, I have a question for you about our last"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "incomplete",
-   "lang": "en"
-  }
- },
- {
-  "id": "en-31",
-  "mode": "only_me",
-  "names": [
-   "Alex",
-   "Alexander"
-  ],
-  "recent": [],
-  "new": [
-   "Alex, thanks, that all makes sense"
-  ],
-  "previous_question": null,
-  "expect": {
-   "verdict": "skip",
-   "lang": "en",
-   "reason": "not_question"
-  }
- }
 ]
