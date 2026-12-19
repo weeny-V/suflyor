@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Icon } from "./Icon";
 import "./ui.css";
 
 export type Option = { value: string; label: string; hint?: string };
@@ -58,7 +59,7 @@ export function Dropdown({ label, options, value, onChange }: Props) {
         onBlur={() => setActive(null)}
       >
         <span id={`${id}-value`}>{options[chosen]?.label}</span>
-        <span aria-hidden="true">▾</span>
+        <Icon name="chevron" />
       </button>
       {open ? (
         // the focus stays on the button, so a click in the list must not take it

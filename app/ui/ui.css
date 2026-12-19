@@ -1,43 +1,188 @@
-/* Shared parts of the main window. */
+/* Shared parts of the main window. Colours, fonts and radii come from tokens.css. */
+.app {
+  margin: 0;
+  background: var(--porcelain);
+  color: var(--ink);
+  font: 15px/1.45 var(--font);
+}
+html:has(.app) {
+  scrollbar-color: var(--edge) var(--porcelain);
+}
+.app input,
+.app textarea,
+.app button {
+  font: inherit;
+  color: inherit;
+}
+.app code,
+.app kbd {
+  font-family: var(--mono);
+}
+.app :focus-visible {
+  outline: 2.5px solid var(--act);
+  outline-offset: 2px;
+}
+.app ::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+.app ::-webkit-scrollbar-track {
+  background: var(--porcelain);
+}
+.app ::-webkit-scrollbar-thumb {
+  background: var(--edge);
+  border: 3px solid var(--porcelain);
+  border-radius: 6px;
+}
+
+/* buttons: a plain one is the secondary one */
+.app button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--white);
+  color: var(--ink);
+  padding: 7px 14px;
+  white-space: nowrap;
+}
+.app button:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--act-tint);
+}
+.app button.primary {
+  border-color: transparent;
+  background: var(--act);
+  color: var(--white);
+  font-weight: 500;
+}
+.app button.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--rail-active);
+}
+.app button.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--act);
+  padding: 7px 8px;
+}
+.app button.quiet:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--act-tint);
+}
+.app button.danger {
+  border-color: transparent;
+  background: var(--bad);
+  color: var(--white);
+  font-weight: 500;
+}
+.app button.danger:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--ink);
+}
+.app button:disabled,
+.app button[aria-disabled="true"] {
+  border-color: transparent;
+  background: var(--disabled-bg);
+  color: var(--disabled-ink);
+  opacity: 1;
+}
+.app button.quiet:disabled,
+.app button.quiet[aria-disabled="true"] {
+  background: none;
+}
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* fields */
+.app input:not([type="radio"]):not([type="checkbox"]),
+.app textarea {
+  width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--white);
+  padding: 8px 10px;
+}
+.app input:disabled,
+.app textarea:disabled {
+  background: var(--disabled-bg);
+  color: var(--disabled-ink);
+}
+
 .tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  border-bottom: 1px solid #00000030;
+  border-bottom: 1px solid var(--rule);
   margin-bottom: 16px;
 }
-.tabs [role="tab"] {
+.app .tabs [role="tab"] {
   border: 0;
   border-bottom: 3px solid transparent;
+  border-radius: 0;
   background: none;
   color: inherit;
-  font: inherit;
   padding: 8px 12px;
 }
-.tabs [role="tab"]:hover {
-  background: #0000000d;
+.app .tabs [role="tab"]:hover {
+  background: var(--act-tint);
 }
-.tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: #16a34a;
+.app .tabs [role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--act);
   font-weight: 600;
 }
+
+/* segments of one frame; the input is hidden but still takes the arrows and the focus */
 .radios {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  max-width: 100%;
   margin-bottom: 8px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--white);
+  overflow: hidden;
 }
+.radios label {
+  position: relative;
+  padding: 7px 18px;
+}
+.radios input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  overflow: hidden;
+}
+.radios label:has(input:checked) {
+  background: var(--act);
+  color: var(--white);
+}
+.radios label:has(input:focus-visible) {
+  outline: 2.5px solid var(--act);
+  outline-offset: 2px;
+}
+
 .confirm {
-  border: 1px solid #00000030;
-  border-radius: 6px;
-  background: #00000008;
-  padding: 8px 12px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--porcelain);
+  padding: 12px 14px;
 }
 .confirm .row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
 }
+
 .dropdown {
   display: flex;
   flex-direction: column;
@@ -45,8 +190,7 @@
   gap: 4px;
   margin: 12px 0;
 }
-.dropdown [role="combobox"] {
-  display: flex;
+.app .dropdown [role="combobox"] {
   justify-content: space-between;
   gap: 12px;
   min-width: 240px;
@@ -54,24 +198,40 @@
 }
 /* in the flow of the page, not over it: at the bottom of the window it would be cut off */
 .dropdown [role="listbox"] {
-  box-sizing: border-box;
   width: 100%;
-  border: 1px solid #00000040;
-  border-radius: 4px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--white);
+  overflow: hidden;
 }
 .dropdown [role="option"] {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 0 16px;
-  padding: 6px 8px;
+  padding: 8px 12px;
 }
 .dropdown [role="option"] .hint {
   margin: 0;
 }
 .dropdown [role="option"].active {
-  background: #16a34a26;
+  background: var(--act-tint);
 }
 .dropdown [role="option"][aria-selected="true"] span:first-child {
   font-weight: 600;
+}
+
+/* the small level meter of the overlay strip; the overlay itself is restyled in its own files */
+.level-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+.level-bars i {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--level-off);
+}
+.level-bars i.on {
+  background: var(--go);
 }

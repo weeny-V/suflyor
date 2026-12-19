@@ -3,7 +3,7 @@ html {
   scroll-padding: 56px 0 136px;
 }
 main {
-  font-family: "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font);
   padding: 24px 24px 0;
 }
 main h1 {

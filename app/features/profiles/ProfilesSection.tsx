@@ -110,6 +110,7 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
                 question={strings.profileDeleteAsk(p.name)}
                 yes={strings.profileDelete}
                 no={strings.cancel}
+                danger
                 onConfirm={() => void remove(p.id)}
                 onCancel={() => setAsking(null)}
               />
