@@ -171,6 +171,21 @@ def test_separator_is_never_shown_even_without_bullets():
     assert sources == (("file", 2),)
 
 
+@pytest.mark.parametrize("line", ["- ---", "* ---", "-   --- "])
+def test_separator_written_as_a_bullet(line):
+    """Haiku does it now and then."""
+    text = f"- a\n{line}\nSpoken\n@@ general\n"
+    expected = ({"bullets": "a", "body": "Spoken"}, (("general", None),))
+    assert parse([text]) == expected
+    assert parse(list(text)) == expected
+
+
+def test_bullet_that_begins_with_dashes_is_a_bullet():
+    for bullet in ("-5 degrees", "--verbose prints more", "--- or so"):
+        assert parse([f"- {bullet}\n---\nSpoken"])[0]["bullets"] == bullet
+        assert parse(list(f"- {bullet}\n---\nSpoken"))[0]["bullets"] == bullet
+
+
 def test_first_dashes_line_is_the_separator_after_late_text():
     out, _ = parse([LATE_TEXT])
     assert out == {"bullets": "a", "body": "Spoken line\n- not a bullet\nmore"}

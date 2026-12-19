@@ -6,6 +6,7 @@ The answer should be: bullet lines ("- text"), a line "---", the spoken text, a 
   starts with a bullet mark ("- ", "* ", "• ", "1. ", "1) ") is a bullet, also after an
   intro. Marks of any kind in the body (after "---" or after the bullets) are text.
 - The first line that is exactly "---" is the separator, wherever it is. It is never shown.
+  So is a bullet with nothing but "---" in it ("- ---").
 - A line starting with "@@" is the source line; it is never shown and ends the answer.
 
 What `feed` and `finish` deliver, however the text was cut into chunks (the pieces of
@@ -20,7 +21,8 @@ one part joined together are always the same):
   answer ends ("@", "-", "--" alone on the last line) is dropped.
 
 Text is delivered as early as possible: only the start of a line that may still turn
-into a marker (a lone "-", "--", "@", or a number up to its "." or ")") is held back,
+into a marker (a lone "-", "--", "@", a number up to its "." or ")", or the dashes a
+bullet begins with) is held back,
 and spaces at the end of a line or of the text until something follows them.
 """
 
@@ -51,6 +53,7 @@ class AnswerParser:
         self._ws = ""  # spaces (and in the body line breaks) held until text follows
         self._bullets_started = False  # some bullet text was delivered
         self._bullet_has_text = False  # the current bullet has text
+        self._dashes = ""  # what the current bullet begins with: maybe the separator
         self._body_has_text = False
         self._gap = False  # bullets or the separator came after body text
         self._sources: list[AnswerOrigin] = []
@@ -140,6 +143,7 @@ class AnswerParser:
         self._phase = "bullets"
         self._line = ""
         self._bullet_has_text = False
+        self._dashes = ""
         if self._body_has_text:
             self._gap = True
         self._ws = ""
@@ -159,12 +163,7 @@ class AnswerParser:
             self._read_sources(s[2:])
             self._phase = "done"
         elif s == "---" and not self._separated:
-            self._separated = True
-            self._phase = "body"
-            if self._body_has_text:
-                self._gap = True
-            self._ws = ""
-            self._new_line()
+            self._separate()
         elif s == "---":
             self._ws += "---"  # text, but only if more text follows
             self._body_char("\n")
@@ -179,9 +178,31 @@ class AnswerParser:
             self._body_char("\n")
             self._new_line()
 
+    def _separate(self) -> None:
+        self._separated = True
+        self._phase = "body"
+        if self._body_has_text:
+            self._gap = True
+        self._ws = ""
+        self._new_line()
+
     # -- delivery -----------------------------------------------------------------
 
     def _bullet_char(self, ch: str) -> None:
+        if not self._bullet_has_text:
+            if ch == "-" and not self._ws:
+                self._dashes += ch
+                return
+            if ch in " \t" and self._dashes:
+                self._ws += ch
+                return
+            if ch == "\n" and self._dashes == "---" and not self._separated:
+                self._separate()
+                return
+            if self._dashes:  # it was text after all
+                ws, self._ws = self._ws, ""
+                self._bullet_text(self._dashes)
+                self._ws = ws
         if ch == "\n":
             self._ws = ""
             self._new_line()
@@ -190,12 +211,15 @@ class AnswerParser:
             if self._bullet_has_text:
                 self._ws += ch
             return
+        self._bullet_text(ch)
+
+    def _bullet_text(self, text: str) -> None:
         if not self._bullet_has_text:
             self._bullet_has_text = True
             if self._bullets_started:
                 self._emit("bullets", "\n")
             self._bullets_started = True
-        self._emit("bullets", self._ws + ch)
+        self._emit("bullets", self._ws + text)
         self._ws = ""
 
     def _body_char(self, ch: str) -> None:
