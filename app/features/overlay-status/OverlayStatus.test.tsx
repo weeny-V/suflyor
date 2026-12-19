@@ -46,10 +46,10 @@ describe("OverlayStatus", () => {
     useEngine.setState({ ...open });
     const send = vi.fn(() => true);
     render(<OverlayStatus send={send} />);
-    fireEvent.click(screen.getByRole("button", { name: "● Запись" }));
+    fireEvent.click(screen.getByRole("button", { name: "Запись" }));
     expect(send).toHaveBeenCalledWith({ type: "record.start" });
     act(() => useEngine.getState().apply({ type: "record.state", recording: true, seconds: 65 }));
-    fireEvent.click(screen.getByRole("button", { name: "■ Стоп 1:05" }));
+    fireEvent.click(screen.getByRole("button", { name: "Стоп 1:05" }));
     expect(send).toHaveBeenLastCalledWith({ type: "record.stop" });
   });
 
@@ -59,7 +59,7 @@ describe("OverlayStatus", () => {
     render(<OverlayStatus send={send} />);
     const label = screen.getByPlaceholderText("метка, напр. ru-en") as HTMLInputElement;
     fireEvent.change(label, { target: { value: "  ru-en  " } });
-    fireEvent.click(screen.getByRole("button", { name: "● Запись" }));
+    fireEvent.click(screen.getByRole("button", { name: "Запись" }));
     expect(send).toHaveBeenCalledWith({ type: "record.start", label: "ru-en" });
     act(() => useEngine.getState().apply({ type: "record.state", recording: true, seconds: 0 }));
     expect(label.disabled).toBe(true); // fixed for the running recording
@@ -70,7 +70,7 @@ describe("OverlayStatus", () => {
     const send = vi.fn(() => true);
     render(<OverlayStatus send={send} />);
     fireEvent.change(screen.getByPlaceholderText("метка, напр. ru-en"), { target: { value: "   " } });
-    fireEvent.click(screen.getByRole("button", { name: "● Запись" }));
+    fireEvent.click(screen.getByRole("button", { name: "Запись" }));
     expect(send).toHaveBeenCalledWith({ type: "record.start" });
   });
 
@@ -94,9 +94,9 @@ describe("OverlayStatus", () => {
     render(<OverlayStatus send={send} />);
     fireEvent.click(screen.getByRole("button", { name: "Слушать" }));
     expect(send).toHaveBeenCalledWith({ type: "audio.start" });
-    act(() => useEngine.getState().apply({ type: "answers.state", state: "ready", code: null }));
     act(() => useEngine.getState().apply({ type: "audio.state", running: true, device: "Колонки" }));
     expect(screen.getByText("Колонки")).toBeTruthy();
+    act(() => useEngine.getState().apply({ type: "answers.state", state: "ready", code: null }));
     fireEvent.click(screen.getByRole("button", { name: "Стоп" }));
     expect(send).toHaveBeenLastCalledWith({ type: "audio.stop" });
   });
@@ -132,12 +132,104 @@ describe("OverlayStatus", () => {
     expect(screen.getByText("Сохранено: call.wav")).toBeTruthy();
   });
 
-  test("level meter width follows db", () => {
+  test("the level bars follow db", () => {
     useEngine.setState({ ...open, audio: { running: true, device: "A", db: -30 } });
     render(<OverlayStatus send={vi.fn(() => true)} />);
     const bar = screen.getByRole("meter");
     expect(bar.getAttribute("aria-valuenow")).toBe("-30");
-    expect((bar.firstElementChild as HTMLElement).style.width).toBe("50%");
+    expect(bar.querySelectorAll(".on")).toHaveLength(3);
+  });
+});
+
+describe("OverlayStatus: the strip and the start block", () => {
+  const apply = (e: Event) => act(() => useEngine.getState().apply(e));
+  const started: Event = {
+    type: "answer.started",
+    kind: "speech",
+    id: 1,
+    utterance_ids: [1],
+    question: "Кто ты?",
+    lang: "ru",
+    forced: false,
+    replaces: null,
+  };
+
+  test("the device and the label are there before listening and not during it", () => {
+    useEngine.setState({ ...open, audio: { running: false, device: "Колонки", db: -120 } });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByText("Не слушаю")).toBeTruthy();
+    expect(screen.getByText("Колонки")).toBeTruthy();
+    expect(screen.getByLabelText("Метка записи")).toBeTruthy();
+    apply({ type: "answers.state", state: "ready", code: null });
+    expect(screen.getByText("Слушаю")).toBeTruthy();
+    expect(screen.queryByText("Колонки")).toBeNull();
+    expect(screen.queryByLabelText("Метка записи")).toBeNull();
+  });
+
+  test("a label typed before listening goes with a recording started during it", () => {
+    useEngine.setState({ ...open });
+    const send = vi.fn(() => true);
+    render(<OverlayStatus send={send} />);
+    fireEvent.change(screen.getByLabelText("Метка записи"), { target: { value: "ru-en" } });
+    apply({ type: "answers.state", state: "ready", code: null });
+    fireEvent.click(screen.getByRole("button", { name: "Запись" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "record.start", label: "ru-en" });
+  });
+
+  test("no link is said in the strip", () => {
+    useEngine.setState({ ...open, answersState: { state: "ready", code: null } });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply({ type: "stt.state", source: "them", state: "reconnecting", provider: "gladia", retry_in_s: 4 });
+    expect(screen.getByText("Нет связи")).toBeTruthy();
+    apply({ type: "stt.state", source: "them", state: "live", provider: "gladia" });
+    expect(screen.getByText("Слушаю")).toBeTruthy();
+    act(() => useEngine.getState().setConn("closed"));
+    expect(screen.getByText("Нет связи")).toBeTruthy();
+  });
+
+  test("there is one status line, also when a key is missing", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    const status = screen.getByRole("status");
+    apply({ type: "answers.state", state: "blocked", code: "LLM_NO_KEY" });
+    expect(screen.getAllByRole("status")).toEqual([status]);
+    expect(screen.getAllByRole("button", { name: "Настроить" })).toHaveLength(1);
+    apply(started);
+    expect(screen.getAllByRole("status")).toEqual([status]);
+    expect(screen.getAllByRole("button", { name: "Настроить" })).toHaveLength(1);
+  });
+
+  test("the same when the recognition key is missing while listening", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    const status = screen.getByRole("status");
+    apply({ type: "answers.state", state: "ready", code: null });
+    apply({ type: "stt.state", source: "them", state: "stopped", provider: "gladia" });
+    apply({ type: "error", code: "STT_NO_KEY", debug: "d" });
+    expect(screen.getAllByRole("status")).toEqual([status]);
+    expect(status.textContent).toBe(errorText.STT_NO_KEY());
+    expect(screen.getAllByRole("button", { name: "Настроить" })).toHaveLength(1);
+  });
+
+  test("the answers stay when listening is switched off, and can be started again", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply({ type: "answers.state", state: "ready", code: null });
+    apply(started);
+    apply({ type: "answer.delta", id: 1, part: "body", text: "Я разработчик." });
+    apply({ type: "answers.state", state: "off", code: null });
+    expect(screen.getByText("Я разработчик.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Слушать" })).toBeTruthy();
+    expect(screen.getByLabelText("Метка записи")).toBeTruthy();
+  });
+
+  test("the window can be dragged by the strip and by its state word, not by its buttons", () => {
+    useEngine.setState({ ...open, answersState: { state: "ready", code: null } });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    const word = screen.getByText("Слушаю");
+    expect(word.hasAttribute("data-tauri-drag-region")).toBe(true);
+    expect(word.parentElement?.hasAttribute("data-tauri-drag-region")).toBe(true);
+    expect(screen.getByRole("button", { name: "Стоп" }).closest("button[data-tauri-drag-region]")).toBeNull();
   });
 });
 

@@ -1,10 +1,15 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Command, Event } from "../../lib/ws/protocol";
+import { useState, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { initialView, useEngine } from "../engine/store";
 import { FirstRun } from "./FirstRun";
+import type { WizardStep } from "./WizardSteps";
 
-beforeEach(() => useEngine.setState({ ...initialView, received: { keys: true, settings: true } }));
+beforeEach(() => {
+  useEngine.setState({ ...initialView, received: { keys: true, settings: true } });
+  Object.assign(Element.prototype, { scrollIntoView: vi.fn() }); // jsdom has none
+});
 afterEach(cleanup);
 
 const apply = (e: Event) => act(() => useEngine.getState().apply(e));
@@ -28,8 +33,14 @@ const profile = {
   tokens: 0,
 };
 
+/** The step is kept by the window. */
+function Wizard(props: Omit<ComponentProps<typeof FirstRun>, "step" | "onStep">) {
+  const [step, setStep] = useState<WizardStep>("stt");
+  return <FirstRun {...props} step={step} onStep={setStep} />;
+}
+
 function step2(send = vi.fn((_cmd: Command) => true), onDone = vi.fn()) {
-  render(<FirstRun send={send} onDone={onDone} />);
+  render(<Wizard send={send} onDone={onDone} />);
   fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
   fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
   act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: true }));
@@ -39,7 +50,7 @@ function step2(send = vi.fn((_cmd: Command) => true), onDone = vi.fn()) {
 describe("FirstRun", () => {
   test("step 1: check saves the key, asks for the check and clears the field", () => {
     const send = vi.fn(() => true);
-    render(<FirstRun send={send} onDone={vi.fn()} />);
+    render(<Wizard send={send} onDone={vi.fn()} />);
     const input = screen.getByLabelText("Ключ API") as HTMLInputElement;
     expect(input.type).toBe("password");
     expect(input.autocomplete).toBe("off");
@@ -55,19 +66,19 @@ describe("FirstRun", () => {
   });
 
   test("Gladia is the default provider and comes first in the picker", () => {
-    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];
     expect(radios.map((r) => r.parentElement?.textContent)).toEqual(["Gladia", "Soniox"]);
     expect(radios[0].checked).toBe(true);
   });
 
   test("step 1: check is disabled while the field is empty", () => {
-    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
     expect((screen.getByRole("button", { name: "Проверить" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   test("step 1: a failed check shows the error text and stays on step 1", () => {
-    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "bad" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
     act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_BAD_KEY" }));
@@ -77,7 +88,7 @@ describe("FirstRun", () => {
 
   test("a stale result from before is not taken for the new check", () => {
     useEngine.setState({ keyCheck: { provider: "gladia", ok: true } });
-    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
     expect(screen.queryByText("Включи любое видео")).toBeNull();
   });
 
@@ -131,7 +142,7 @@ describe("FirstRun", () => {
 
   test("retry after a network failure sends only keys.check, without retyping", () => {
     const send = vi.fn((_cmd: Command) => true);
-    render(<FirstRun send={send} onDone={vi.fn()} />);
+    render(<Wizard send={send} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "good" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
     act(() =>
@@ -150,7 +161,7 @@ describe("FirstRun", () => {
   test("spaces only with a saved key: the check goes out, the saved key is not touched", () => {
     const send = vi.fn((_cmd: Command) => true);
     useEngine.setState({ keys: { soniox: false, gladia: true, anthropic: false } });
-    render(<FirstRun send={send} onDone={vi.fn()} />);
+    render(<Wizard send={send} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
     expect(send.mock.calls).toEqual([[{ type: "keys.check", provider: "gladia" }]]);
@@ -167,7 +178,7 @@ describe("FirstRun", () => {
   test.each(["STT_NETWORK", "STT_RATE_LIMIT", "STT_FAILED"] as const)(
     "a failed check (%s) does not promise a reconnect",
     (code) => {
-      render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+      render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
       fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
       fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
       act(() => useEngine.getState().apply({ type: "keys.checked", provider: "gladia", ok: false, code }));
@@ -179,7 +190,7 @@ describe("FirstRun", () => {
 
   test("after a failed check the key can be deleted and step 1 stays", () => {
     const send = vi.fn((_cmd: Command) => true);
-    render(<FirstRun send={send} onDone={vi.fn()} />);
+    render(<Wizard send={send} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "bad" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
     act(() =>
@@ -201,7 +212,7 @@ describe("FirstRun", () => {
   });
 
   test("a key that could not be saved does not move on, even if the old one works", () => {
-    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "new" } });
     fireEvent.click(button("Проверить"));
     apply({ type: "error", code: "KEY_SAVE_FAILED", details: { provider: "gladia" }, debug: "" });
@@ -211,7 +222,7 @@ describe("FirstRun", () => {
 
   test("a key typed for one provider is never sent for the other", () => {
     const send = vi.fn((_cmd: Command) => true);
-    render(<FirstRun send={send} onDone={vi.fn()} />);
+    render(<Wizard send={send} onDone={vi.fn()} />);
     const input = () => screen.getByLabelText("Ключ API") as HTMLInputElement;
     fireEvent.change(input(), { target: { value: "gladia-key" } });
     const soniox = screen.getByRole("radio", { name: "Soniox" });
@@ -224,7 +235,7 @@ describe("FirstRun", () => {
   });
 
   const submitted = (code: "STT_NETWORK" | "STT_NO_BALANCE" | "STT_BAD_KEY") => {
-    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
     fireEvent.click(button("Проверить"));
     apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false, verdicts: [], changed: "gladia" });
@@ -244,8 +255,23 @@ describe("FirstRun", () => {
     expect(screen.queryByRole("button", { name: "Продолжить с сохранённым ключом" })).toBeNull();
   });
 
+  test("the result of a check is brought into view, and the focus stays", () => {
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
+    const { scrollIntoView } = Element.prototype;
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    expect(scrollIntoView).not.toHaveBeenCalled(); // there is nothing to see yet
+    button("Проверить").focus();
+    fireEvent.click(button("Проверить"));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_NETWORK" });
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    expect(vi.mocked(scrollIntoView).mock.contexts.at(-1)).toBe(screen.getByRole("status"));
+    expect(document.activeElement).toBe(button("Проверить"));
+  });
+
   test("a check cut off by a lost connection does not lock the step", async () => {
-    render(<FirstRun send={vi.fn(() => true)} onDone={vi.fn()} />);
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
     fireEvent.click(button("Проверить"));
     apply({ type: "keys.state", soniox: false, gladia: true, anthropic: false, verdicts: [], changed: "gladia" });
@@ -269,6 +295,32 @@ describe("the sound step and a window that goes away", () => {
     all.send.mockClear();
     return all;
   };
+
+  const starts = () => apply({ type: "audio.state", running: true, device: "A" });
+
+  test("a double click on «Слушать» does not go on: «Дальше» stands before it and does not move", () => {
+    step2();
+    const order = button("Дальше").compareDocumentPosition(button("Слушать"));
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("«Слушать» hands the focus on when it goes away", () => {
+    step2();
+    button("Слушать").focus();
+    fireEvent.click(button("Слушать"));
+    apply({ type: "audio.level", db: -20 }); // not before
+    expect(document.activeElement).toBe(button("Слушать"));
+    starts();
+    expect(document.activeElement).toBe(button("Дальше"));
+  });
+
+  test("a focus that is elsewhere stays there", () => {
+    step2();
+    const title = screen.getByRole("heading", { name: "Включи любое видео" });
+    expect(document.activeElement).toBe(title);
+    starts(); // Ctrl+Shift+L
+    expect(document.activeElement).toBe(title);
+  });
 
   test("wizard stops listening when the window hides", () => {
     const { send } = listen();

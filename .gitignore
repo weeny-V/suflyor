@@ -13,3 +13,6 @@ tests/fixtures/audio/*.ref.txt
 .superpowers/
 engine/dist/
 engine/build/
+
+# design skill working files
+.impeccable/

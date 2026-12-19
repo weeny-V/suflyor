@@ -170,6 +170,24 @@ describe("AnswerList: what a card shows", () => {
     expect(document.body.textContent).not.toContain("**");
   });
 
+  test("every sentence of the full answer is a line of its own", () => {
+    render(<AnswerList />);
+    apply(started(1), delta(1, "body", "Один упал. Остальные работают."), done(1));
+    expect(screen.getByText("Один упал.").tagName).toBe("P");
+    expect(screen.getByText("Остальные работают.").tagName).toBe("P");
+  });
+
+  test("a new piece keeps the sentences before it: the same elements, only the last one changes", () => {
+    render(<AnswerList />);
+    apply(started(1), delta(1, "body", "Один упал. Остальные"));
+    const first = screen.getByText("Один упал.");
+    const last = screen.getByText("Остальные");
+    apply(delta(1, "body", " работают. Дальше"));
+    expect(screen.getByText("Один упал.")).toBe(first);
+    expect(screen.getByText("Остальные работают.")).toBe(last);
+    expect(screen.getByText("Дальше").tagName).toBe("P");
+  });
+
   test("a marker cut in half by the stream is not shown; a star that ends the answer is", () => {
     render(<AnswerList />);
     apply(started(1), delta(1, "bullets", "Не бери SELECT *"));
@@ -219,15 +237,15 @@ describe("AnswerList: what a card shows", () => {
         { kind: "template", name: null },
       ]),
     );
-    expect(screen.getByText("📄 из: resume.pdf, вакансия.docx")).toBeTruthy();
-    expect(screen.getByText("🌐 из общих знаний")).toBeTruthy();
-    expect(screen.getByText("✏️ В файлах этого нет — подставь своё")).toBeTruthy();
+    expect(screen.getByText("из: resume.pdf, вакансия.docx")).toBeTruthy();
+    expect(screen.getByText("из общих знаний")).toBeTruthy();
+    expect(screen.getByText("В файлах этого нет — подставь своё")).toBeTruthy();
   });
 
   test("an answer without known sources has no source line", () => {
     render(<AnswerList />);
     apply(started(1), delta(1, "body", "a"), done(1));
-    expect(document.body.textContent).not.toMatch(/📄|🌐|✏️/u);
+    expect(document.body.textContent).toBe("«Вопрос 1?»a");
   });
 
   test("the flag names the language; other languages have none", () => {

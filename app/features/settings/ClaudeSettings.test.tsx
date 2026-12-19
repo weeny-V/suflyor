@@ -131,3 +131,9 @@ test("overlay size is sent", () => {
   expect(send).toHaveBeenCalledWith({ type: "settings.set", overlay_size: "large" });
   expect(size("Большое").checked).toBe(true);
 });
+
+test("what the size is about is written next to the choice", () => {
+  render(<ClaudeSettings send={vi.fn(() => true)} />);
+  expect(screen.getByText("Размер")).toBeTruthy();
+  expect(screen.getByRole("radiogroup", { name: "Размер" })).toBeTruthy();
+});

@@ -2,9 +2,6 @@ html,
 body {
   margin: 0;
   background: transparent;
-  font-family: "Segoe UI", system-ui, sans-serif;
-  font-size: 13px;
-  color: #eee;
   user-select: none;
 }
 /* The cursor is part of a screen share while the overlay is not: any cursor change over
@@ -15,93 +12,268 @@ body,
 .overlay * {
   cursor: default !important;
 }
+/* The small window; the larger ones only widen the column of the line and the spoken text. */
 .overlay {
-  box-sizing: border-box;
+  --gutter: 30px;
+  --say: 18px/24.5px var(--font);
   height: 100vh;
-  padding: 0 12px 12px;
-  background: rgba(20, 20, 24, 0.82);
-  border-radius: 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  overflow: hidden;
+  border-radius: var(--r-overlay);
+  background: var(--overlay-bg);
+  color: var(--white);
+  font: 14px/19px var(--font);
+  overflow-wrap: anywhere;
 }
-.drag {
-  height: 16px;
-  margin: 0 -12px;
+@media (min-width: 400px) {
+  .overlay {
+    --gutter: 34px;
+    --say: 19px/26px var(--font);
+  }
 }
-.device {
+@media (min-width: 500px) {
+  .overlay {
+    --gutter: 36px;
+    --say: 20px/28px var(--font);
+  }
+}
+.overlay ::selection {
+  background: var(--line);
+  color: var(--ink);
+}
+.overlay :focus-visible {
+  outline: 2.5px solid var(--line);
+  outline-offset: 2px;
+}
+
+/* buttons: a plain one has a border; one amber button at most is on the screen */
+.overlay button {
+  flex: none;
+  border: 1.5px solid var(--edge-on-navy);
+  border-radius: var(--r-control);
+  background: none;
+  padding: 4px 11px;
+  color: var(--white);
+  font: inherit;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  opacity: 0.85;
 }
-.meter {
+.overlay button:hover:not(:disabled) {
+  background: var(--rail-active);
+}
+.overlay button.primary {
+  border-color: transparent;
+  background: var(--line);
+  padding: 9px 18px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.overlay button.primary:hover:not(:disabled) {
+  background: var(--key-word);
+}
+.overlay button:disabled {
+  border-color: var(--level-off);
+  background: none;
+  color: var(--partial);
+}
+.overlay .record {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.record .mark {
+  width: 8px;
   height: 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
 }
-.meter-fill {
-  height: 100%;
-  background: #4ade80;
-  transition: width 80ms linear;
+.overlay .record.live:not(:disabled) {
+  color: var(--recording);
 }
-.buttons {
+.record.live .mark {
+  border-radius: 0;
+  background: currentColor;
+}
+
+/* the strip: what is going on, in one line */
+.strip {
+  flex: none;
   display: flex;
+  align-items: center;
   gap: 8px;
+  height: 40px;
+  padding: 0 8px 0 12px;
+  background: var(--deep);
+  color: var(--soft);
 }
-button {
+/* the bars are not a drag region themselves: the pointer goes through to the strip */
+.strip .level-bars {
+  pointer-events: none;
+}
+.strip .state {
   flex: 1;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.16);
-  color: inherit;
-  font: inherit;
+  white-space: nowrap;
 }
-/* a direct child of the column: it must not take the free height like the row buttons */
-.configure {
-  flex: 0 0 auto;
+.overlay .strip .record {
+  border-color: transparent;
 }
-button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.26);
+.overlay .strip .record:not(.live):not(:disabled) {
+  color: var(--soft);
 }
-button:disabled {
-  opacity: 0.4;
+
+/* before listening */
+.start {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 8px;
+  padding: 18px 16px;
 }
-.label {
-  flex: 1;
+.start .device {
+  flex: 0 0 100%;
+  overflow: hidden;
+  color: var(--soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.overlay .start .primary {
+  flex: 0 0 100%;
+  padding: 11.5px; /* 13 px with the border */
+  font-size: 18px;
+  line-height: 26px;
+}
+.start .label {
+  flex: 1 1 0;
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--edge-on-navy);
+  border-radius: var(--r-control);
+  background: var(--deep);
+  padding: 6px 10px;
   color: inherit;
   font: inherit;
+  text-overflow: ellipsis;
   user-select: text;
 }
-.label::placeholder {
-  color: rgba(255, 255, 255, 0.45);
+.start .label::placeholder {
+  color: var(--placeholder-on-navy);
+  opacity: 1;
 }
-.label:disabled {
-  opacity: 0.4;
+.start .label:disabled {
+  border-color: var(--level-off);
+  color: var(--partial);
 }
+.start.compact {
+  gap: 6px 8px;
+  padding: 8px 14px 6px;
+}
+.overlay .start.compact .primary {
+  flex: none;
+  padding: 5.5px 14px;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* The line: every part of the conversation draws its own piece of it and its station. */
+.heard,
+.card,
+.message.station {
+  position: relative;
+  padding-left: var(--gutter);
+}
+.heard::after,
+.card::after,
+.message.station::after {
+  content: "";
+  position: absolute;
+  top: -1px; /* over the end of the piece above: no seam at a display scale like 125 % */
+  bottom: 0;
+  left: 14px;
+  width: 4px;
+  background: var(--line);
+  /* scroll anchoring must hold on to the text, not to the line */
+  overflow-anchor: none;
+}
+.heard::before,
+.card::before,
+.message.station::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  left: 9px;
+  width: 14px;
+  height: 14px;
+  border: 3.5px solid var(--line);
+  border-radius: 50%;
+  background: var(--navy);
+  overflow-anchor: none;
+}
+
 /* The transcript and the note under it change all the time, the cards below are being read:
-   a fixed height keeps the cards in place. Whole lines, so that none is cut in half. */
+   a fixed height keeps the cards in place. Four whole lines, so that none is cut in half. */
 .heard {
-  flex: 0 0 auto;
-  height: 5.6rem;
+  flex: none;
   display: flex;
   flex-direction: column;
+  height: 84px;
+  padding-top: 8px;
+  padding-right: 14px;
 }
+.heard::before {
+  top: 11px;
+  border-color: var(--go);
+}
+.heard::after {
+  top: 18px;
+}
+.heard.missed::before {
+  border-color: var(--line);
+  border-style: dotted;
+}
+.heard.off::before {
+  border-color: var(--edge-on-navy);
+}
+
 /* At the bottom for the same reason: a long message takes its height from the end of the cards. */
-.status {
-  flex: 0 0 auto;
+.message {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-top: auto;
-  line-height: 1.4;
-  opacity: 0.85;
+  padding: 9px 14px;
+  background: var(--deep);
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
 }
-.status.error {
-  color: #fca5a5;
-  opacity: 1;
+.message p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.message.error {
+  color: var(--bad-on-navy);
+}
+.message.empty {
+  padding: 0;
+}
+/* the next station of the line: nothing will come until the user does what it says */
+.message.station {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 0;
+  padding: 8px 14px 12px var(--gutter);
+  background: none;
+  font-size: 17px;
+  line-height: 24px;
+}
+.message.station::before {
+  top: 13px;
+  border-color: var(--bad-mark-on-navy);
+}
+.message.station::after {
+  bottom: auto;
+  height: 20px;
 }

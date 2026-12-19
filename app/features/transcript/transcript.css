@@ -1,19 +1,16 @@
-/* Fixed height: the overlay window never grows. Content is bottom-aligned, so when it does
-   not fit, the oldest words are cut at the top and the latest stay visible. */
+/* Runs on like one text. Content is bottom-aligned, so when it does not fit in the block
+   (its height is in overlay.css), the oldest words are cut at the top and the latest stay visible. */
 .transcript {
   flex: 0 1 auto;
   min-height: 0;
-  max-height: 8.4em;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  align-content: unsafe end;
+  color: var(--soft);
 }
-.transcript .final {
-  color: #f4f4f5;
+/* a space between two phrases, gone at the start of a line */
+.transcript span + span::before {
+  content: " ";
 }
 .transcript .pending {
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--partial);
 }

@@ -1,6 +1,15 @@
 import { describe, expect, test } from "vitest";
 import type { ErrorCode } from "../lib/ws/protocol";
-import { actionErrorText, detectorHint, errorText, keyStateText, modelHint, strings } from "./strings";
+import {
+  actionErrorText,
+  detectorHint,
+  errorText,
+  keyCheckText,
+  keyStateText,
+  modelHint,
+  refusedKeyHint,
+  strings,
+} from "./strings";
 
 describe("errorText", () => {
   const codes = Object.keys(errorText) as ErrorCode[];
@@ -19,6 +28,14 @@ describe("errorText", () => {
     expect(errorText.KEY_SAVE_FAILED()).toBe(
       "Не удалось сохранить или удалить ключ в Windows. Попробуй ещё раз; подробности — в логе.",
     );
+  });
+
+  test("a refused key: what to do is the same everywhere, the hotkey only in the overlay", () => {
+    const todo = "Проверь его в консоли app.gladia.io и введи заново";
+    expect(refusedKeyHint("gladia")).toBe(`${todo}.`);
+    expect(keyCheckText("STT_BAD_KEY", "gladia")).toBe(`Ключ не подошёл. ${todo}.`);
+    const overlay = `Ключ распознавания не подошёл. ${todo} (Ctrl+Shift+Alt+O).`;
+    expect(errorText.STT_BAD_KEY({ provider: "gladia" })).toBe(overlay);
   });
 
   test("the Claude key texts point at the Claude console", () => {

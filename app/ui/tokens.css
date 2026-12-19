@@ -1,0 +1,47 @@
+/* Every colour, font and radius of the look «Линия»; the values are in DESIGN.md. */
+:root {
+  --navy: #0b2054;
+  --deep: #081742;
+  --rail-active: #16327c;
+  --porcelain: #f3f6fd;
+  --white: #ffffff;
+  --ink: #14204a;
+  --mute: #4c5a86;
+  --rule: #d3dcf5;
+  --edge: #7085c2;
+  --act: #1d45c4;
+  --act-tint: #e4ebff;
+  --line: #ffb92e;
+  --line-tint: #fff4d9;
+  --go: #5fe0a0;
+  --go-on-light: #1f8a55;
+  --bad: #b3231a;
+  --bad-on-navy: #ffc2bd;
+  --bad-mark-on-navy: #ff7a70;
+  --warn: #7a4a00;
+  --soft: #c9d6ff;
+
+  --overlay-bg: rgba(11, 32, 84, 0.96);
+  --key-word: #ffcf6b;
+  --points: #dfe7ff;
+  --partial: #a3b4ea;
+  --source: #b4c4f7;
+  --skip: #ffd98a;
+  --edge-on-navy: #7f95dd;
+  --placeholder-on-navy: #a9baf0;
+  --level-off: #4460b4;
+  --disabled-bg: #e3e8f6;
+  --disabled-ink: #566088;
+  --recording: #ff9c94;
+
+  --font: "Fira Sans", "Segoe UI", sans-serif;
+  --mono: "Fira Mono", Consolas, monospace;
+  --r-control: 5px;
+  --r-box: 8px;
+  --r-overlay: 10px;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}

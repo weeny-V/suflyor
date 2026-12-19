@@ -1,62 +1,190 @@
-/* what gets the focus must not hide under the two strips that stay in place */
-html {
-  scroll-padding: 56px 0 136px;
+/* The frame: the rail and the page. The window itself never scrolls, only the two do. */
+body {
+  margin: 0;
+  overflow: hidden;
 }
+.app {
+  display: flex;
+  height: 100vh;
+}
+.app h1,
+.app h2,
+.app h3 {
+  margin: 0;
+  font-weight: 600;
+}
+.app h2 {
+  margin-bottom: 14px;
+  font-size: 25px;
+  line-height: 31px;
+}
+.app h2:has(+ .hint, + .form > .hint:first-child) {
+  margin-bottom: 4px;
+}
+/* a step that has just opened begins here: a mark for the keyboard, and not a ring, which
+   would look like a button */
+.app h2:focus-visible {
+  outline: none;
+  text-decoration: underline 2.5px var(--act);
+  text-underline-offset: 6px;
+}
+.app h3 {
+  margin-bottom: 6px;
+  font-size: 17px;
+  line-height: 24px;
+}
+
+.rail {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 228px;
+  overflow: hidden auto;
+  background: var(--navy);
+  padding: 24px 0 14px;
+  color: var(--white);
+  scrollbar-color: var(--edge-on-navy) var(--navy);
+}
+.rail > * {
+  flex: none;
+}
+.app .rail h1 {
+  padding: 0 22px 20px;
+  font-size: 21px;
+  line-height: 30px;
+}
+.rail-end {
+  margin-top: auto;
+  padding: 14px 10px 0;
+}
+.app .rail button:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--rail-active);
+}
+.app .rail :focus-visible {
+  outline-color: var(--line);
+}
+/* from edge to edge: a ring around it would be cut off */
+.app .rail [role="tab"]:focus-visible {
+  outline-offset: -3px;
+}
+.app .rail .quit {
+  justify-content: flex-start;
+  width: 100%;
+  margin-top: 8px;
+  border-color: transparent;
+  background: none;
+  padding: 7px 11px;
+  color: var(--white);
+  text-align: left;
+}
+.app .rail .quit[aria-disabled="true"] {
+  border-color: var(--level-off);
+  color: var(--partial);
+}
+
 main {
-  font-family: "Segoe UI", system-ui, sans-serif;
-  padding: 24px 24px 0;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
-main h1 {
-  margin-top: 0;
+.page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  /* the page must not become narrower when a question makes it longer */
+  scrollbar-gutter: stable;
+  padding: 26px 15px 28px 30px; /* and 15 px of the scrollbar */
 }
-main td:first-child {
-  padding-right: 16px;
+/* in a large window a row stays short enough to follow from the name to its button */
+.page > * {
+  max-width: 760px;
 }
-main .error {
-  color: #b91c1c;
+.page > p {
+  margin: 4px 0;
 }
-main .warning {
-  color: #92400e;
+.page:focus-visible {
+  outline-offset: -3px;
 }
-main button[aria-disabled="true"] {
-  opacity: 0.6;
+.page .error {
+  color: var(--bad);
+  font-size: 14px;
+  line-height: 20px;
 }
-/* stays in sight: the button that failed may be far down the page */
+.page .warning {
+  color: var(--warn);
+}
+/* above the page, so always in sight: the button that failed may be far down */
 .action-error {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  border-radius: 6px;
-  background: #fef2f2;
-  color: #b91c1c;
+  flex: none;
 }
 .action-error:not(:empty) {
-  margin-bottom: 12px;
+  margin: 16px 30px 10px;
+  max-width: 760px;
+  border: 1px solid var(--bad);
+  border-radius: var(--r-box);
+  background: var(--white);
   padding: 8px 12px;
+  color: var(--bad);
 }
-/* «Выйти из Суфлёра» is always in sight */
-main footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  margin-top: 24px;
-  padding: 12px 0;
-  background: Canvas;
+/* under the page and not over it: it covers nothing */
+.quit-question {
+  overflow: auto;
+  border-top: 1px solid var(--rule);
+  padding: 12px 30px 24px;
 }
-/* the hint is beside the button, and under it only in a narrow window */
-main footer .quit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
+.quit-question > * {
+  max-width: 760px;
 }
-main footer .quit p {
-  flex: 1 1 320px;
-  margin: 0;
-  font-size: 0.875em;
-  opacity: 0.8;
+
+/* a narrow window: the rail keeps everything it has, texts and buttons wrap */
+@media (max-width: 720px) {
+  .rail {
+    width: 172px;
+    padding-top: 16px;
+  }
+  .app .rail h1 {
+    padding: 0 16px 12px;
+  }
+  .rail-end {
+    padding: 10px 4px 0;
+  }
+  .rail .stations {
+    --line-x: 17px;
+  }
+  .app button {
+    white-space: normal;
+  }
+  .page {
+    padding: 16px 5px 20px 16px; /* a focus ring still fits */
+  }
+  .action-error:not(:empty) {
+    margin: 12px 16px 8px;
+  }
+  .quit-question {
+    padding: 12px 16px;
+  }
 }
-main footer .confirm {
-  max-width: 480px;
-  margin-bottom: 8px;
+/* a low window: closer together, so that quitting is in sight without scrolling the rail */
+@media (max-height: 480px) {
+  .rail {
+    padding: 12px 0 8px;
+  }
+  .app .rail h1 {
+    padding-bottom: 8px;
+  }
+  .rail .stations {
+    --gap: 7px;
+  }
+  .rail-end {
+    padding-top: 6px;
+  }
+  .app .keys-line button {
+    padding-block: 4px;
+  }
+  .app .rail .quit {
+    margin-top: 2px;
+  }
 }

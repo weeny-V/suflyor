@@ -121,7 +121,19 @@ describe("SttSettings", () => {
     render(<SttSettings send={vi.fn(() => true)} />);
     knows("soniox", false);
     expect(screen.getByText(/^Ключ не подошёл, проверен сегодня/)).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("console.soniox.com");
+    // the line above has said already that it was refused
+    const todo = "Проверь его в консоли console.soniox.com и введи заново.";
+    expect(screen.getByRole("status").textContent).toBe(todo);
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" }));
+    expect(screen.getByRole("status").textContent).toBe(todo);
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_NETWORK" }));
+    expect(screen.getByRole("status").textContent).toContain("Нет связи");
+  });
+
+  test("a refusal that the line above does not tell yet is told in full", () => {
+    render(<SttSettings send={vi.fn(() => true)} />);
+    act(() => useEngine.getState().apply({ type: "keys.checked", provider: "soniox", ok: false, code: "STT_BAD_KEY" }));
+    expect(screen.getByRole("status").textContent).toMatch(/^Ключ не подошёл\. Проверь его/);
   });
 
   test("what is known about the key of another provider is not shown", () => {

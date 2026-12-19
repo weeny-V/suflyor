@@ -143,7 +143,7 @@ describe("a task on the screen: the parts and their order", () => {
       id: 1,
       sources: [{ kind: "general", name: null }],
     });
-    const source = screen.getByText("🌐 из общих знаний");
+    const source = screen.getByText("из общих знаний");
     expect(before(screen.getByText("Конец"), source)).toBe(true);
   });
 });
