@@ -154,6 +154,17 @@ def test_several_right_options_stay_on_one_line():
     assert "letter or number" in rule
 
 
+@ALL
+def test_several_right_options_are_asked_for_on_one_line(system):
+    rule = lines_with(system, "several options are right")
+    assert '"="' in rule and "each with its letter or number" in rule
+
+
+def test_check_names_every_question_also_the_right_ones():
+    rule = lines_with(CHECK_SYSTEM, "With several questions:")
+    assert "the right ones too" in rule
+
+
 def test_only_the_result_starts_with_its_mark():
     """Any other such line after the last step would be read as the result."""
     assert "every value asked for on it" in lines_with(SOLVE_SYSTEM, "No other line")

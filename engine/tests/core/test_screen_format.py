@@ -47,11 +47,13 @@ STEPS_FIRST = (
     "@@ general"
 )
 CHAIN_LAST = "- v² = 2gh\n= 2·10·5\n\n=> 100\n= 10 м/с\n```\nx = 1\n```\n---\nТак."
+EACH_WITH_STEPS = "- 1: every day\n= 1 — B. goes\n- 2: when\n- while\n= 2 — C. were playing\n---\nТак."
 SEVERAL = "- первый\n- второй\n= 1 — B. is\n= 2 — A\n@@ 1"
 ANSWERS = [
     STEPS_FIRST,
     CHAIN_LAST,
     SEVERAL,
+    EACH_WITH_STEPS,
     FULL,
     TRICKY,
     PHYSICS,
@@ -351,6 +353,23 @@ def test_answers_to_several_questions_after_the_steps(lines):
         "result": lines,
         "body": "Так.",
     }
+
+
+def test_answers_between_the_steps_stay_in_the_result():
+    assert parse([EACH_WITH_STEPS])[0] == {
+        "bullets": "1: every day\n2: when\nwhile",
+        "result": "1 — B. goes\n2 — C. were playing",
+        "body": "Так.",
+    }
+    # also with a formula among them, and with a step after the last answer
+    out, _ = parse(["- a\n= 2 · 3\n- b\n= 1 — 6 м\n- c\n= 2 — 7 м\n- d\n---"])
+    assert out == {"bullets": "a = 2 · 3\nb\nc\nd", "result": "1 — 6 м\n2 — 7 м"}
+
+
+def test_formula_with_a_comment_is_not_an_answer_to_a_question():
+    """What the steps come to tells what the lines before it were."""
+    out, _ = parse(["- v²\n= 10 — это квадрат\n- корень\n= 3,2 м/с\n---"])
+    assert out == {"bullets": "v² = 10 — это квадрат\nкорень", "result": "3,2 м/с"}
 
 
 def test_values_with_units_are_not_answers_to_several_questions():

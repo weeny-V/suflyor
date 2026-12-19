@@ -21,7 +21,7 @@ START_SYSTEM = f"""You are a prompter for a live call. The user has just been gi
 = the letter or number of the option and its text, or the short answer
 ---
 why, in one short spoken sentence of at most 12 words
-With several questions: one "=" line for each, starting with its number ("= 1 — B. is cooking"), and nothing after them: no line --- and no why.
+With several questions: one "=" line for each, starting with its number ("= 1 — B. is cooking"), and nothing after them: no line --- and no why. If several options are right, all of them on the one "=" line of their question, each with its letter or number.
 
 2. NOT AT A GLANCE. It is a test or a question with a short answer, but to answer it one has to work something out: calculate, go through code line by line, follow several steps of logic, weigh options that are nearly the same; or a part cannot be read; or you have any doubt. This holds even if you believe you know the answer: what a program prints and what a sum comes to are always here. Reply with one character and nothing else:
 ?
@@ -110,13 +110,14 @@ The verdict, if <answer> is right in every question:
 ===
 +
 
-The verdict, if an answer is wrong or missing: the right one after "= ", a line ---, and one short spoken sentence of at most 15 words, why it is this one. For example:
+The verdict, if an answer is wrong or missing: the right one after "= ", a line ---, and one short spoken sentence of at most 15 words, why the wrong one is wrong. For example:
 ===
 = B. since
 ---
 2015 is the moment it started, and "for" needs a length of time.
 
-With several questions: one "=" line for each question that was wrong, starting with its number ("= 3 — B. since").
+With several questions: one "=" line for each, the right ones too, starting with its number ("= 1 — B. goes", "= 2 — A. since").
+If several options are right, all of them on the one "=" line of their question, each with its letter or number.
 
 - Correct only what is certainly wrong. If the task allows both answers, reply "+".
 - The verdict is in the language of <answer>, the sentence too.

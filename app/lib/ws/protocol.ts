@@ -326,7 +326,7 @@ export interface AnswerDeltaEvent {
   text: string;
 }
 /**
- * Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are empty unless it is corrected. `result` is then the whole right answer: its first lines stand for those of the quick result, in the same order, and only those that were wrong differ; lines beyond them are new
+ * Comes while the card is being written; its end is told by answer.done all the same. `result` and `why` are empty unless it is corrected. `result` is then the whole right answer: its first lines stand for those of the quick result, in the same order, and only those that were wrong differ; lines beyond them are new. With fewer lines than the quick result, the lines it leaves out were wrong
  */
 export interface AnswerCheckEvent {
   type: "answer.check";

@@ -7,10 +7,11 @@ model may deviate, so this parser takes out what a voice answer does not have an
 the rest to AnswerParser, whose rules for steps, "---" and spoken text hold here too:
 - A line that starts with "=" (but not "==" or "=>") before "---" is the result. Another
   one right after it adds a line to it.
-- Right after a step such lines are the result or the formula of the step going on. What
-  follows them tells: after another step they were the formula; after code, "---", "@@",
-  text or the end they are the result. Then, if they are not answers to several questions
-  or several options, only the last one is: "= 2 · 10 · 5", "= 100", "= 10 m/s".
+- After a step such lines are the result or the formula of the step going on. This is
+  known when the steps end: at code, "---", "@@", text or the end of the reply. If the
+  last of these lines are answers to questions or options ("1 — B. goes"), all lines like
+  that are the result, also those between the steps. Otherwise the last line is, if no
+  step follows it: "= 2 · 10 · 5", "= 100", "= 10 m/s". The others go back to their step.
 - Any other line that starts with "=" is a formula that goes on: among the steps it
   continues the last step on the same line, elsewhere it is text.
 - A line "```", alone or with a language name (and its version or attributes), opens a
@@ -30,8 +31,8 @@ one part joined together are always the same):
 - A marker that is unfinished when the answer ends ("=", "``", "@"...) is dropped.
 
 Text is delivered as early as possible: only the start of a line that may still turn
-into a marker or a fence is held back, "=" lines after a step until it is known what they
-are, and spaces and line breaks until text follows.
+into a marker or a fence is held back, "=" lines after a step and what follows them until
+the steps end, and spaces and line breaks until text follows.
 """
 
 from __future__ import annotations
@@ -101,12 +102,13 @@ class ScreenParser:
         self._rest = AnswerParser()  # steps, the separator and the spoken text
         self._line = ""  # start of the current line that is not yet understood
         # new: not yet understood; sources: the "@@" line, read when it ends;
-        # formula: after a step, see _formulas; rest: the line belongs to AnswerParser;
+        # formula: after a step, see _held; rest: the line belongs to AnswerParser;
         # code: a line of code being delivered
         self._kind: Literal["new", "sources", "result", "formula", "rest", "code"] = (
             "new"
         )
-        self._formulas: list[str] = []  # lines after a step that may be the result
+        # "=" lines after a step that may be the result, and the steps after them
+        self._held: list[tuple[Literal["formula", "steps"], str]] = []
         self._ws = ""  # spaces (and in code line breaks) held until text follows
         self._result_started = False
         self._result_has_text = False  # the current result line has text
@@ -139,7 +141,7 @@ class ScreenParser:
             self._char("\n")
         self._deliver(self._rest.finish()[0])
         if whole:
-            self._formulas_are_the_result()
+            self._end_steps()
         return self._out, tuple(self._sources)
 
     # -- characters ---------------------------------------------------------------
@@ -156,7 +158,7 @@ class ScreenParser:
         elif self._kind == "code":
             self._code_char(ch)
         elif self._kind == "formula":
-            self._formulas[-1] += ch
+            self._held[-1] = ("formula", self._held[-1][1] + ch)
         elif ch == "\n":
             self._end_held_line()
         else:
@@ -180,14 +182,14 @@ class ScreenParser:
             return  # known at the end of the line
         if s.startswith("@@"):
             self._kind = "sources"
-            self._formulas_are_the_result()
+            self._end_steps()
         elif s[0] != "=":
             self._to_rest()
-        elif self._formulas or (
+        elif (self._held and self._held[-1][0] == "formula") or (
             s[1] not in "=>" and self._rest.in_bullets and not self._result_started
         ):
             self._kind = "formula"
-            self._formulas.append(s)
+            self._held.append(("formula", s))
         elif s[1] not in "=>" and self._result_allowed():
             self._kind = "result"
             self._result_has_text = False
@@ -256,23 +258,25 @@ class ScreenParser:
             )
         )
 
-    # -- formulas after a step ----------------------------------------------------
+    # -- "=" lines after a step ---------------------------------------------------
 
-    def _formulas_go_on(self, lines: list[str]) -> None:
-        for line in lines:
-            self._emit("bullets", " " + line)
-
-    def _formulas_are_the_result(self) -> None:
-        lines = [line.strip() for line in self._formulas]
-        self._formulas = []
-        results = [line.lstrip("=>").strip() for line in lines]
-        if not results:
+    def _end_steps(self) -> None:
+        """No step follows any more: tell the result from the formulas."""
+        held, self._held = self._held, []
+        formulas = [i for i, (kind, _) in enumerate(held) if kind == "formula"]
+        if not formulas:
             return
-        if not all(looks_like_answer(line) for line in results):
-            self._formulas_go_on(lines[:-1])
-            del results[:-1]
-        self._result_started = True
-        self._emit("result", "\n".join(results))
+        last = formulas[-1]
+        texts = {i: held[i][1].lstrip("=>").strip() for i in formulas}
+        result = [i for i in formulas if looks_like_answer(texts[i])]
+        if last not in result:
+            result = [last] if last == len(held) - 1 else []
+        for i, (kind, text) in enumerate(held):
+            if i not in result:
+                self._emit("bullets", " " + text.strip() if kind == "formula" else text)
+        if result:
+            self._result_started = True
+            self._emit("result", "\n".join(texts[i] for i in result))
 
     # -- delivery -----------------------------------------------------------------
 
@@ -285,7 +289,7 @@ class ScreenParser:
         pieces = self._rest.feed(text)
         if self._rest.separated and not separated:
             self._text_since_mark = False
-            self._formulas_are_the_result()
+            self._end_steps()
         self._deliver(pieces)
 
     def _deliver(self, pieces: list[tuple[Literal["bullets", "body"], str]]) -> None:
@@ -329,11 +333,10 @@ class ScreenParser:
         self._ws = ""
 
     def _emit(self, part: ScreenPart, text: str) -> None:
-        if self._formulas and part == "bullets":
-            lines, self._formulas = self._formulas, []
-            self._formulas_go_on([line.strip() for line in lines])
-        elif self._formulas:
-            self._formulas_are_the_result()
+        if self._held and part == "bullets":
+            self._held.append(("steps", text))
+            return
+        self._end_steps()
         if self._out and self._out[-1][0] == part:
             self._out[-1] = (part, self._out[-1][1] + text)
         else:

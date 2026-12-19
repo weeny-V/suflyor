@@ -327,6 +327,13 @@ describe("a task on the screen: an answer without a start", () => {
     expect(screen.getAllByText("x = 2")).toHaveLength(2);
   });
 
+  test("an option that was too much: only it is struck through, the others are told", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "1. GET\n2. POST\n3. PUT"), check(1, "corrected", "1. GET\n3. PUT"));
+    expect(screen.getAllByRole("deletion").map((x) => x.textContent)).toEqual(["2. POST"]);
+    expect(screen.getAllByText("3. PUT")).toHaveLength(2);
+  });
+
   test("the folded title tells the line that was corrected, not the first one", () => {
     render(<AnswerList />);
     apply(started(1), part(1, "result", "1 — B\n3 — A"), check(1, "corrected", "1 — B\n3 — B. since"), done(1));

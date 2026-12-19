@@ -10,24 +10,30 @@ correction ("= ..." lines, "---", why). The model may mix these up, so:
   In a reply without "===" a run followed by text other than "---" is working, and so is
   one at the very end, unless it names its question or option or is all there is.
 
-What comes out is always the whole right answer, so that the card can show what was wrong
-by comparing the lines: first the lines of the quick answer in their order, each as it
-was or corrected, then those that are new. A correction may name only the questions that
-were wrong or missed; the labels tell which. If it cannot be matched with a quick answer
-to several questions, nothing is known to be wrong there, and the correction comes after
-it. Everything unclear is shown to the user as a correction or as a failed check, never
-as confirmed.
+What comes out is always the whole right answer:
+- The check is asked for a line for every question, but may name only the wrong ones. So
+  lines with numbers are joined: those of the quick answer in their order, each as it was
+  or corrected, then the new ones.
+- A correction that leaves out lines and changes none of those it names is the whole
+  answer already: the numbers were of options, and those left out are wrong.
+- One line corrects one line, whatever numbers they have: "2 — UDP", "3 — TCP". But "Q2"
+  and "№2" are surely questions.
+- Without numbers, as many lines stand for each other in order. Fewer that repeat none of
+  the quick ones cannot be matched: they come after the quick answer, where nothing is
+  known to be wrong.
+Everything unclear is shown to the user as a correction or as a failed check, never as
+confirmed.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from itertools import dropwhile
 from typing import Literal
 
 from suflyor_engine.core.screen_labels import (
     Label,
-    in_a_row,
     label_of,
     looks_like_answer,
     plain,
@@ -36,7 +42,8 @@ from suflyor_engine.core.screen_labels import (
 
 _LINE = re.compile(r"={3,}")  # between the working and the verdict
 _RESULT = re.compile(r"=(?![=>])\s*(?=\S)")
-_QUOTES = ('""', "''", "«»", "“”", "„“", "„”", "‘’", "``")
+_CAPITAL_ALONE = re.compile(r"\b[A-ZА-ЯІЇЄҐ]\b")
+_LOOKALIKES = str.maketrans("АВСЕНІКМОРТХасеіорх", "ABCEHIKMOPTXaceiopx")
 
 
 @dataclass(frozen=True)
@@ -57,7 +64,10 @@ def read_verdict(reply: str, quick: str) -> Verdict:
         lines = [line for line in lines if not _LINE.fullmatch(line)]
     if not any(line.startswith("=") for line in lines):
         right = bool(lines) and (lines[0].startswith("+") or lines[-1] == "+")
-        return Verdict("confirmed" if right else "failed")
+        # an answer next to the "+" may be a correction without its mark
+        verdict = lines if sure else dropwhile(lambda x: not x.startswith("+"), lines)
+        unclear = any(label_of(line.lstrip("+ ")) for line in verdict)
+        return Verdict("confirmed" if right and not unclear else "failed")
     fix, why = _correction(lines, sure)
     if not fix:
         return Verdict("failed")
@@ -94,11 +104,11 @@ def _correction(lines: list[str], sure: bool) -> tuple[list[str], str]:
         return alone or all(looks_like_answer(text(i)) for i in run)
 
     runs = [run for run in runs if may_be_verdict(run)]
-    named = [run for run in runs if all(_names_a_question(plain(text(i))) for i in run)]
-    if len(named) > 1:  # each may have a why of its own
-        taken = {i for run in named for i in run}
-        last = {_label(text(i)).key: text(i) for i in sorted(taken)}
-        return list(last.values()), _why(lines[named[0].start :], set(last.values()))
+    named = [run for run in runs if all(label_of(text(i)) for i in run)]
+    if len(named) > 1:  # each may have a why of its own; the last word on one counts
+        said = [text(i) for run in named for i in run]
+        last = {label.key: x for x in said if (label := label_of(x))}
+        return list(last.values()), _why(lines[named[0].start :], set(said))
     chosen: range | None = None
     for run in runs:
         if chosen is not None and "---" in lines[chosen.stop : run.start - 1]:
@@ -107,17 +117,6 @@ def _correction(lines: list[str], sure: bool) -> tuple[list[str], str]:
     if chosen is None:
         return [], ""
     return [text(i) for i in chosen], _why(lines[chosen.stop :], set())
-
-
-def _names_a_question(line: str) -> bool:
-    label = label_of(line)
-    return label is not None and bool(label.sure)
-
-
-def _label(line: str) -> Label:
-    label = label_of(plain(line))
-    assert label is not None
-    return label
 
 
 def _why(lines: list[str], results: set[str]) -> str:
@@ -139,80 +138,53 @@ def _whole(quick: list[str], fix: list[str]) -> list[str]:
     def right(old: str, new: str) -> str:
         return old if _same(old, new) else new
 
-    old = _questions(quick)
-    new = _of_questions(fix, old) if old else None
-    if old and new:
-        kept = [right(line, new.get(key, line)) for key, line in old.items()]
-        return kept + [line for key, line in new.items() if key not in old]
-    labels = [label_of(plain(line)) for line in quick + fix]
-    if len(quick) == len(fix) and (
-        len(fix) == 1 or not any(label and label.sure for label in labels)
-    ):
+    old, new = _by_number(quick), _by_number(fix)
+    if old and new and (len(old) > 1 or next(iter(old.values()))[0].named):
+        named = old.keys() & new.keys()
+        kept = [
+            right(line, new.get(key, ("", line))[1]) for key, (_, line) in old.items()
+        ]
+        if named and kept == quick and len(named) < len(old):
+            return fix
+        return kept + [line for key, (_, line) in new.items() if key not in old]
+    if len(fix) == len(quick):
         return [right(a, b) for a, b in zip(quick, fix, strict=True)]
-    if any(label and label.sure is not None for label in labels):
-        return quick + fix
-    return fix
+    if len(fix) > len(quick) or any(_same(a, b) for a in quick for b in fix):
+        return fix
+    return quick + fix
 
 
-def _questions(lines: list[str]) -> dict[str, str] | None:
-    """The lines of an answer to several questions, or to one that is named. Numbers and
-    letters that may be those of options have to stand in a row."""
-    labels = [label_of(plain(line)) for line in lines]
-    found = {
-        label.key: line for label, line in zip(labels, lines, strict=True) if label
-    }
-    if len(found) < len(lines):
-        return None
-    if all(label and label.sure for label in labels):
-        return found
-    return found if len(found) > 1 and _first(found) and in_a_row([*found]) else None
-
-
-def _first(found: dict[str, str]) -> bool:
-    """With nothing but bare numbers, "2 м" and "3 м" are no questions 2 and 3."""
-    bare = any(_label(line).sure is None for line in found.values())
-    return not bare or next(iter(found)) == "1"
-
-
-def _of_questions(lines: list[str], known: dict[str, str]) -> dict[str, str] | None:
-    found: dict[str, str] = {}
-    for line in lines:
-        label = label_of(plain(line))
-        if label is None or label.key in found:
-            return None
-        if label.sure is None and label.key not in known:
-            return None
-        found[label.key] = line
-    return found
+def _by_number(lines: list[str]) -> dict[str, tuple[Label, str]] | None:
+    """None if not every line has a number of its own."""
+    found = {label.key: (label, x) for x in lines if (label := label_of(x))}
+    return found if len(found) == len(lines) else None
 
 
 def _same(a: str, b: str) -> bool:
-    """One answer written in two ways. Only what surely means nothing is ignored: case,
-    bold, spare spaces, a final full stop, quotes around the whole, the kind of minus and
-    of mark after a question number or an option letter."""
-    x, y = _essence(a), _essence(b)
-    return x[1:] == y[1:] and (x[0] == y[0] or "" in (x[0], y[0]))
+    """One answer written in two ways. Only what surely means nothing is ignored: bold,
+    spare spaces, a final full stop, the kind of minus and of mark after a number or an
+    option letter, the case and the alphabet of that letter. The letter alone is the same
+    as with its text, unless that names another option."""
+    (number_a, letter_a, text_a), (number_b, letter_b, text_b) = (
+        _essence(a),
+        _essence(b),
+    )
+    if number_a != number_b and number_a and number_b:
+        return False
+    if letter_a.casefold() != letter_b.casefold() and letter_a.translate(
+        _LOOKALIKES
+    ) != letter_b.translate(_LOOKALIKES):
+        return False
+    if letter_a and not (text_a and text_b):
+        return not _CAPITAL_ALONE.search(text_a + text_b)
+    return text_a == text_b
 
 
 def _essence(line: str) -> tuple[str, str, str]:
-    """The question, the option and its text."""
+    """The number, the option and its text."""
     line = plain(line)
+    if line.endswith(".") and not line.endswith(".."):
+        line = line[:-1].rstrip()
     label = label_of(line)
-    question = ""
-    if (
-        label
-        and label.sure is not None
-        and not (label.key.isalpha() and not label.sure)
-    ):
-        question, line = label.key, label.rest
-    option, text = split_option(_bare(line))
-    return question, option.casefold(), _bare(text).casefold()
-
-
-def _bare(text: str) -> str:
-    text = text.strip()
-    if text.endswith(".") and not text.endswith(".."):
-        text = text[:-1].rstrip()
-    if len(text) > 1 and text[0] + text[-1] in _QUOTES:
-        text = text[1:-1].strip()
-    return text
+    option, text = split_option(label.rest if label else line)
+    return label.key if label else "", option, text

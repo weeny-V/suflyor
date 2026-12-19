@@ -76,13 +76,32 @@ def test_after_the_line(reply: str, verdict: Verdict) -> None:
         ("Рахуємо:\n= 60 / 5\nце 12, усе гаразд.", FAILED),
         (
             "Два:\n= 1 — B\n\n  = 2 — A\n\n---\nТак.",
-            fixed(f"{QUICK}\n1 — B\n2 — A", "Так."),
+            fixed("1 — B\n2 — A", "Так."),
         ),
         ("Отже\n=> B", FAILED),
     ],
 )
 def test_working_without_the_line(reply: str, verdict: Verdict) -> None:
     assert read_verdict(reply, QUICK) == verdict
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "===\n+ 1, 2\n3 — B. since",
+        "===\n+\n3) B. since\n---\nБо так.",
+        "===\n3 — B. since\n+",
+        "===\n+ 3 — B. since",
+        "+ 1, 2\n3 — B. since",
+    ],
+)
+def test_plus_next_to_an_answer_without_its_mark_does_not_confirm(reply: str) -> None:
+    assert read_verdict(reply, MANY) == FAILED
+
+
+@pytest.mark.parametrize("reply", ["1 — B\n2 — A\n3 — D\n+", "===\n+ 1, 2, 3"])
+def test_working_and_numbers_do_not_spoil_the_plus(reply: str) -> None:
+    assert read_verdict(reply, MANY) == OK
 
 
 @pytest.mark.parametrize("line", ["", "Робота: 3 невірно.\n===\n"])
@@ -108,19 +127,39 @@ def test_every_question_with_a_why_of_its_own() -> None:
     )
 
 
+def test_last_word_on_a_question_counts() -> None:
+    reply = "= 1 — B. is\n= 3 — D\n---\nСтоп.\n= 1 — B. is\n= 3 — A\n---\nТак."
+    assert read_verdict(reply, MANY) == fixed(
+        "1 — B. is\n2 — A. went\n3 — A", "Стоп.\nТак."
+    )
+
+
 @pytest.mark.parametrize(
     ("quick", "fix", "right"),
     [
-        ("C. is cooking", "**c)** Is Cooking.", True),
+        ("C. is cooking", "**c)** is cooking.", True),
         ("C. is cooking", "C — is  cooking", True),
-        ("C. is cooking", "(C) «is cooking»", True),
+        ("C. is cooking", "(C) is cooking", True),
+        ("C. is cooking", "C. Is cooking", False),
+        ("True", "true", False),
+        # an option that looks the same in Latin and Cyrillic
+        ("В — 1996", "B) 1996", True),
+        ("в) 1996", "В. 1996", True),
+        ("в) 1996", "b) 1996", False),
+        ("C. сat", "C. cat", False),  # not in its text
+        # the letter alone names the same option
+        ("1 — B", "1 — B. goes", True),
+        ("B. goes", "B", True),
+        ("A", "A. GET, C. PUT", False),
+        ("A. GET, C. PUT", "A", False),
         ("C. is cooking", "C is cooking", False),
         ("1 — B. is", "1) (B) is", True),
         ("2) UDP", "2. UDP", True),
         ("C", "c.", True),
         ("−5", "-5", True),
         ("2,5", "2,5.", True),
-        ("'a'", "a", True),
+        ("'5'", "5", False),
+        ("«так»", "так", False),
         ("B. cooks", "C. cooks", False),
         ("5", "-5", False),
         ("25", "2.5", False),
@@ -161,21 +200,34 @@ def test_corrected_lines_keep_the_order_of_the_questions() -> None:
 
 
 def test_line_that_was_right_keeps_its_wording() -> None:
-    verdict = read_verdict("= 1) b. IS\n= 2) B. goes\n= 3) D. the", MANY)
+    verdict = read_verdict("= 1) b. is\n= 2) B. goes\n= 3) D", MANY)
     assert verdict == fixed("1 — B. is\n2) B. goes\n3 — D. the")
-    assert read_verdict("= is\n= was", "IS.\nhas") == fixed("IS.\nwas")
+    assert read_verdict("= is\n= was", "is.\nhas") == fixed("is.\nwas")
+    assert read_verdict("= B\n= C\n= D", MANY) == fixed("1 — B. is\nC\n3 — D. the")
 
 
-def test_named_question_that_was_right_is_no_correction() -> None:
-    assert read_verdict("= 2. a) went", MANY) == OK
+@pytest.mark.parametrize(
+    ("quick", "fix"),
+    [
+        ("1. GET\n2. POST\n3. PUT", "1. GET\n3. PUT"),
+        ("1. GET\n2. POST\n3. PUT", "1. GET\n4. PATCH"),
+        ("A. GET\nB. POST\nC. PUT", "A. GET\nC. PUT"),
+        ("A. GET\nB. POST\nC. PUT", "A. GET\nD. PATCH"),
+        ("A. GET\nC. PUT", "B. POST\nD. PATCH"),
+        ("x = 2\nx = 3", "x = 2"),
+        (MANY, "2. a) went"),
+    ],
+)
+def test_lines_that_are_left_out_were_wrong(quick: str, fix: str) -> None:
+    """Nothing it names is changed, so it is no correction of single questions."""
+    reply = "===\n" + "\n".join(f"= {line}" for line in fix.split("\n"))
+    assert read_verdict(reply, quick) == fixed(fix)
 
 
 @pytest.mark.parametrize(
     ("quick", "fix", "whole"),
     [
         ("1.1 — B\n1.2 — A", "1.2 — C", "1.1 — B\n1.2 — C"),
-        ("a) 5\nb) 7", "b) 8", "a) 5\nb) 8"),
-        ("а) 5\nб) 7", "б) 8", "а) 5\nб) 8"),
         ("Q1: B\nQ2: A", "2 — C", "Q1: B\n2 — C"),
         ("№1 B\n№2 A", "№2 C", "№1 B\n№2 C"),
         ("1. 5 м\n2. 7 м", "2. 8 м", "1. 5 м\n2. 8 м"),
@@ -193,7 +245,8 @@ def test_labels_of_questions(quick: str, fix: str, whole: str) -> None:
         (MANY, "4 — B", f"{MANY}\n4 — B"),
         ("1 — B\n3 — D", "2 — A", "1 — B\n3 — D\n2 — A"),
         ("1 — B\n3 — D", "1 — B\n2 — A\n3 — C", "1 — B\n3 — C\n2 — A"),
-        ("3 — D. the", "4 — B. at", "3 — D. the\n4 — B. at"),
+        ("Q1: B", "Q2: A", "Q1: B\nQ2: A"),
+        ("№1 — B", "№2 — A\n№3 — C", "№1 — B\n№2 — A\n№3 — C"),
     ],
 )
 def test_question_that_was_missed_is_added(quick: str, fix: str, whole: str) -> None:
@@ -206,9 +259,9 @@ def test_question_that_was_missed_is_added(quick: str, fix: str, whole: str) -> 
     [
         (MANY, "B. goes"),  # which one?
         (MANY, "2 — B\nі ще щось"),
-        (MANY, "B\nC\nD"),
         ("1 — B\nA", "1 — C"),
-        ("C. is cooking", "1 — B\n2 — A"),
+        ("a) 5\nb) 7", "b) 8"),  # questions or options
+        ("2.5 м\n3.5 м", "2.7 м"),
         ("1 — B\n1 — A", "1 — C"),  # two parts of a test
     ],
 )
@@ -227,9 +280,10 @@ def test_correction_that_cannot_be_matched_comes_after_the_answer(
         ("c) is cooking", "b) cooks"),  # options, not questions
         ("2) UDP", "1) TCP"),
         ("C. is cooking", "1 — B. cooks"),
-        ("2.5 м\n3.5 м", "2.7 м"),  # numbers, not questions
-        ("2 м\n3 м", "3 кг"),
-        ("2 м\n2 с", "2 кг"),
+        ("2 — UDP", "3 — TCP"),
+        ("3–5 дней", "4–5 дней"),
+        ("3 — D. the", "4 — B. at"),
+        ("C. is cooking", "1 — B\n2 — A"),
         ("x = 2", "x = 2\nx = 3"),
     ],
 )

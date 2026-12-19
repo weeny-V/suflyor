@@ -31,11 +31,15 @@ function Result({ text, unfinished, wrong = [] }: { text: string; unfinished: bo
 }
 
 /** What a correction has changed: the numbers of the wrong lines of the result, and the right
- * lines. The engine keeps the order and the wording of the lines that were right. */
+ * lines. The engine keeps the order and the wording of the lines that were right; fewer lines are
+ * the whole answer, without those that were too much. */
 function changes({ check, result, fix_result }: AnswerView): { wrong: number[]; right: string[] } {
   if (check !== "corrected") return { wrong: [], right: [] };
   const was = result.split("\n").map((line) => line.trim());
   const now = fix_result.split("\n").map((line) => line.trim());
+  if (now.length < was.length) {
+    return { wrong: was.flatMap((line, i) => (now.includes(line) ? [] : [i])), right: now };
+  }
   const right = now.filter((line, i) => line !== was[i]);
   return {
     wrong: was.flatMap((line, i) => (line === now[i] ? [] : [i])),
