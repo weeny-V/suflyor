@@ -1,7 +1,7 @@
 """Runs tests/fixtures/detector_cases.json through the real question detector.
 
     uv run python -m scripts.eval_detector            # price estimate only
-    uv run python -m scripts.eval_detector --yes      # sends about 90 small requests
+    uv run python -m scripts.eval_detector --yes      # sends about 110 small requests
 
 Reports how many questions are caught, how many false alarms there are, how well
 "only me" names the addressee, and the time per request. Cases tagged "hard" are

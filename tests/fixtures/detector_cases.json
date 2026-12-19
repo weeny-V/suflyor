@@ -1159,5 +1159,242 @@
       "lang": "en",
       "reason": "not_question"
     }
+  },
+  {
+    "id": "ru-40",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Какой у вас опыт с базами данных? Ну так, в двух словах."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "ru-41",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Почему вы ушли с прошлой работы?", "Просто интересно."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "ru-42",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Расскажите, как вы тестируете свой код", "Так, ну вот."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "ru-43",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["А чем процесс отличается от потока?", "Не спешите, подумайте."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "ru"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "ru-44",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["А что бы вы сделали, если бы заказчик вдруг", "ну, вы поняли"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "ru"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "ru-46",
+    "mode": "all",
+    "names": [],
+    "recent": ["А чем процесс отличается от потока?"],
+    "new": ["Не спешите, подумайте."],
+    "previous_question": "Чем процесс отличается от потока?",
+    "expect": {
+      "verdict": "skip",
+      "lang": "ru",
+      "reason": "not_question"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "uk-40",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Розкажіть про свій досвід роботи. Можна коротко."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "uk-41",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Чому ви обрали саме цю професію?", "Мені просто цікаво."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "uk-42",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Як вас звати?", "Бо я не розчув."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "uk"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "uk-43",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["А як би ви вчинили, якби команда раптом", "ну, ви зрозуміли"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "uk"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "uk-44",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Скільки років ви пишете на Python?", "А, бачу, п'ять років, добре."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "skip",
+      "lang": "uk",
+      "reason": "not_question"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "en-40",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["Why do you want to work here? Okay."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "en-41",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["What is your biggest weakness?", "Take your time."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "en-42",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["So tell me about a conflict you had at work", "Yeah, go ahead."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "en-43",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["How would you test a login page?", "I'm just curious how you think."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "en-44",
+    "mode": "all",
+    "names": [],
+    "recent": [],
+    "new": ["What would you do if a customer suddenly", "well, you know"],
+    "previous_question": null,
+    "expect": {
+      "verdict": "incomplete",
+      "lang": "en"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "en-46",
+    "mode": "all",
+    "names": [],
+    "recent": ["What is your biggest weakness?"],
+    "new": ["Take your time."],
+    "previous_question": "What is your biggest weakness?",
+    "expect": {
+      "verdict": "skip",
+      "lang": "en",
+      "reason": "not_question"
+    },
+    "tags": ["tail"]
+  },
+  {
+    "id": "en-47",
+    "mode": "only_me",
+    "names": ["Alex", "Alexander"],
+    "recent": [],
+    "new": ["Alex, what do you think about the new deadline?", "No rush."],
+    "previous_question": null,
+    "expect": {
+      "verdict": "question",
+      "lang": "en"
+    },
+    "tags": ["tail"]
   }
 ]
