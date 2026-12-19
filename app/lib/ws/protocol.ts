@@ -10,6 +10,7 @@ export type Command =
   | KeysCheckCommand
   | SettingsSetCommand
   | AnswerLastCommand
+  | ScreenSolveCommand
   | ProfilesSaveCommand
   | ProfilesDuplicateCommand
   | ProfilesDeleteCommand
@@ -70,6 +71,7 @@ export type ErrorCode =
   | "LLM_REJECTED"
   | "LLM_FAILED"
   | "NOTHING_TO_ANSWER"
+  | "SCREEN_FAILED"
   | "PROFILE_NOT_FOUND"
   | "PROFILE_SAVE_FAILED"
   | "PROFILE_TOO_BIG"
@@ -81,8 +83,12 @@ export type ErrorCode =
   | "SETTINGS_SAVE_FAILED"
   | "KEY_SAVE_FAILED";
 export type Source = "them" | "me";
+export type AnswerKind = "speech" | "screen";
 export type AnswerLang = "ru" | "uk" | "en" | "other";
-export type AnswerPart = "bullets" | "body";
+/**
+ * `start`, `result` and `code` come only for a task on the screen
+ */
+export type AnswerPart = "start" | "result" | "bullets" | "code" | "body";
 export type SkipReason = "not_question" | "other_person" | "check_failed";
 
 export interface ProtocolRoot {
@@ -123,10 +129,24 @@ export interface SettingsSetCommand {
   stt_languages?: [SttLanguage, ...SttLanguage[]];
   answer_model?: string;
   detector_model?: string;
+  screen_model?: string;
   overlay_size?: OverlaySize;
 }
 export interface AnswerLastCommand {
   type: "answer.last";
+}
+export interface ScreenSolveCommand {
+  type: "screen.solve";
+  rect: ScreenRect;
+}
+/**
+ * In physical pixels of the virtual screen; a monitor to the left of or above the main one has negative x or y
+ */
+export interface ScreenRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 export interface ProfilesSaveCommand {
   type: "profiles.save";
@@ -278,6 +298,7 @@ export interface SettingsStateEvent {
   stt_languages: [SttLanguage, ...SttLanguage[]];
   answer_model: string;
   detector_model: string;
+  screen_model: string;
   overlay_size: OverlaySize;
 }
 export interface SessionStartedEvent {
@@ -286,6 +307,7 @@ export interface SessionStartedEvent {
 export interface AnswerStartedEvent {
   type: "answer.started";
   id: number;
+  kind: AnswerKind;
   utterance_ids: number[];
   question: string;
   lang: AnswerLang;
@@ -322,8 +344,15 @@ export interface AnswerHistoryEvent {
 }
 export interface AnswerHistoryItem {
   id: number;
+  kind: AnswerKind;
   question: string;
   lang: AnswerLang;
+  start: string;
+  result: string;
+  /**
+   * The part `code`; `code` here is the error, as in the other messages
+   */
+  code_text: string;
   bullets: string;
   body: string;
   sources: AnswerSource[];

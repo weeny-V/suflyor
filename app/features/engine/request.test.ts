@@ -33,6 +33,7 @@ const settings = (languages: ("ru" | "uk" | "en")[]): Event => ({
   stt_languages: languages as ["ru"],
   answer_model: "a",
   detector_model: "d",
+  screen_model: "s",
   overlay_size: "medium",
 });
 const file = (id: string, name: string) => ({ id, name, tokens: 1, images: 0, problem: null });

@@ -360,6 +360,7 @@ describe("OverlayStatus: answers", () => {
     stt_languages: ["ru"],
     answer_model: "a",
     detector_model: "d",
+    screen_model: "s",
     overlay_size,
   });
   const blocked = (code: "LLM_NO_KEY" | "LLM_BAD_KEY" | "LLM_NO_BALANCE" | "LLM_BAD_MODEL") =>
@@ -372,6 +373,7 @@ describe("OverlayStatus: answers", () => {
     expect(screen.getByText("Не похоже на вопрос. Ответить всё равно — Ctrl+Shift+A")).toBeTruthy();
     apply({
       type: "answer.started",
+      kind: "speech",
       id: 1,
       utterance_ids: [1],
       question: "Кто ты?",

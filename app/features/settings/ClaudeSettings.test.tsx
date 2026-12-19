@@ -23,7 +23,7 @@ beforeEach(() =>
     received: { keys: true, settings: true },
     keys: { soniox: false, gladia: true, anthropic: true },
     models,
-    chosenModels: { answer: "s", detector: "h" },
+    chosenModels: { answer: "s", detector: "h", screen: "s" },
     overlaySize: "medium",
   }),
 );
@@ -78,7 +78,7 @@ describe("the models", () => {
   });
 
   test("unknown saved model stays visible in the list", () => {
-    useEngine.setState({ chosenModels: { answer: "claude-next", detector: "claude-tiny" } });
+    useEngine.setState({ chosenModels: { answer: "claude-next", detector: "claude-tiny", screen: "s" } });
     setup();
     expect(answers().textContent).toContain("claude-next");
     expect(detector().textContent).toContain("claude-tiny");

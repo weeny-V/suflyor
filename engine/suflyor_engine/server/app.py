@@ -39,7 +39,7 @@ from suflyor_engine.core.answer_errors import log_crash
 from suflyor_engine.core.audio_service import AudioService, AudioSink
 from suflyor_engine.core.llm_types import LlmClient
 from suflyor_engine.core.recorder import RecordError
-from suflyor_engine.core.screen_types import ScreenGrabber
+from suflyor_engine.core.screen_types import ScreenGrabber, ScreenRect
 from suflyor_engine.core.stt_types import (
     KeyStore,
     Source,
@@ -85,6 +85,7 @@ from suflyor_engine.server.protocol_models import (
     RecordStartCommand,
     RecordStateEvent,
     RecordStopCommand,
+    ScreenSolveCommand,
     SessionStartedEvent,
     SettingsSetCommand,
     SettingsStateEvent,
@@ -413,6 +414,7 @@ class EngineServer(AudioSink):
                 "stt_languages": self._settings.stt_languages,
                 "answer_model": self._settings.answer_model,
                 "detector_model": self._settings.detector_model,
+                "screen_model": self._settings.screen_model,
                 "overlay_size": self._settings.overlay_size,
             }
         )
@@ -710,6 +712,8 @@ class EngineServer(AudioSink):
                 case AnswerLastCommand():
                     if not self.answers.service.answer_last():
                         reply(make_error("NOTHING_TO_ANSWER", "nothing has been said"))
+                case ScreenSolveCommand():
+                    self.answers.solve_screen(ScreenRect(**cmd.rect.model_dump()))
                 case RecordStartCommand():
                     await self._service.start_recording(cmd.label)
                 case RecordStopCommand():

@@ -67,6 +67,7 @@ async def test_question_to_card_over_websocket(server, ready):
         assert events[1] == {
             "type": "answer.started",
             "id": events[1]["id"],
+            "kind": "speech",
             "utterance_ids": [events[0]["id"]],
             "question": QUESTION,
             "lang": "en",
@@ -89,8 +90,12 @@ async def test_question_to_card_over_websocket(server, ready):
             assert history["items"] == [
                 {
                     "id": events[1]["id"],
+                    "kind": "speech",
                     "question": QUESTION,
                     "lang": "en",
+                    "start": "",
+                    "result": "",
+                    "code_text": "",
                     "bullets": "**box**",
                     "body": "Docker is a box.",
                     "sources": sources,
@@ -240,6 +245,7 @@ async def test_snapshot_has_answers_profiles_models_settings(server, stt):
         "stt_languages": ["ru", "uk", "en"],
         "answer_model": "claude-sonnet-5-5",
         "detector_model": "claude-haiku-5-5",
+        "screen_model": "claude-sonnet-5-5",
         "overlay_size": "medium",
     }
 
@@ -403,7 +409,13 @@ async def test_changing_the_model_while_listening_warms_it_up(server, ready):
 
 @pytest.mark.parametrize(
     "change",
-    ['"answer_model":"nobody"', '"detector_model":"claude-old"', '"answer_model":""'],
+    [
+        '"answer_model":"nobody"',
+        '"detector_model":"claude-old"',
+        '"answer_model":""',
+        '"screen_model":"nobody"',
+        '"screen_model":""',
+    ],
 )
 async def test_unusable_model_is_refused(server, ready, change):
     ready.llm.models = [*DEFAULT_MODELS, BLIND_MODEL]

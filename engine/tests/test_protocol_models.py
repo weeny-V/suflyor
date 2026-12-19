@@ -4,6 +4,7 @@ import pydantic
 import pytest
 
 from suflyor_engine.server.protocol_models import (
+    AnswerHistoryEvent,
     AnswerStartedEvent,
     Command,
     ErrorEvent,
@@ -13,6 +14,7 @@ from suflyor_engine.server.protocol_models import (
     ProfilesSaveCommand,
     ProfilesStateEvent,
     QuestionSkippedEvent,
+    ScreenSolveCommand,
     SettingsSetCommand,
     SttStateEvent,
     TranscriptFinalEvent,
@@ -75,7 +77,7 @@ def test_source_me_is_valid():
 
 def test_answer_started_roundtrip():
     raw = (
-        '{"type":"answer.started","id":3,"utterance_ids":[4,5],"question":"Что такое ACID?",'
+        '{"type":"answer.started","id":3,"kind":"speech","utterance_ids":[4,5],"question":"Что такое ACID?",'
         '"lang":"ru","forced":false,"replaces":null}'
     )
     ev = Event.model_validate_json(raw).root
@@ -216,8 +218,8 @@ def test_profiles_state_roundtrip():
 
 def test_answer_history_and_state_events():
     Event.model_validate_json(
-        '{"type":"answer.history","items":[{"id":1,"question":"q","lang":"en","bullets":"- a",'
-        '"body":"b","sources":[{"kind":"file","name":"cv.pdf"},{"kind":"general","name":null}],'
+        '{"type":"answer.history","items":[{"id":1,"kind":"speech","question":"q","lang":"en","start":"",'
+        '"result":"","code_text":"","bullets":"- a","body":"b","sources":[{"kind":"file","name":"cv.pdf"},{"kind":"general","name":null}],'
         '"state":"failed","code":"LLM_FAILED"}]}'
     )
     Event.model_validate_json(
@@ -231,6 +233,66 @@ def test_answer_history_and_state_events():
     Event.model_validate_json(
         '{"type":"models.state","items":[{"id":"claude-haiku-5-5","name":"Haiku 5.5","line":"haiku","can_detect":true}]}'
     )
+
+
+def _screen_solve(**over: object) -> str:
+    rect: dict[str, object] = {"x": -1920, "y": -200, "width": 800, "height": 600}
+    return json.dumps({"type": "screen.solve", "rect": rect | over})
+
+
+def test_screen_solve_takes_a_rectangle_anywhere():
+    cmd = Command.model_validate_json(_screen_solve()).root
+    assert isinstance(cmd, ScreenSolveCommand)
+    assert (cmd.rect.x, cmd.rect.y, cmd.rect.width, cmd.rect.height) == (
+        -1920,
+        -200,
+        800,
+        600,
+    )
+    Command.model_validate_json(_screen_solve(width=1, height=16384))
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"width": 0},
+        {"height": 0},
+        {"width": -5},
+        {"height": 16385},
+        {"x": 0.5},
+        {"y": None},
+        {"monitor": 1},
+    ],
+)
+def test_screen_solve_rejects_a_bad_rectangle(over):
+    with pytest.raises(pydantic.ValidationError):
+        Command.model_validate_json(_screen_solve(**over))
+    with pytest.raises(pydantic.ValidationError):
+        Command.model_validate_json('{"type":"screen.solve"}')
+
+
+def test_card_of_a_task_on_the_screen():
+    started = (
+        '{"type":"answer.started","id":3,"kind":"screen","utterance_ids":[],'
+        '"question":"","lang":"other","forced":false,"replaces":2}'
+    )
+    ev = Event.model_validate_json(started).root
+    assert isinstance(ev, AnswerStartedEvent) and ev.kind.root == "screen"
+    for part in ("start", "result", "bullets", "code", "body"):
+        Event.model_validate_json(
+            json.dumps({"type": "answer.delta", "id": 3, "part": part, "text": "x"})
+        )
+    Event.model_validate_json('{"type":"answer.failed","id":3,"code":"SCREEN_FAILED"}')
+    item = (
+        '{"id":3,"kind":"screen","question":"","lang":"other","start":"s","result":"r",'
+        '"code_text":"x = 1","bullets":"","body":"","sources":[],"state":"failed",'
+        '"code":"LLM_NETWORK"}'
+    )
+    history = Event.model_validate_json(
+        f'{{"type":"answer.history","items":[{item}]}}'
+    ).root
+    assert isinstance(history, AnswerHistoryEvent)
+    assert history.items[0].code_text == "x = 1"
 
 
 def test_answer_commands_and_simple_events():

@@ -57,6 +57,7 @@ describe("SttSettings", () => {
         stt_languages: ["ru", "uk", "en"],
         answer_model: "claude-sonnet-5-5",
         detector_model: "claude-haiku-5-5",
+        screen_model: "claude-sonnet-5-5",
         overlay_size: "medium",
       }),
     );
@@ -230,7 +231,13 @@ describe("SttSettings", () => {
       fireEvent.click(box("Русский"));
       fireEvent.click(box("Английский"));
       expect(send).toHaveBeenLastCalledWith({ type: "settings.set", stt_languages: ["uk"] });
-      const state = { stt_provider: "soniox", answer_model: "a", detector_model: "d", overlay_size: "medium" } as const;
+      const state = {
+        stt_provider: "soniox",
+        answer_model: "a",
+        detector_model: "d",
+        screen_model: "s",
+        overlay_size: "medium",
+      } as const;
       act(() => useEngine.getState().apply({ ...state, type: "settings.state", stt_languages: ["uk", "en"] }));
       expect(box("Английский").checked).toBe(false); // the second one is still on its way
       act(() => useEngine.getState().apply({ ...state, type: "settings.state", stt_languages: ["uk"] }));
@@ -292,6 +299,7 @@ describe("SttSettings", () => {
           stt_languages: ["uk"],
           answer_model: "claude-sonnet-5-5",
           detector_model: "claude-haiku-5-5",
+          screen_model: "claude-sonnet-5-5",
           overlay_size: "medium",
         }),
       );

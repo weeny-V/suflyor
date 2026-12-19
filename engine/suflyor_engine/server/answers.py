@@ -27,7 +27,7 @@ from suflyor_engine.core.llm_types import (
 from suflyor_engine.core.model_access import read_key
 from suflyor_engine.core.profile import ActiveProfile
 from suflyor_engine.core.question_detector import AnswerLangCode, SkipReasonCode
-from suflyor_engine.core.screen_types import ScreenGrabber
+from suflyor_engine.core.screen_types import ScreenGrabber, ScreenRect
 from suflyor_engine.core.stt_types import KeyStore
 from suflyor_engine.server.events import Send
 from suflyor_engine.server.protocol_models import (
@@ -79,6 +79,7 @@ class AnswerRelay(AnswerSink):
                 {
                     "type": "answer.started",
                     "id": id,
+                    "kind": "speech",
                     "utterance_ids": list(utterance_ids),
                     "question": question,
                     "lang": lang,
@@ -94,6 +95,7 @@ class AnswerRelay(AnswerSink):
                 {
                     "type": "answer.started",
                     "id": id,
+                    "kind": "screen",
                     "utterance_ids": [],
                     "question": "",
                     "lang": "other",
@@ -182,8 +184,12 @@ class AnswersController:
         items = [
             {
                 "id": r.id,
+                "kind": r.kind,
                 "question": r.question,
                 "lang": r.lang,
+                "start": r.start,
+                "result": r.result,
+                "code_text": r.code_text,
                 "bullets": r.bullets,
                 "body": r.body,
                 "sources": _sources(r.sources),
@@ -226,6 +232,16 @@ class AnswersController:
         await self.service.config_changed()
         self._look_up_models()
 
+    # --- tasks on the screen ------------------------------------------
+
+    def solve_screen(self, rect: ScreenRect) -> None:
+        """Works without listening. Then nobody has looked the models up yet: if the
+        chosen one is missing, the default one solves this task and the next will have
+        the right one."""
+        self.service.solve_screen(rect)
+        if self._model(self._settings().screen_model) is None:
+            self._look_up_models(listening=False)
+
     # --- key ----------------------------------------------------------
 
     async def key_changed(self, *, saved: bool) -> None:
@@ -246,7 +262,7 @@ class AnswersController:
 
     def unusable_model(self, changes: Mapping[str, Any]) -> str | None:
         """Which of these new settings names a model that is unknown or cannot do it."""
-        for name in changes.keys() & {"answer_model", "detector_model"}:
+        for name in changes.keys() & {"answer_model", "detector_model", "screen_model"}:
             model = self._model(changes[name])
             if model is None or (name == "detector_model" and not model.can_detect):
                 return name
@@ -275,15 +291,15 @@ class AnswersController:
         """Nobody has asked for the list: an error is only logged."""
         await self.refresh_models()
 
-    def _look_up_models(self) -> None:
-        if self._models_fetched or self.service.state[0] != "ready":
+    def _look_up_models(self, *, listening: bool = True) -> None:
+        if self._models_fetched or (listening and self.service.state[0] != "ready"):
             return
         if any(self._model(id) is None for id in self._chosen()):
             self._spawn(self._refresh_quietly())
 
     def _chosen(self) -> list[str]:
         settings, active = self._settings(), self._active()
-        ids = [settings.answer_model, settings.detector_model]
+        ids = [settings.answer_model, settings.detector_model, settings.screen_model]
         if active is not None and active.profile.answer_model is not None:
             ids.append(active.profile.answer_model)
         return ids

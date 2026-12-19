@@ -36,6 +36,7 @@ class ErrorCode(
             'LLM_REJECTED',
             'LLM_FAILED',
             'NOTHING_TO_ANSWER',
+            'SCREEN_FAILED',
             'PROFILE_NOT_FOUND',
             'PROFILE_SAVE_FAILED',
             'PROFILE_TOO_BIG',
@@ -71,6 +72,7 @@ class ErrorCode(
         'LLM_REJECTED',
         'LLM_FAILED',
         'NOTHING_TO_ANSWER',
+        'SCREEN_FAILED',
         'PROFILE_NOT_FOUND',
         'PROFILE_SAVE_FAILED',
         'PROFILE_TOO_BIG',
@@ -182,8 +184,17 @@ class KeyProvider(RootModel[Literal['soniox', 'gladia', 'anthropic']]):
     root: Literal['soniox', 'gladia', 'anthropic']
 
 
-class AnswerPart(RootModel[Literal['bullets', 'body']]):
-    root: Literal['bullets', 'body']
+class AnswerKind(RootModel[Literal['speech', 'screen']]):
+    root: Literal['speech', 'screen']
+
+
+class AnswerPart(RootModel[Literal['start', 'result', 'bullets', 'code', 'body']]):
+    root: Annotated[
+        Literal['start', 'result', 'bullets', 'code', 'body'],
+        Field(
+            description='`start`, `result` and `code` come only for a task on the screen'
+        ),
+    ]
 
 
 class AnswerLang(RootModel[Literal['ru', 'uk', 'en', 'other']]):
@@ -250,8 +261,17 @@ class AnswerHistoryItem(BaseModel):
         extra='forbid',
     )
     id: int
+    kind: AnswerKind
     question: str
     lang: AnswerLang
+    start: str
+    result: str
+    code_text: Annotated[
+        str,
+        Field(
+            description='The part `code`; `code` here is the error, as in the other messages'
+        ),
+    ]
     bullets: str
     body: str
     sources: list[AnswerSource]
@@ -289,6 +309,7 @@ class SettingsSetCommand(BaseModel):
     stt_languages: Annotated[list[SttLanguage] | None, Field(min_length=1)] = None
     answer_model: str | None = None
     detector_model: str | None = None
+    screen_model: str | None = None
     overlay_size: OverlaySize | None = None
 
 
@@ -384,6 +405,7 @@ class SettingsStateEvent(BaseModel):
     stt_languages: Annotated[list[SttLanguage], Field(min_length=1)]
     answer_model: str
     detector_model: str
+    screen_model: str
     overlay_size: OverlaySize
 
 
@@ -392,6 +414,24 @@ class AnswerLastCommand(BaseModel):
         extra='forbid',
     )
     type: Literal['answer.last']
+
+
+class ScreenRect(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    x: int
+    y: int
+    width: Annotated[int, Field(ge=1, le=16384)]
+    height: Annotated[int, Field(ge=1, le=16384)]
+
+
+class ScreenSolveCommand(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['screen.solve']
+    rect: ScreenRect
 
 
 class Name(RootModel[str]):
@@ -472,6 +512,7 @@ class Command(
         | KeysCheckCommand
         | SettingsSetCommand
         | AnswerLastCommand
+        | ScreenSolveCommand
         | ProfilesSaveCommand
         | ProfilesDuplicateCommand
         | ProfilesDeleteCommand
@@ -491,6 +532,7 @@ class Command(
         | KeysCheckCommand
         | SettingsSetCommand
         | AnswerLastCommand
+        | ScreenSolveCommand
         | ProfilesSaveCommand
         | ProfilesDuplicateCommand
         | ProfilesDeleteCommand
@@ -515,6 +557,7 @@ class AnswerStartedEvent(BaseModel):
     )
     type: Literal['answer.started']
     id: int
+    kind: AnswerKind
     utterance_ids: list[int]
     question: str
     lang: AnswerLang

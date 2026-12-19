@@ -313,6 +313,7 @@ describe("the sound step and a window that goes away", () => {
         stt_languages: ["ru"],
         answer_model: "a",
         detector_model: "d",
+        screen_model: "s",
         overlay_size: "medium",
       });
     };

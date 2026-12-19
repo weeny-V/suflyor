@@ -26,6 +26,7 @@
         "LLM_REJECTED",
         "LLM_FAILED",
         "NOTHING_TO_ANSWER",
+        "SCREEN_FAILED",
         "PROFILE_NOT_FOUND",
         "PROFILE_SAVE_FAILED",
         "PROFILE_TOO_BIG",
@@ -149,7 +150,11 @@
     "Source": { "enum": ["them", "me"] },
     "SttProvider": { "enum": ["soniox", "gladia"] },
     "KeyProvider": { "enum": ["soniox", "gladia", "anthropic"] },
-    "AnswerPart": { "enum": ["bullets", "body"] },
+    "AnswerKind": { "enum": ["speech", "screen"] },
+    "AnswerPart": {
+      "description": "`start`, `result` and `code` come only for a task on the screen",
+      "enum": ["start", "result", "bullets", "code", "body"]
+    },
     "AnswerLang": { "enum": ["ru", "uk", "en", "other"] },
     "ProfileMode": { "enum": ["all", "only_me"] },
     "OverlaySize": { "enum": ["small", "medium", "large"] },
@@ -205,15 +210,35 @@
       "type": "object",
       "properties": {
         "id": { "type": "integer" },
+        "kind": { "$ref": "#/$defs/AnswerKind" },
         "question": { "type": "string" },
         "lang": { "$ref": "#/$defs/AnswerLang" },
+        "start": { "type": "string" },
+        "result": { "type": "string" },
+        "code_text": {
+          "description": "The part `code`; `code` here is the error, as in the other messages",
+          "type": "string"
+        },
         "bullets": { "type": "string" },
         "body": { "type": "string" },
         "sources": { "type": "array", "items": { "$ref": "#/$defs/AnswerSource" } },
         "state": { "enum": ["writing", "done", "failed"] },
         "code": { "oneOf": [{ "$ref": "#/$defs/ErrorCode" }, { "type": "null" }] }
       },
-      "required": ["id", "question", "lang", "bullets", "body", "sources", "state", "code"],
+      "required": [
+        "id",
+        "kind",
+        "question",
+        "lang",
+        "start",
+        "result",
+        "code_text",
+        "bullets",
+        "body",
+        "sources",
+        "state",
+        "code"
+      ],
       "additionalProperties": false
     },
     "SttLanguage": { "enum": ["ru", "uk", "en"] },
@@ -249,6 +274,7 @@
         },
         "answer_model": { "type": "string" },
         "detector_model": { "type": "string" },
+        "screen_model": { "type": "string" },
         "overlay_size": { "$ref": "#/$defs/OverlaySize" }
       },
       "required": ["type"],
@@ -355,6 +381,7 @@
         },
         "answer_model": { "type": "string" },
         "detector_model": { "type": "string" },
+        "screen_model": { "type": "string" },
         "overlay_size": { "$ref": "#/$defs/OverlaySize" }
       },
       "required": [
@@ -363,6 +390,7 @@
         "stt_languages",
         "answer_model",
         "detector_model",
+        "screen_model",
         "overlay_size"
       ],
       "additionalProperties": false
@@ -371,6 +399,27 @@
       "type": "object",
       "properties": { "type": { "const": "answer.last" } },
       "required": ["type"],
+      "additionalProperties": false
+    },
+    "ScreenRect": {
+      "description": "In physical pixels of the virtual screen; a monitor to the left of or above the main one has negative x or y",
+      "type": "object",
+      "properties": {
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "width": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 16384 }
+      },
+      "required": ["x", "y", "width", "height"],
+      "additionalProperties": false
+    },
+    "ScreenSolveCommand": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "screen.solve" },
+        "rect": { "$ref": "#/$defs/ScreenRect" }
+      },
+      "required": ["type", "rect"],
       "additionalProperties": false
     },
     "ProfilesSaveCommand": {
@@ -447,6 +496,7 @@
         { "$ref": "#/$defs/KeysCheckCommand" },
         { "$ref": "#/$defs/SettingsSetCommand" },
         { "$ref": "#/$defs/AnswerLastCommand" },
+        { "$ref": "#/$defs/ScreenSolveCommand" },
         { "$ref": "#/$defs/ProfilesSaveCommand" },
         { "$ref": "#/$defs/ProfilesDuplicateCommand" },
         { "$ref": "#/$defs/ProfilesDeleteCommand" },
@@ -467,6 +517,7 @@
           "keys.check": "#/$defs/KeysCheckCommand",
           "settings.set": "#/$defs/SettingsSetCommand",
           "answer.last": "#/$defs/AnswerLastCommand",
+          "screen.solve": "#/$defs/ScreenSolveCommand",
           "profiles.save": "#/$defs/ProfilesSaveCommand",
           "profiles.duplicate": "#/$defs/ProfilesDuplicateCommand",
           "profiles.delete": "#/$defs/ProfilesDeleteCommand",
@@ -488,13 +539,14 @@
       "properties": {
         "type": { "const": "answer.started" },
         "id": { "type": "integer" },
+        "kind": { "$ref": "#/$defs/AnswerKind" },
         "utterance_ids": { "type": "array", "items": { "type": "integer" } },
         "question": { "type": "string" },
         "lang": { "$ref": "#/$defs/AnswerLang" },
         "forced": { "type": "boolean" },
         "replaces": { "type": ["integer", "null"] }
       },
-      "required": ["type", "id", "utterance_ids", "question", "lang", "forced", "replaces"],
+      "required": ["type", "id", "kind", "utterance_ids", "question", "lang", "forced", "replaces"],
       "additionalProperties": false
     },
     "AnswerDeltaEvent": {

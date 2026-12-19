@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { ConnState } from "../../lib/ws/client";
 import type {
   AnswerHistoryItem,
+  AnswerPart,
   AnswersStateEvent,
   Command,
   ErrorCode,
@@ -37,7 +38,8 @@ export type Notice = "recordingInterrupted" | "listeningInterrupted";
 export type Utterance = Pick<TranscriptFinalEvent, "id" | "text" | "lang">;
 export type SttView = { state: SttStateEvent["state"]; provider: SttProvider | null; retryIn?: number };
 export type TranscriptView = { finals: Utterance[]; partial: string };
-/** An answer card. "slow": still no first words after a long wait. */
+/** An answer card, or the card of a task on the screen (`kind`). `code` is the error, the code of
+ * a solution is `code_text`. "slow": still no first words after a long wait. */
 export type AnswerView = Omit<AnswerHistoryItem, "state"> & { state: AnswerHistoryItem["state"] | "slow" };
 /** Why the phrase `utteranceId` got no answer. */
 export type SkippedView = { utteranceId: number; reason: SkipReason; addressee: string | null };
@@ -78,7 +80,7 @@ export type EngineView = {
   settings: { sttProvider: SttProvider; sttLanguages: SttLanguage[] };
   /** Model ids from the settings; null until the engine has told them. They may be missing
    * from `models`, which is not saved by the engine. */
-  chosenModels: { answer: string; detector: string } | null;
+  chosenModels: { answer: string; detector: string; screen: string } | null;
   /** The size of the overlay chosen by the user; null until the engine has told it. */
   overlaySize: OverlaySize | null;
   /** True once the engine has sent the first `keys.state` / `settings.state` of this connection. */
@@ -142,6 +144,19 @@ export function isHearing(s: Pick<EngineView, "audio" | "stt">): boolean {
 
 function lastFinals(items: Utterance[]): Utterance[] {
   return items.slice(-KEEP_FINALS);
+}
+
+/** Where each part of a card is kept. */
+const FIELD = {
+  start: "start",
+  result: "result",
+  bullets: "bullets",
+  code: "code_text",
+  body: "body",
+} as const satisfies Record<AnswerPart, keyof AnswerView>;
+
+function hasText(a: AnswerView): boolean {
+  return Object.values(FIELD).some((field) => a[field] !== "");
 }
 
 function isWriting(a: AnswerView): boolean {
@@ -299,7 +314,7 @@ function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
       return {
         ...s,
         settings: { sttProvider: e.stt_provider, sttLanguages: [...e.stt_languages] },
-        chosenModels: { answer: e.answer_model, detector: e.detector_model },
+        chosenModels: { answer: e.answer_model, detector: e.detector_model, screen: e.screen_model },
         overlaySize: e.overlay_size,
         received: { ...s.received, settings: true },
       };
@@ -315,8 +330,12 @@ function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
       if (s.answers.some((a) => a.id === e.id)) return s;
       const card: AnswerView = {
         id: e.id,
+        kind: e.kind,
         question: e.question,
         lang: e.lang,
+        start: "",
+        result: "",
+        code_text: "",
         bullets: "",
         body: "",
         sources: [],
@@ -326,14 +345,16 @@ function apply(s: EngineView, e: Event, asked: Pending[]): EngineView {
       return {
         ...s,
         answers: [card, ...s.answers.filter((a) => a.id !== e.replaces)].slice(0, KEEP_ANSWERS),
-        skipped: null,
+        skipped: e.kind === "screen" ? s.skipped : null, // the phrase still has no answer
         error: clearIf(s.error, "NOTHING_TO_ANSWER"),
       };
     }
-    case "answer.delta":
-      return updateWriting(s, e.id, (a) => ({ [e.part]: a[e.part] + e.text, state: "writing" }));
+    case "answer.delta": {
+      const field = FIELD[e.part];
+      return updateWriting(s, e.id, (a) => ({ [field]: a[field] + e.text, state: "writing" }));
+    }
     case "answer.slow":
-      if (s.answers.some((a) => a.id === e.id && (a.bullets || a.body))) return s;
+      if (s.answers.some((a) => a.id === e.id && hasText(a))) return s;
       return updateWriting(s, e.id, () => ({ state: "slow" }));
     case "answer.done":
       return updateWriting(s, e.id, () => ({ state: "done", sources: e.sources }));

@@ -26,6 +26,7 @@ const settings = (stt_provider: SttProvider) =>
     stt_languages: ["ru", "uk", "en"],
     answer_model: "claude-sonnet-5-5",
     detector_model: "claude-haiku-5-5",
+    screen_model: "claude-sonnet-5-5",
     overlay_size: "medium",
   });
 const setup = (send = vi.fn((_cmd: Command) => true)) => {
