@@ -73,23 +73,25 @@ def conversation_part(context: Sequence[Utterance]) -> str:
     return f"<conversation>\n{lines}\n</conversation>"
 
 
-def solved_task(result: str, steps: str, code: str) -> str:
-    """A solved task as `build_prompt` takes it, "" if there is nothing of it. At most
+def solved_task(result: str, steps: str, code: str, said: str = "") -> str:
+    """A solved task as `build_prompt` takes it, "" if there is nothing of it. `said`,
+    the spoken part, is used only when there are neither steps nor code. At most
     SCREEN_TASK_CHARS as they are sent: what is too much is cut from the end of the
-    code; the answer and the steps stay whole."""
+    code or of the spoken part; the answer and the steps stay whole."""
     parts: list[str] = []
     if result:
         parts.append(f"answer: {result}")
     if steps:
         parts.append(f"steps:\n{steps}")
-    if code:
-        before = escape_tags("\n".join([*parts, "code:\n"]))
+    label, last = ("code", code) if code or steps else ("said", said)
+    if last:
+        before = escape_tags("\n".join([*parts, f"{label}:\n"]))
         room = max(0, SCREEN_TASK_CHARS - len(before))
-        escaped = escape_tags(code)
+        escaped = escape_tags(last)
         if len(escaped) > room:  # not in the middle of "&lt;"
             escaped = re.sub(r"&(lt?)?$", "", escaped[:room]).rstrip()
         if escaped:
-            parts.append(f"code:\n{escaped}")
+            parts.append(f"{label}:\n{escaped}")
     return escape_tags("\n".join(parts))
 
 

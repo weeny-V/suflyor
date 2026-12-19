@@ -25,6 +25,7 @@ from answer_rig import (
     Clock,
     MakeRig,
     Rig,
+    Sink,
     StubbornLlm,
     lines_of,
     profile,
@@ -34,10 +35,13 @@ from answer_rig import (
 )
 
 from suflyor_engine.adapters.llm.fake import AnswerStep, FakeLlm
+from suflyor_engine.adapters.storage.keys import MemoryKeyStore
 from suflyor_engine.core.answer_service import (
     CLOSE_TIMEOUT_S,
     ERROR_CODES,
     HISTORY_SIZE,
+    TALK_FRESH_S,
+    AnswerConfig,
     AnswerService,
 )
 from suflyor_engine.core.llm_types import ImagePart, LlmError
@@ -96,6 +100,38 @@ async def test_conversation_is_the_context(make: MakeRig) -> None:
     await solve(rig)
     for n in (-1, -2):
         assert f"them: {QUESTION}\nme: секунду" in rig.volatile(n)
+
+
+@pytest.mark.parametrize("source", ["them", "me"])
+@pytest.mark.parametrize(("later", "known"), [(0, True), (0.01, False)])
+async def test_old_talk_is_no_context_while_off(
+    make: MakeRig, source: str, later: float, known: bool
+) -> None:
+    """A call of the morning must not decide the language of a task in the evening."""
+    rig = make([[ANSWER], [START], [SOLUTION]])
+    await rig.start()
+    await rig.say(QUESTION)
+    await rig.clock.advance(100)
+    await rig.say("секунду", source)  # the last phrase counts, whoever said it
+    await rig.svc.stop()
+    await rig.clock.advance(TALK_FRESH_S + later)
+    await solve(rig)
+    await settle()
+    for n in (-1, -2):  # all of the conversation or nothing
+        assert (QUESTION in rig.volatile(n)) is known
+        assert ("секунду" in rig.volatile(n)) is known
+    assert TALK_FRESH_S == 600
+
+
+async def test_old_talk_is_context_while_listening(make: MakeRig) -> None:
+    rig = make([[ANSWER], [START], [SOLUTION]])
+    await rig.start()
+    await rig.say(QUESTION)
+    await rig.clock.advance(TALK_FRESH_S * 5)
+    await solve(rig)
+    await settle()
+    for n in (-1, -2):
+        assert QUESTION in rig.volatile(n)
 
 
 async def test_profile_changed_in_the_middle_applies_to_the_next_task(
@@ -354,7 +390,8 @@ async def test_the_last_solved_task_counts(make: MakeRig) -> None:
         await solve(rig)
         await settle()
     await rig.say()
-    assert told(rig) == ["answer: 10"]
+    # neither steps nor code: what was to be said tells about the task
+    assert told(rig) == ["answer: 10", "said:", "Значит, десять."]
 
 
 async def test_task_stays_known_when_answers_push_its_card_out(make: MakeRig) -> None:
@@ -627,6 +664,46 @@ async def test_picture_is_gone_once_the_task_is_over(
     for call in rig.llm.calls:
         call.prompt = None
     assert picture() is None
+
+
+class FailsAfterThePicture:
+    """The error is still held by a frame that has the picture as well."""
+
+    def __init__(self, image: ImagePart, kind: type[Exception]) -> None:
+        self._image: ImagePart | None = image
+        self._kind = kind
+
+    async def grab(self, rect: ScreenRect) -> ImagePart:
+        image, self._image = self._image, None
+        error = self._kind("SCREEN_GRAB_FAILED")
+        assert image is not None
+        raise error
+
+
+@pytest.mark.parametrize("kind", [ScreenError, OSError])
+async def test_picture_is_gone_when_the_grab_fails_after_it(
+    no_gc: None, kind: type[Exception]
+) -> None:
+    image = ImagePart("image/png", b"PICTURE")
+    picture = weakref.ref(image)
+    grabber = FailsAfterThePicture(image, kind)
+    del image
+    clock, sink, llm = Clock(), Sink(), FakeLlm()
+    config = AnswerConfig(SONNET, SONNET, None, OPUS)
+    svc = AnswerService(
+        llm,
+        MemoryKeyStore(),
+        lambda: config,
+        sink,
+        clock,
+        clock.sleep,
+        grabber=grabber,
+    )
+    svc.solve_screen(RECT)
+    await settle()
+    assert sink.of("failed") == [(1, "SCREEN_FAILED")]
+    assert picture() is None
+    await svc.aclose()
 
 
 # --- any order of events ----------------------------------------------------

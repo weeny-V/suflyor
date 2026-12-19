@@ -28,7 +28,7 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing
 
-from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
+from suflyor_engine.core.answer_errors import ERROR_CODES, drop_frames, log_crash
 from suflyor_engine.core.answer_prompt import solved_task
 from suflyor_engine.core.answer_run import (
     AnswerRecord,
@@ -112,11 +112,15 @@ class ScreenRun(CardRun):
 
     def asked_about(self) -> str | None:
         """The task for the prompt of a question asked aloud; None if it is not solved
-        or too old. Without the start and the spoken part: they say the same again."""
+        or too old. Without the start; the spoken part only says the same again, so it
+        counts when there are neither steps nor code."""
         if self._solved_at is None or self._clock() - self._solved_at >= ASKED_ABOUT_S:
             return None
         return solved_task(
-            *(self._parts.get(part, "") for part in ("result", "bullets", "code"))
+            *(
+                self._parts.get(part, "")
+                for part in ("result", "bullets", "code", "body")
+            )
         )
 
     # --- the work -----------------------------------------------------
@@ -168,8 +172,10 @@ class ScreenRun(CardRun):
             image = await grabber.grab(self._rect)
         except ScreenError as e:  # its text is a fixed code
             log.warning("screen id=%d no picture: %s", self.id, e)
+            drop_frames(e)  # it may have failed with the picture in its hands
         except Exception as e:  # a bug must not leave a card that never ends
             log_crash("screen picture", e)
+            drop_frames(e)
         else:
             self._grabbed_at = self._clock()
             self._image_bytes = len(image.data)

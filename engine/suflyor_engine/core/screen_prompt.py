@@ -70,6 +70,7 @@ Rules:
 - If a part of the task cannot be seen or read, say in the "=" line what is missing, and solve what can be solved. Never make up the missing part.
 - If there is no task in the picture, say so in the "=" line.
 - Formulas in the result and the steps are plain text (v² = 2gh), never LaTeX.
+- A power is x² or 2^10, never with two stars; bold only in the steps; no backticks outside the code block.
 - Write every part, the result and the steps too, in one language.
 {_LANGUAGE}
 - Never invent facts about the user.

@@ -144,6 +144,14 @@ def test_formulas_are_said_in_words():
     assert "not in signs" in lines_with(SOLVE_SYSTEM, "Say formulas in words")
 
 
+def test_marks_that_the_card_would_read_are_not_used_for_anything_else():
+    """Two stars are bold on the card and backticks are dropped."""
+    rule = lines_with(SOLVE_SYSTEM, "two stars")
+    assert "x² or 2^10" in rule
+    assert "bold only in the steps" in rule
+    assert "no backticks" in rule
+
+
 @BOTH
 def test_which_of_several_tasks_is_taken(system):
     rule = lines_with(system, "several tasks")

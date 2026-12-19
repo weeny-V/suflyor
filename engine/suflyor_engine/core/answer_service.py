@@ -19,6 +19,7 @@ Tasks on the screen. `solve_screen` puts a `ScreenRun` among the cards; at most 
 them is being written: a new one replaces it, finished ones stay. They have nothing to
 do with phrases: no question continues such a card, and `answer_last` does not see it.
 But every answer is told about `_solved`, the last solved one, while it is fresh.
+A picture goes with the conversation; while off, only if that is fresh (`_talk`).
 
 Modes. off <-> listening, then closed. Phrases are judged only while listening;
 `answer_last` and `solve_screen` work while off as well.
@@ -88,6 +89,7 @@ DETECTOR_CONTEXT = 6  # phrases before the judged ones
 CONTINUES_WITHIN_S = 30.0  # how old a card may be to be replaced by a follow-up
 INCOMPLETE_WAIT_S = 1.5  # silence after the beginning of a question
 SLOW_AFTER_S = 5.0  # from the end of the phrase without a word of the answer
+TALK_FRESH_S = 600.0  # how old talk may be to go with a picture taken while off
 CLOSE_TIMEOUT_S = 0.8
 
 State = tuple[Literal["off", "ready", "blocked"], str | None]
@@ -133,6 +135,7 @@ class AnswerService:
             llm, keys, config, clock, sleep, self._spawn, self._access_changed
         )
         self._conversation: deque[Utterance] = deque(maxlen=CONVERSATION_SIZE)
+        self._last_said_at = 0.0  # last final of either side
         self._open: list[Utterance] = []
         self._closed: tuple[Utterance, ...] = ()
         self._them_spoke_at = 0.0  # last partial or final of the other side
@@ -209,6 +212,7 @@ class AnswerService:
         if self._mode == "closed":
             return
         self._conversation.append(u)
+        self._last_said_at = self._clock()
         if u.source != "them":
             return
         self._them_spoke_at = self._clock()
@@ -279,11 +283,20 @@ class AnswerService:
         run.task = self._spawn(
             self._solve(
                 run,
-                list(self._conversation),
+                self._talk(),
                 self._access.epoch,
                 self._access.blocked,
             )
         )
+
+    def _talk(self) -> list[Utterance]:
+        """The conversation for a task on the screen. `stop` keeps it for as long as the
+        app runs, and a call of the morning says nothing about a task of the evening:
+        it would only decide the language."""
+        age = self._clock() - self._last_said_at
+        if self._mode != "listening" and age > TALK_FRESH_S:
+            return []
+        return list(self._conversation)
 
     # --- the candidate ------------------------------------------------
 
