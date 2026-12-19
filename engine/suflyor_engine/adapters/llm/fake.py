@@ -52,7 +52,8 @@ class FakeLlm:
     Each answer takes the next script from `answers`, each classify the next one from
     `verdicts` (a script or just its result); when they run out, the defaults are used.
     An answer script without an LlmUsage gets `USAGE` at the end. `errors` makes the
-    other methods fail: {"warm_up": LlmError(...)}. `sleep` replaces the real pauses.
+    other methods fail: {"warm_up": LlmError(...)}. `sleep` replaces the real pauses
+    and also measures the time limit of classify.
     """
 
     def __init__(
@@ -83,10 +84,10 @@ class FakeLlm:
     async def answer(
         self, key: str, model: LlmModel, prompt: Prompt
     ) -> AsyncGenerator[str | LlmUsage, None]:
-        script = self.answers.pop(0) if self.answers else self.default_answer
-        if not any(isinstance(step, LlmUsage) for step in script):
-            script = [*script, USAGE]
         with self._recorded(LlmCall("answer", key, model, prompt)):
+            script = self.answers.pop(0) if self.answers else self.default_answer
+            if not any(isinstance(step, LlmUsage) for step in script):
+                script = [*script, USAGE]
             for step in script:
                 if isinstance(step, str | LlmUsage):
                     yield step
@@ -102,13 +103,23 @@ class FakeLlm:
         schema: dict[str, Any],
         timeout_s: float = 2.5,
     ) -> dict[str, Any]:
-        script = self.verdicts.pop(0) if self.verdicts else self.default_verdict
         call = LlmCall("classify", key, model, None, system, user, schema, timeout_s)
+        left = timeout_s
         with self._recorded(call):
+            script = self.verdicts.pop(0) if self.verdicts else self.default_verdict
             for step in script if isinstance(script, Sequence) else [script]:
                 if isinstance(step, dict):
                     return step
-                await self._pause_or_raise(step)
+                if isinstance(step, asyncio.Event):
+                    await self._wait_or_time_out(step, left)
+                elif isinstance(step, Exception):
+                    raise step
+                elif step > left:
+                    await self._sleep(left)
+                    raise LlmError("network", "classify: timeout")
+                else:
+                    await self._sleep(step)
+                    left -= step
             raise AssertionError("a verdict script must end with a dict or an error")
 
     async def warm_up(self, key: str, model: LlmModel, prompt: Prompt) -> LlmUsage:
@@ -130,6 +141,8 @@ class FakeLlm:
 
     @contextmanager
     def _recorded(self, call: LlmCall) -> Iterator[None]:
+        if not call.key:
+            raise LlmError("no_key", "empty key")
         self.calls.append(call)
         try:
             if call.method in self.errors:
@@ -150,3 +163,16 @@ class FakeLlm:
             await step.wait()
         else:
             await self._sleep(step)
+
+    async def _wait_or_time_out(self, event: asyncio.Event, limit: float) -> None:
+        if event.is_set():
+            return
+        waiting = asyncio.ensure_future(event.wait())
+        timer = asyncio.ensure_future(self._sleep(limit))
+        try:
+            await asyncio.wait({waiting, timer}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            waiting.cancel()
+            timer.cancel()
+        if not event.is_set():
+            raise LlmError("network", "classify: timeout")

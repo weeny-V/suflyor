@@ -6,7 +6,11 @@ import json
 import logging
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -257,11 +261,20 @@ async def test_environment_changes_neither_address_nor_key(
 ):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.example")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "env-key")
-    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "authorization: Bearer env-key")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "env-token")
+    monkeypatch.setenv(
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "authorization: Bearer env-key\nx-api-key: env-key\n"
+        "anthropic-version: 2023-06-01\nx-other: env",
+    )
     api = streaming([START, *text_block("ok"), *ending()])
     await collect(api.client)
-    assert api.requests[0].url.host == "api.anthropic.com"
-    assert api.requests[0].headers["authorization"] == f"Bearer {KEY}"
+    request = api.requests[0]
+    assert request.url.host == "api.anthropic.com"
+    assert request.headers["authorization"] == f"Bearer {KEY}"
+    assert request.headers["anthropic-version"] == "2026-10-21"
+    assert not {"x-api-key", "x-other"} & set(request.headers)
+    assert not [value for value in request.headers.values() if "env" in value]
 
 
 # --- the answer stream -------------------------------------------------
@@ -337,6 +350,7 @@ async def test_max_tokens_is_a_normal_end_with_a_warning(
         (413, "invalid_request_error", None, "rejected"),
         (429, "rate_limit_error", None, "rate_limit"),
         (429, "rate_limit_error", "enforced_spend_limit_reached", "no_balance"),
+        (429, "rate_limit_error", "contract_spend_limit_reached", "no_balance"),
         (500, "api_error", None, "network"),
         (503, "api_error", None, "network"),
         (529, "overloaded_error", None, "overloaded"),
@@ -355,16 +369,21 @@ async def test_error_mapping(
 
 
 @pytest.mark.parametrize(
-    ("error_type", "kind"),
+    ("error_type", "code", "kind"),
     [
-        ("overloaded_error", "overloaded"),
-        ("rate_limit_error", "rate_limit"),
-        ("billing_error", "no_balance"),
-        ("api_error", "network"),
+        ("overloaded_error", None, "overloaded"),
+        ("rate_limit_error", None, "rate_limit"),
+        ("rate_limit_error", "enforced_spend_limit_reached", "no_balance"),
+        ("rate_limit_error", "contract_spend_limit_reached", "no_balance"),
+        ("billing_error", None, "no_balance"),
+        ("api_error", None, "network"),
     ],
 )
-async def test_error_mapping_in_mid_stream(error_type: str, kind: LlmErrorKind):
-    events = [START, *text_block("part")[:2], ("error", error_body(error_type))]
+async def test_error_mapping_in_mid_stream(
+    error_type: str, code: str | None, kind: LlmErrorKind
+):
+    error = ("error", error_body(error_type, code))
+    events = [START, *text_block("part")[:2], error]
     api = streaming(events)
     pieces: list[str | LlmUsage] = []
     with pytest.raises(LlmError) as info:
@@ -676,6 +695,27 @@ async def test_one_sdk_client_per_key_and_aclose_closes_them():
     assert all(http.is_closed for http in api.http_clients)
 
 
+async def test_client_created_during_aclose_is_closed():
+    may_finish = threading.Event()
+    api = replying({})
+
+    def slow_factory() -> httpx2.AsyncClient:
+        may_finish.wait(30)
+        return api._http_client()
+
+    client = ClaudeClient(slow_factory)
+    check = asyncio.create_task(client.check_key(KEY))
+    await asyncio.sleep(0.05)  # let the worker thread start
+    await client.aclose()  # does not wait for the thread
+    may_finish.set()
+    with pytest.raises(LlmError):
+        await check
+    assert [http.is_closed for http in api.http_clients] == [True]
+    assert api.requests == []
+    with pytest.raises(LlmError):
+        await client.check_key(KEY)
+
+
 async def test_client_that_cannot_be_created_is_failed(
     caplog: pytest.LogCaptureFixture,
 ):
@@ -691,6 +731,138 @@ async def test_client_that_cannot_be_created_is_failed(
 async def test_preload_imports_the_sdk():
     await ClaudeClient().preload()
     assert "anthropic" in sys.modules
+
+
+# --- connections (a real HTTP client against a local server) -------------
+
+
+class LocalServer:
+    """HTTP/1.1 with keep-alive: which connection did every request come on?"""
+
+    def __init__(self) -> None:
+        self.connections = 0
+        self.requests: list[int] = []
+        self.writers: list[asyncio.StreamWriter] = []
+        self.hang_up_on_request = False
+        self.end_body = True
+
+    async def handle(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        self.connections += 1
+        number = self.connections
+        self.writers.append(writer)
+        try:
+            while True:
+                head = (await reader.readuntil(b"\r\n\r\n")).lower()
+                length = int(head.split(b"content-length:")[1].split(b"\r\n")[0])
+                body = json.loads(await reader.readexactly(length))
+                self.requests.append(number)
+                if self.hang_up_on_request:
+                    return
+                await self._reply(writer, streaming=bool(body.get("stream")))
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    async def _reply(self, writer: asyncio.StreamWriter, streaming: bool) -> None:
+        writer.write(b"HTTP/1.1 200 OK\r\n")
+        if not streaming:
+            data = json.dumps(message(stop_reason="max_tokens")).encode()
+            writer.write(b"content-type: application/json\r\n")
+            writer.write(b"content-length: %d\r\n\r\n%s" % (len(data), data))
+            await writer.drain()
+            return
+        data = sse([START, *text_block("ok"), *ending()])
+        writer.write(b"content-type: text/event-stream\r\n")
+        writer.write(b"transfer-encoding: chunked\r\n\r\n")
+        writer.write(b"%x\r\n%s\r\n" % (len(data), data))
+        await writer.drain()
+        await asyncio.sleep(0.02)  # the body ends a little after message_stop
+        if self.end_body:
+            writer.write(b"0\r\n\r\n")
+            await writer.drain()
+
+
+@asynccontextmanager
+async def local_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[tuple[LocalServer, ClaudeClient]]:
+    local = LocalServer()
+    server = await asyncio.start_server(local.handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(claude, "API_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    client = ClaudeClient()
+    try:
+        async with asyncio.timeout(60):
+            yield local, client
+    finally:
+        await client.aclose()
+        server.close()
+
+
+async def test_warm_up_and_answers_share_one_connection(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with local_api(monkeypatch) as (server, client):
+        await client.warm_up(KEY, SONNET, PROMPT)
+        for _ in range(3):
+            assert (await collect(client))[0] == "ok"
+        assert server.requests == [1, 1, 1, 1]
+
+
+@pytest.mark.parametrize(("pause_s", "connections"), [(290, 1), (310, 2)])
+async def test_connection_outlives_the_pause_between_questions(
+    monkeypatch: pytest.MonkeyPatch, pause_s: float, connections: int
+):
+    skipped = 0.0
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + skipped)
+    async with local_api(monkeypatch) as (server, client):
+        await collect(client)
+        monkeypatch.setattr("httpcore2._async.http11.time", clock)
+        await collect(client)
+        skipped = pause_s
+        await collect(client)
+        assert server.connections == connections
+
+
+async def test_body_that_never_ends_does_not_hold_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(claude, "BODY_END_TIMEOUT_S", 0.05)
+    async with local_api(monkeypatch) as (server, client):
+        server.end_body = False
+        pieces = await collect(client)
+        assert pieces[0] == "ok"
+        assert isinstance(pieces[-1], LlmUsage)
+
+
+async def test_connection_closed_by_the_server_while_idle_is_reopened(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with local_api(monkeypatch) as (server, client):
+        await collect(client)
+        server.writers[0].close()
+        await server.writers[0].wait_closed()
+        assert (await collect(client))[0] == "ok"
+        assert server.requests == [1, 2]
+
+
+async def test_connection_lost_as_it_is_reused_is_network(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async with local_api(monkeypatch) as (server, client):
+        await collect(client)
+        server.hang_up_on_request = True
+        err = await failure(client)
+        assert err.kind == "network"
+        assert err.retryable
+        assert server.requests == [1, 1]
+        server.hang_up_on_request = False
+        assert (await collect(client))[0] == "ok"  # the retry gets a new connection
+        assert server.requests == [1, 1, 2]
 
 
 # --- secrets -----------------------------------------------------------

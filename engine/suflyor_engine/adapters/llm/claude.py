@@ -13,13 +13,16 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import traceback
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import replace
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from suflyor_engine.core.llm_types import (
+    DEFAULT_MODELS,
     ContentPart,
     LlmError,
     LlmErrorKind,
@@ -30,7 +33,9 @@ from suflyor_engine.core.llm_types import (
 )
 
 if TYPE_CHECKING:
+    import httpx2
     from anthropic import APIStatusError, AsyncAnthropic
+    from anthropic.lib.streaming import BetaAsyncMessageStream
     from anthropic.types import ModelInfo
 
 log = logging.getLogger(__name__)
@@ -42,6 +47,11 @@ CONNECT_TIMEOUT_S = 3.0
 FIRST_CHUNK_TIMEOUT_S = 12.0
 NEXT_CHUNK_TIMEOUT_S = 10.0
 REQUEST_TIMEOUT_S = 15.0
+# How long to wait for the end of the HTTP body once the answer is complete.
+BODY_END_TIMEOUT_S = 0.5
+# Questions come a minute or two apart; a new connection costs each of them a TCP and
+# TLS setup. The library's own limit is 5 s.
+KEEPALIVE_EXPIRY_S = 300.0
 
 ANSWER_MAX_TOKENS = 2048
 CLASSIFY_MAX_TOKENS = 1024
@@ -134,10 +144,16 @@ def _model(info: ModelInfo) -> LlmModel:
 # --- errors ---------------------------------------------------------------
 
 
+_SPEND_LIMIT_CODES = frozenset(
+    {"enforced_spend_limit_reached", "contract_spend_limit_reached"}
+)
+
+
 def _kind_for_status_error(exc: APIStatusError) -> LlmErrorKind:
     import anthropic
-    from anthropic.types.shared import EnforcedSpendLimitReachedError
 
+    if exc.error_code in _SPEND_LIMIT_CODES:  # otherwise looks like a rate limit
+        return "no_balance"
     if exc.status_code < 400:  # reported inside a stream that had started well
         kinds: dict[str | None, LlmErrorKind] = {
             "overloaded_error": "overloaded",
@@ -148,7 +164,7 @@ def _kind_for_status_error(exc: APIStatusError) -> LlmErrorKind:
     match exc:  # narrow classes before the ones they extend
         case anthropic.AuthenticationError() | anthropic.PermissionDeniedError():
             return "bad_key"
-        case anthropic.PaymentRequiredError() | EnforcedSpendLimitReachedError():
+        case anthropic.PaymentRequiredError():
             return "no_balance"
         case anthropic.RateLimitError():
             return "rate_limit"
@@ -208,13 +224,100 @@ def _reject_unusable_key(key: str) -> None:
 # --- client ---------------------------------------------------------------
 
 
+@cache
 def _load_sdk() -> None:
-    """Import the SDK. Slow: call in a worker thread."""
+    """Import the SDK and get it ready. Slow: call in a worker thread."""
     import anthropic  # noqa: F401  (imported for its side effect: later imports are instant)
 
     # At DEBUG the SDK logs whole requests, and ANTHROPIC_LOG can switch that on.
     for name in ("anthropic", "httpx2", "httpcore2"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    try:
+        _rehearse()
+    except Exception:
+        log.exception("claude: rehearsal failed; the first answer will be slower")
+
+
+def _rehearse() -> None:
+    """Run one answer and one plain request against canned replies, without a network.
+
+    The SDK builds its request and response types on first use, which would otherwise
+    block the event loop during the first real answer.
+    """
+    import anthropic
+    import httpx2
+
+    message = {
+        "id": "",
+        "type": "message",
+        "role": "assistant",
+        "model": "",
+        "content": [],
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": {"input_tokens": 0, "output_tokens": 0},
+    }
+    events: list[dict[str, Any]] = [
+        {"type": "message_start", "message": message},
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": "-"},
+        },
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 0},
+        },
+        {"type": "message_stop"},
+    ]
+    stream = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if json.loads(request.content).get("stream"):
+            headers = {"content-type": "text/event-stream"}
+            return httpx2.Response(200, headers=headers, text=stream)
+        return httpx2.Response(200, json=message)
+
+    request: dict[str, Any] = {
+        "max_tokens": 1,
+        **_prompt_fields(Prompt("-", (TextPart("-"),), "-")),
+        **_model_fields(DEFAULT_MODELS[0]),
+    }
+    http_client = httpx2.Client(transport=httpx2.MockTransport(reply))
+    with anthropic.Anthropic(
+        api_key="-", base_url=API_URL, http_client=http_client, open_telemetry=False
+    ) as client:
+        with client.beta.messages.stream(**request) as answer:
+            answer.until_done()
+        client.messages.create(**request)
+
+
+def _http_client() -> httpx2.AsyncClient:
+    """The SDK's own HTTP client, except that idle connections live longer."""
+    import anthropic
+
+    limits = replace(
+        anthropic.DEFAULT_CONNECTION_LIMITS, keepalive_expiry=KEEPALIVE_EXPIRY_S
+    )
+    return anthropic.DefaultAsyncHttpxClient(limits=limits)
+
+
+async def _read_to_end(stream: BetaAsyncMessageStream[Any]) -> None:
+    """Read what follows a complete message. A connection can be used again only if its
+    last response was read to the end; otherwise closing the stream closes it."""
+    try:
+        async with asyncio.timeout(BODY_END_TIMEOUT_S):
+            while await anext(stream, None) is not None:
+                pass
+    except Exception as exc:  # the answer is already complete: nothing to report
+        log.info("claude: connection not kept: %s", type(exc).__name__)
 
 
 class ClaudeClient:
@@ -222,12 +325,15 @@ class ClaudeClient:
     `httpx2.AsyncClient` to send requests with (tests)."""
 
     def __init__(self, http_client_factory: Callable[[], Any] | None = None) -> None:
-        self._http_client_factory = http_client_factory
+        self._http_client_factory = http_client_factory or _http_client
+        # A client stays until aclose() even if its key is no longer used: there is no
+        # telling a replaced key from one that was only checked.
         self._clients: dict[str, AsyncAnthropic] = {}
         self._creating = asyncio.Lock()
+        self._closed = False
 
     async def preload(self) -> None:
-        """Import the SDK in advance, so that the first request does not wait for it."""
+        """Get the SDK ready in advance, so that the first request does not wait."""
         await asyncio.to_thread(_load_sdk)
 
     async def answer(
@@ -266,6 +372,7 @@ class ClaudeClient:
                     elif event.type == "message_stop":
                         reply = event.message
                 request_id = stream.request_id
+                await _read_to_end(stream)
             if reply.stop_reason == "refusal":
                 raise LlmError("refused", f"answer: refused request={request_id}")
             if reply.stop_reason == "max_tokens":
@@ -328,6 +435,7 @@ class ClaudeClient:
                 await client.models.list(limit=1)
 
     async def aclose(self) -> None:
+        self._closed = True  # a client being created now is closed by its creator
         clients = list(self._clients.values())
         self._clients.clear()
         for client in clients:
@@ -338,6 +446,8 @@ class ClaudeClient:
         request time limits start after it."""
         _reject_unusable_key(key)
         async with self._creating:
+            if self._closed:
+                raise LlmError("failed", "client is closed")
             client = self._clients.get(key)
             if client is None:
                 try:
@@ -348,6 +458,9 @@ class ClaudeClient:
                     raise LlmError(
                         "failed", f"SDK client: {type(exc).__name__}"
                     ) from None
+                if self._closed:
+                    await client.close()
+                    raise LlmError("failed", "client is closed")
                 self._clients[key] = client
             return client
 
@@ -355,14 +468,14 @@ class ClaudeClient:
         _load_sdk()
         import anthropic
 
-        factory = self._http_client_factory
+        # The SDK adds the headers in this variable to every request, over the key and
+        # the API version, and has no option to ignore it.
+        os.environ.pop("ANTHROPIC_CUSTOM_HEADERS", None)
         return anthropic.AsyncAnthropic(
             api_key=key,
             base_url=API_URL,
-            # ANTHROPIC_CUSTOM_HEADERS would otherwise be able to replace the key
-            default_headers={"Authorization": f"Bearer {key}"},
             max_retries=0,  # AnswerService decides what to repeat
             timeout=anthropic.Timeout(REQUEST_TIMEOUT_S, connect=CONNECT_TIMEOUT_S),
-            http_client=factory() if factory is not None else None,
+            http_client=self._http_client_factory(),
             open_telemetry=False,
         )
