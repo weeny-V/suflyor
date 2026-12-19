@@ -499,6 +499,64 @@ def test_profile_folder_that_is_a_link_is_not_ours(
     assert (root / made.id).exists()
 
 
+@pytest.fixture(params=["a file", "no access"])
+def unlistable(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """Makes `files` of a profile impossible to list."""
+
+    def spoil(folder: Path) -> None:
+        if request.param == "a file":
+            shutil.rmtree(folder)
+            folder.write_bytes(b"x")
+            return
+        real = os.listdir
+
+        def listdir(path):
+            if str(path).endswith(str(folder)):
+                raise PermissionError(errno.EACCES, "Access is denied")
+            return real(path)
+
+        monkeypatch.setattr(os, "listdir", listdir)
+
+    return spoil
+
+
+def test_unlistable_folder_does_not_hide_profiles(
+    store: ProfileStore, root: Path, caplog, unlistable
+):
+    first = store.add_file(create(store, "SecretA").id, "a.txt", b"text")
+    second = store.add_file(create(store, "SecretB").id, "b.txt", b"text")
+    unlistable(root / first.id / "files")
+    leftover = root / first.id / "parsed" / f"{'1' * 32}.json"
+    leftover.write_bytes(b"x")
+    assert store.load_all() == [first, second]
+    assert not leftover.exists()  # the other folder is swept all the same
+    assert first.id in caplog.text
+    assert "Secret" not in caplog.text
+
+
+def test_file_is_removed_though_its_folder_is_unlistable(
+    store: ProfileStore, root: Path, unlistable
+):
+    profile = store.add_file(create(store).id, "a.txt", b"text")
+    unlistable(root / profile.id / "files")
+    left = store.remove_file(profile.id, profile.files[0].id)
+    assert left.files == ()
+    assert store.load_all() == [left]
+
+
+def test_failed_add_reports_the_first_error(
+    store: ProfileStore, root: Path, monkeypatch: pytest.MonkeyPatch, unlistable
+):
+    profile = store.add_file(create(store).id, "a.txt", b"text")
+    unlistable(root / profile.id / "files")
+    fail_replace(monkeypatch, "profile.json")
+    with pytest.raises(OSError) as e:
+        store.add_file(profile.id, "b.txt", b"text")
+    # a file instead of the folder fails earlier than the full disk
+    assert e.value.errno in (errno.ENOSPC, errno.EEXIST)
+    assert store.load_all() == [profile]
+
+
 def test_own_files_of_the_user_stay(store: ProfileStore, root: Path):
     made = create(store)
     store.add_file(made.id, "a.txt", b"text")

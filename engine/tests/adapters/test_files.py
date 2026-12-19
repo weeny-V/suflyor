@@ -64,6 +64,8 @@ def _stream(head: bytes, body: bytes) -> bytes:
 SCAN = b"q 595 0 0 842 0 0 cm /I Do Q"
 STAMP = b" BT /F 8 Tf 400 10 Td (Scanned with CamScanner) Tj ET"
 BROKEN = b"null"
+PLAIN_SCAN = b"q 5950 0 0 842 0 0 cm /I Do Q"  # only a red part of it is on the page
+WHITE = b"1 1 1 rg 0 0 595 842 re f"
 
 
 def pdf(pages: Sequence[str | bytes | None], *, encrypted: bool = False) -> bytes:
@@ -83,6 +85,11 @@ def pdf(pages: Sequence[str | bytes | None], *, encrypted: bool = False) -> byte
             b"/Resources<</XObject<</I 4 0 R>>>>",
             b"q 59.5 0 0 84.2 0 0 cm /I Do Q",
         ),
+        _stream(  # a frame around the page and a small picture
+            b"/Type/XObject/Subtype/Form/BBox[0 0 595 842]"
+            b"/Resources<</XObject<</I 4 0 R>>>>",
+            b"0 0 595 842 re S q 100 0 0 100 0 0 cm /I Do Q",
+        ),
     ]
     kids = []
     for page in pages:
@@ -99,7 +106,7 @@ def pdf(pages: Sequence[str | bytes | None], *, encrypted: bool = False) -> byte
         objects.append(_stream(b"", content))
         objects.append(
             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents %d 0 R"
-            b"/Resources<</Font<</F 3 0 R>>/XObject<</I 4 0 R/X 5 0 R>>>>>>"
+            b"/Resources<</Font<</F 3 0 R>>/XObject<</I 4 0 R/X 5 0 R/Y 6 0 R>>>>>>"
             % len(objects)
         )
         kids.append(b"%d 0 R" % len(objects))
@@ -263,7 +270,8 @@ def test_pdf_scan_made_of_pieces_is_seen(content: bytes):
 def test_pdf_pictures_next_to_text_are_not_scans():
     logo = b"q 200 0 0 200 0 0 cm /I Do Q" + STAMP
     lines = b" BT /F 8 Tf 12 TL 50 700 Td" + b" (%s) Tj T*" % LONG.encode() * 6 + b" ET"
-    for content in (logo, SCAN + lines):
+    half = b"q 595 0 0 400 0 0 cm /I Do Q "
+    for content in (logo, SCAN + lines, half * 2 + STAMP, b"/Y Do" + STAMP):
         text_of(parse_file("a.pdf", pdf([content])))
 
 
@@ -276,11 +284,41 @@ def test_pdf_stamped_scans_count_toward_the_limit():
 
 
 def test_pdf_blank_pages_do_not_use_the_limit():
-    white = b"1 1 1 rg 0 0 595 842 re f"
-    blanks: list[str | bytes | None] = ["", white]
-    doc = parse_file("a.pdf", pdf(blanks * 3 + [None] * MAX_PAGE_IMAGES + blanks * 3))
+    pages = ["", WHITE, PLAIN_SCAN, *[None] * MAX_PAGE_IMAGES, ""]
+    doc = parse_file("a.pdf", pdf(pages))
     assert len(doc.parts) == MAX_PAGE_IMAGES
     assert all(isinstance(x, ImagePart) for x in doc.parts)
+
+
+@pytest.fixture
+def drawn(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """One item per drawing of a page: whether it was full-size."""
+    import pypdfium2
+
+    sizes: list[bool] = []
+    real = pypdfium2.PdfPage.render
+
+    def render(page, **kwargs):
+        bitmap = real(page, **kwargs)
+        sizes.append(max(bitmap.width, bitmap.height) == MAX_IMAGE_EDGE)
+        return bitmap
+
+    monkeypatch.setattr(pypdfium2.PdfPage, "render", render)
+    return sizes
+
+
+def test_pdf_of_plain_pictures_is_not_drawn_for_long(drawn: list[bool]):
+    doc = parse_file("a.pdf", pdf([None, *[PLAIN_SCAN] * 200]))
+    assert drawn == [True] * 80
+    picture, note = doc.parts
+    assert isinstance(picture, ImagePart)
+    assert note == TextPart("[ещё 121 страниц без текста не вошли]")
+
+
+def test_pdf_is_not_drawn_after_the_last_picture(drawn: list[bool]):
+    doc = parse_file("a.pdf", pdf([None] * MAX_PAGE_IMAGES + [WHITE] * 50))
+    assert drawn == [True] * MAX_PAGE_IMAGES
+    assert doc.parts[-1] == TextPart("[ещё 50 страниц без текста не вошли]")
 
 
 def test_pdf_page_that_does_not_load_is_skipped():
@@ -536,6 +574,11 @@ def test_txt_with_a_damaged_byte_is_still_utf8():
     assert text_of(parse_file("a.txt", cut)) == "Приве\ufffd"
 
 
+def test_valid_utf8_with_a_replacement_character():
+    text = "It\u2019s \ufffd"
+    assert text_of(parse_file("a.txt", text.encode())) == text
+
+
 def test_english_txt_with_an_old_quote_is_cp1251():
     assert text_of(parse_file("a.txt", b"It\x92s fine")) == "It\u2019s fine"
 
@@ -615,7 +658,7 @@ def test_picture_bomb_is_rejected():
     assert code_of("a.png", data) == "FILE_BROKEN"
 
 
-@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
+@pytest.mark.filterwarnings("error::PIL.Image.DecompressionBombWarning")
 def test_photo_of_108_megapixels():
     """Read at a reduced size, which costs little unless the file is progressive."""
     photo = Image.new("L", (12_000, 9_000), 100)

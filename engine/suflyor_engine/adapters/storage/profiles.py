@@ -93,8 +93,7 @@ class ProfileStore:
                 self._sweep(profile)
                 profiles.append(profile)
             elif path.suffix == ".tmp" and _ID.fullmatch(path.stem):
-                if not _is_link(path):
-                    _remove_folder(path)
+                _remove_folder(path)
         return sorted(profiles, key=lambda p: (p.name.casefold(), p.id))
 
     def save(
@@ -254,16 +253,20 @@ class ProfileStore:
             raise
 
     def _sweep(self, profile: Profile) -> None:
-        """Delete our files that are not in the profile (any more)."""
+        """Delete our files that are not in the profile (any more). Never raises: by
+        now the change is saved, or an error is on its way to the caller."""
         ids = {f.id for f in profile.files}
-        folder = self._folder(profile.id)
+        folder = self._root / profile.id
         doomed = [folder / "profile.json.tmp"]
         for sub in _OWN_FILES:
-            doomed += [
-                path
-                for path, file_id, unfinished in _own_files(folder / sub)
-                if unfinished or file_id not in ids
-            ]
+            try:
+                own = _own_files(folder / sub)
+            except OSError as e:
+                log.warning(
+                    "profile %s: cannot list %s: %s", profile.id, sub, e.strerror
+                )
+                continue
+            doomed += [p for p, file_id, tmp in own if tmp or file_id not in ids]
         for delay in (0, *_LOCK_RETRIES_S):  # one wait for all, however many there are
             if doomed:
                 time.sleep(delay)
@@ -329,8 +332,10 @@ def _deleted(path: Path) -> bool:
 
 
 def _remove_folder(folder: Path) -> None:
+    """Never raises, like `_sweep`."""
     try:
-        _retry(lambda: shutil.rmtree(folder))
+        if not _is_link(folder):
+            _retry(lambda: shutil.rmtree(folder))
     except FileNotFoundError:
         pass
     except OSError as e:  # load_all tries again

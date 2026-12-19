@@ -13,12 +13,15 @@ import os
 import re
 import threading
 import unicodedata
+import warnings
 import zipfile
 import zlib
 from collections.abc import Iterable
 from contextlib import closing
 from typing import TYPE_CHECKING, Literal, get_args
 from xml.parsers import expat
+
+import numpy as np
 
 from suflyor_engine.adapters.files.docx import docx_text, main_part
 from suflyor_engine.adapters.files.errors import MAX_CHARS, FileError
@@ -41,9 +44,11 @@ MAX_PAGE_IMAGES = 40
 MAX_IMAGE_EDGE = 1568
 
 _MAX_PDF_PAGES = 2000
+_MAX_PAGE_DRAWS = 80  # full-size ones, with pages that turn out to be plain
 _MIN_PAGE_CHARS = 20  # a page with less text than this is taken as a picture
 _FULL_PAGE_CHARS = 200  # with less, a picture on the whole page is a stamped scan
 _SCAN_SHARE = 0.7  # of the page under pictures
+_GRID = 50  # cells along each side of a page, to measure that share
 _MAX_OBJECTS = 2000  # looked through on a page to find its pictures
 _PREVIEW_EDGE = 200  # enough to see whether a page is blank
 _MAX_PIXELS = 80_000_000
@@ -160,11 +165,13 @@ def _decode(data: bytes) -> str:
     if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         text = data.decode("utf-16", errors="replace")
     else:
-        text = data.decode("utf-8-sig", errors="replace")
-        damaged = text.count("\ufffd")
-        if damaged:
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
             # Letters of CP1251 almost never make valid UTF-8, so a file with many
             # valid ones is UTF-8 with a damaged place.
+            text = data.decode("utf-8-sig", errors="replace")
+            damaged = text.count("\ufffd")
             valid = sum(1 for c in text if c > "\x7f") - damaged
             if valid <= 4 * damaged and not data.startswith(codecs.BOM_UTF8):
                 text = data.decode("cp1251", errors="replace")
@@ -210,16 +217,18 @@ def _parse_pdf(data: bytes) -> tuple[ContentPart, ...]:
 
 def _read_pages(pdf: pdfium.PdfDocument) -> list[str | ImagePart]:
     """The text of every page, its picture, or both for a scan with a stamp."""
+    import pypdfium2.raw as pdfium_c
     from pypdfium2 import PdfiumError
 
     if len(pdf) > _MAX_PDF_PAGES:
         raise FileError("PROFILE_TOO_BIG")
     pages: list[str | ImagePart] = []
-    chars = pictures = skipped = unread = 0
+    chars = pictures = draws = skipped = unread = 0
     for number in range(len(pdf)):
         try:
             with closing(pdf[number]) as page:
                 text = _page_text(page)
+                room = pictures < MAX_PAGE_IMAGES and draws < _MAX_PAGE_DRAWS
                 if _has_text(text, _MIN_PAGE_CHARS):
                     pages.append(text)
                     chars += len(text)
@@ -229,11 +238,15 @@ def _read_pages(pdf: pdfium.PdfDocument) -> list[str | ImagePart]:
                         continue
                     if _picture_share(page) < _SCAN_SHARE:
                         continue
+                elif not room:  # a page with anything on it counts, seen or not
+                    skipped += pdfium_c.FPDFPage_CountObjects(page) > 0
+                    continue
                 elif not _picture_share(page) and _is_plain(_draw(page, _PREVIEW_EDGE)):
                     continue  # a blank page
-                if pictures == MAX_PAGE_IMAGES:
+                if not room:
                     skipped += 1
                     continue
+                draws += 1
                 picture = _draw(page, MAX_IMAGE_EDGE)
                 if not _is_plain(picture):
                     pictures += 1
@@ -256,24 +269,28 @@ def _page_text(page: pdfium.PdfPage) -> str:
 
 
 def _picture_share(page: pdfium.PdfPage) -> float:
-    """How much of the page is under pictures. A scan may be cut into strips, so the
-    areas are added up; a form with a picture inside counts as a whole."""
+    """How much of the page is under pictures. Counted on a grid: a scan may be cut
+    into strips, and pictures may lie on top of each other."""
     import pypdfium2.raw as pdfium_c
 
     left, bottom, right, top = page.get_bbox()
-    area = 0.0
-    outer = None  # the object of the page itself that the current one is inside of
+    covered = np.zeros((_GRID, _GRID), dtype=bool)
     for obj in itertools.islice(page.get_objects(), _MAX_OBJECTS):
-        if obj.level == 0:
-            outer = obj
-        is_picture = pdfium_c.FPDFPageObj_GetType(obj) == pdfium_c.FPDF_PAGEOBJ_IMAGE
-        if is_picture and outer is not None:
-            x0, y0, x1, y1 = outer.get_bounds()
-            width = min(x1, right) - max(x0, left)
-            height = min(y1, top) - max(y0, bottom)
-            area += max(width, 0) * max(height, 0)
-            outer = None  # counted
-    return area / ((right - left) * (top - bottom))
+        if pdfium_c.FPDFPageObj_GetType(obj) != pdfium_c.FPDF_PAGEOBJ_IMAGE:
+            continue
+        x0, y0, x1, y1 = obj.get_bounds()
+        form = obj.container
+        while form is not None:  # the bounds are in coordinates of the form
+            x0, y0, x1, y1 = form.get_matrix().on_rect(x0, y0, x1, y1)
+            form = form.container
+        columns = slice(_grid_line(x0, left, right), _grid_line(x1, left, right))
+        rows = slice(_grid_line(y0, bottom, top), _grid_line(y1, bottom, top))
+        covered[rows, columns] = True
+    return float(covered.mean())
+
+
+def _grid_line(value: float, low: float, high: float) -> int:
+    return round(min(max((value - low) / (high - low), 0), 1) * _GRID)
 
 
 def _draw(page: pdfium.PdfPage, edge: int) -> Image.Image:
@@ -304,6 +321,8 @@ def _join_texts(pages: Iterable[str | ImagePart]) -> tuple[ContentPart, ...]:
 def _parse_picture(data: bytes) -> ImagePart:
     from PIL import Image, ImageOps
 
+    # Pillow would print it to stderr; the size is checked below
+    warnings.simplefilter("ignore", Image.DecompressionBombWarning)
     with Image.open(io.BytesIO(data), formats=("PNG", "JPEG")) as source:
         whole = source.format == "PNG" or "progressive" in source.info
         limit = _MAX_PIXELS if whole else _MAX_JPEG_PIXELS
