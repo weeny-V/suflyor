@@ -81,7 +81,7 @@
 **Files:** Create `src-tauri/src/capture.rs`, `src-tauri/capabilities/region.json`, `app/windows/region/{index.html,main.tsx}`, `app/features/region-select/{RegionSelect.tsx,RegionSelect.test.tsx,region.css}`. Modify `hotkeys.rs`, `windows.rs`, `lib.rs`, `build.rs`, `tauri.conf.json`, `app/lib/tauri/engine.ts`, `app/ui/strings.ts`, `vite.config.ts`.
 
 **Interfaces — Produces:**
-- `capture.rs`: `pub const REGION: &str = "region"`; `pub struct CssRect { x: f64, y: f64, width: f64, height: f64 }` (Deserialize); `pub fn to_physical(css: CssRect, scale: f64, monitor: Rect) -> Option<Rect>`; `pub fn toggle_region(app)`; `pub fn capture_screen(app)`; команды `finish_region(app, rect: CssRect)`, `cancel_region(app)`.
+- `capture.rs`: `pub const REGION: &str = "region"`; `pub struct CssRect { x: f64, y: f64, width: f64, height: f64 }` (Deserialize); `pub fn to_physical(css: CssRect, scale: f64, monitor: Rect) -> Option<Rect>`; `pub fn toggle_region(app)`; `pub fn capture_screen(app)`; команды `finish_region(app, rect: CssRect, scale: f64)` (масштаб страницы учитывает и размер текста Windows), `cancel_region(app)`.
 - Событие `capture` только оверлею: `{ x, y, width, height }`, целые физические пиксели виртуального экрана. Событие `region-start` окну `region` при каждом открытии.
 - `engine.ts`: `type CaptureRect = { x: number; y: number; width: number; height: number }`; `onCapture(cb: (r: CaptureRect) => void): Promise<() => void>`; `finishRegion(r)`, `cancelRegion()`, `onRegionStart(cb): () => void`. Имена в Rust — `finish_region`, `cancel_region`.
 
@@ -152,7 +152,7 @@ what to say aloud: 2 to 6 spoken sentences that carry on from <said>
 **Interfaces — Consumes:** Task 2–4. **Produces:**
 - `AnswerService.solve_screen(rect: ScreenRect) -> None`; конструктор получает `grabber: ScreenGrabber`; `AnswerConfig.screen_model: LlmModel`.
 - `class ScreenRun` с тем же, что нужно списку карточек: `id`, `phase`, `shown_at`, `record()`, `cancel()`.
-- Протокол: команда `screen.solve { rect: { x, y, width, height } }` (стороны 1…16384); `AnswerKind = "speech" | "screen"`; `AnswerPart` + `start`, `result`, `code`; `answer.started` + `kind` (у экрана `utterance_ids: []`, `question: ""`, `lang: "other"`); `AnswerHistoryItem` + `kind`, `start`, `result`, `code`; `settings.*` + `screen_model`; `ErrorCode` + `SCREEN_FAILED`.
+- Протокол: команда `screen.solve { rect: { x, y, width, height } }` (стороны 1…16384); `AnswerKind = "speech" | "screen"`; `AnswerPart` + `start`, `result`, `code`; `answer.started` + `kind` (у экрана `utterance_ids: []`, `question: ""`, `lang: "other"`); `AnswerHistoryItem` + `kind`, `start`, `result`, `code_text` (имя `code` там занято кодом ошибки); `settings.*` + `screen_model`; `ErrorCode` + `SCREEN_FAILED`.
 
 Порядок: карточка появляется сразу → снимок → начало (предел 8 с; ошибка или пустой текст не мешают решению) → решение с тем, что успело прийти в начале → `done`. Ошибка решения оставляет начало на карточке и добавляет код. Один повтор решения, если сбой до первого слова. Работает и при выключенном «Слушать». Блокировка ответов (нет ключа, денег) — как у `answer_last`: одна попытка. Карточка с экрана никогда не служит `previous` для вопросов голосом, и `answer_last` её не берёт. Лог — одна строка: id, размер картинки, `grab_ms`, `start_ms`, `first_ms`, `total_ms`, модель, токены обоих запросов, исход.
 
