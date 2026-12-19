@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from suflyor_engine.adapters.files.errors import FILE_PROBLEMS
 from suflyor_engine.adapters.files.parse import FileError
 from suflyor_engine.adapters.storage.profiles import (
     ProfileNotFound,
@@ -22,6 +23,7 @@ from suflyor_engine.adapters.storage.profiles import (
 from suflyor_engine.core.llm_types import ImagePart, TextPart
 from suflyor_engine.core.profile import Profile, estimate_tokens, image_tokens
 from suflyor_engine.paths import profiles_dir
+from suflyor_engine.server.protocol_models import ErrorCode
 
 
 @pytest.fixture
@@ -344,6 +346,34 @@ def test_profile_from_a_newer_version_is_read(store: ProfileStore, root: Path):
     data = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps({**data, "future": 1}), encoding="utf-8")
     assert store.load_all() == [made]
+
+
+def test_odd_values_are_made_usable(store: ProfileStore, root: Path):
+    """They would not fit into an event for the clients."""
+    made = store.add_file(create(store).id, "a.txt", b"hello")
+    folder = root / made.id
+    data = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
+    data |= {"name": "a\ud800b", "note": "\U0001f600 \udc00", "names": ["\ud800"]}
+    data["files"][0] |= {"name": "\ud800.txt", "problem": "FILE_FROM_FUTURE"}
+    (folder / "profile.json").write_text(json.dumps(data), encoding="utf-8")
+    parsed = folder / "parsed" / f"{made.files[0].id}.json"
+    parsed.write_text(json.dumps({"parts": [{"text": "x\ud800"}]}), encoding="utf-8")
+
+    (read,) = store.load_all()
+    assert (read.name, read.note, read.names) == ("a?b", "\U0001f600 ?", ("?",))
+    assert (read.files[0].name, read.files[0].problem) == ("?.txt", "FILE_BROKEN")
+    assert store.activate(made.id).documents[0].parts == (TextPart("x?"),)
+
+
+@pytest.mark.parametrize("code", sorted(FILE_PROBLEMS))
+def test_known_problem_is_kept(store: ProfileStore, root: Path, code: str):
+    made = store.add_file(create(store).id, "a.txt", b"hello")
+    path = root / made.id / "profile.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["files"][0]["problem"] = code
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert store.load_all()[0].files[0].problem == code
+    ErrorCode(code)  # type: ignore[arg-type] - the clients know it
 
 
 def test_foreign_folders_and_files_are_left_alone(store: ProfileStore, root: Path):

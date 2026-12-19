@@ -53,6 +53,7 @@ from suflyor_engine.core.transcript_service import (
     TranscriptService,
 )
 from suflyor_engine.server.answers import AnswersController
+from suflyor_engine.server.client import SEND_TIMEOUT_S, Client, flush
 from suflyor_engine.server.events import (
     Send,
     dump,
@@ -112,6 +113,10 @@ TRANSCRIPT_SOURCES: tuple[Source, ...] = ("them",)
 KEY_PROBLEMS = frozenset({"STT_NO_KEY", "STT_BAD_KEY", "STT_NO_BALANCE"})
 
 KeyCheck = Callable[[str], Awaitable[None]]
+
+
+class _UnusableModel(Exception):
+    """Its message is the name of the setting."""
 
 
 class _TranscriptRelay:
@@ -195,6 +200,7 @@ class EngineServer(AudioSink):
         profiles: ProfileStore,
         clock: Callable[[], float] = time.monotonic,
         check_timeout_s: float = CHECK_TIMEOUT_S,
+        send_timeout_s: float = SEND_TIMEOUT_S,
     ) -> None:
         self._token = token
         self._version = version
@@ -208,7 +214,8 @@ class EngineServer(AudioSink):
         self._checkers = dict(checkers)
         self._clock = clock
         self._check_timeout_s = check_timeout_s
-        self._queues: set[asyncio.Queue[str]] = set()
+        self._send_timeout_s = send_timeout_s
+        self._clients: set[Client] = set()
         self._audio_state = AudioStateEvent(
             type="audio.state", running=False, device=None
         )
@@ -468,16 +475,23 @@ class EngineServer(AudioSink):
         if (code := await self.answers.refresh_models()) is not None:
             reply(make_error(code, "cannot list the models", {"provider": CLAUDE}))
 
-    async def _change_settings(self, **changes: Any) -> None:
-        """Save and apply. Raises SettingsNotSaved."""
-        async with self._settings_lock:  # two changes at once must not undo each other
-            new = replace(self._settings, **changes)
+    async def _change_settings(self, **wanted: Any) -> dict[str, Any]:
+        """Save and apply. Returns what is different now. Raises SettingsNotSaved, and
+        _UnusableModel."""
+        async with self._settings_lock:  # compare with what a change before this leaves
+            new = replace(self._settings, **wanted)
+            changes = {
+                k: v for k, v in wanted.items() if v != getattr(self._settings, k)
+            }
+            if (name := self.answers.unusable_model(changes)) is not None:
+                raise _UnusableModel(name)
             try:
                 await asyncio.to_thread(self._settings_store.save, new)
             except Exception as e:
                 log.exception("cannot save settings")
                 raise SettingsNotSaved(type(e).__name__) from None
             self._settings = new
+            return changes
 
     async def _set_settings(self, cmd: SettingsSetCommand, reply: Send) -> None:
         wanted = cmd.model_dump(exclude={"type"}, exclude_none=True)
@@ -487,12 +501,11 @@ class EngineServer(AudioSink):
             return
         if languages:  # canonical order, whatever order the client used
             wanted["stt_languages"] = [x for x in STT_LANGUAGES if x in languages]
-        changes = {k: v for k, v in wanted.items() if v != getattr(self._settings, k)}
-        if (name := self.answers.unusable_model(changes)) is not None:
-            reply(make_error("BAD_MESSAGE", f"{name}: no such model for this"))
-            return
         try:
-            await self._change_settings(**changes)
+            changes = await self._change_settings(**wanted)
+        except _UnusableModel as e:
+            reply(make_error("BAD_MESSAGE", f"{e}: no such model for this"))
+            return
         except SettingsNotSaved as e:
             reply(make_error("SETTINGS_SAVE_FAILED", f"cannot save settings: {e}"))
             return
@@ -567,15 +580,7 @@ class EngineServer(AudioSink):
             elif isinstance(result, BaseException):
                 raise result
         left = SHUTDOWN_BUDGET_S - (time.monotonic() - started)
-        flush_s = min(flush_s, max(MIN_FLUSH_S, left))
-        queues = list(self._queues)
-        if queues:
-            try:
-                await asyncio.wait_for(
-                    asyncio.gather(*(q.join() for q in queues)), flush_s
-                )
-            except TimeoutError:
-                log.warning("some clients did not take the last events in time")
+        await flush(self._clients, min(flush_s, max(MIN_FLUSH_S, left)))
 
     async def _tick_loop(self) -> None:
         while True:
@@ -607,8 +612,8 @@ class EngineServer(AudioSink):
 
     def broadcast(self, event: BaseModel) -> None:
         data = dump(event)
-        for q in self._queues:
-            q.put_nowait(data)
+        for client in self._clients:
+            client.put(data)
 
     def _history(self) -> TranscriptHistoryEvent:
         items = sorted(
@@ -620,7 +625,7 @@ class EngineServer(AudioSink):
         )
 
     async def _handle(self, ws: ServerConnection) -> None:
-        queue: asyncio.Queue[str] = asyncio.Queue()
+        client = Client(ws, self._send_timeout_s)
         keys_events: list[BaseModel]
         try:
             async with self._keys_lock:  # a change is in here or comes after
@@ -632,7 +637,7 @@ class EngineServer(AudioSink):
                 make_error("STT_FAILED", f"cannot read the keys: {type(e).__name__}"),
                 KeysStateEvent(type="keys.state", **{p: False for p in PROVIDERS}),
             ]
-        # the snapshot is queued in one go, with no await before the queue joins
+        # the snapshot is queued in one go, with no await before the client joins
         # the broadcast: a client never misses an event or sees it out of order
         snapshot: list[BaseModel] = [
             EngineReadyEvent(type="engine.ready", version=self._version),
@@ -651,41 +656,31 @@ class EngineServer(AudioSink):
             *self.answers.snapshot(),
         ]
         for event in snapshot:
-            queue.put_nowait(dump(event))
-        self._queues.add(queue)
-        sender = asyncio.create_task(self._send_loop(ws, queue))
+            client.put(dump(event))
+        self._clients.add(client)
+        sender = asyncio.create_task(client.send_loop())
+        # at once, even if a command of this client is still under way
+        sender.add_done_callback(lambda _: self._clients.discard(client))
         requests: set[asyncio.Task[None]] = set()
         try:
             async for raw in ws:
-                await self._on_message(raw, queue, requests)
+                await self._on_message(raw, client, requests)
         except ConnectionClosed:
             pass
         finally:
-            self._queues.discard(queue)
+            self._clients.discard(client)
             for task in (sender, *requests):
                 task.cancel()
             await asyncio.gather(sender, *requests, return_exceptions=True)
 
-    @staticmethod
-    async def _send_loop(ws: ServerConnection, queue: asyncio.Queue[str]) -> None:
-        try:
-            while True:
-                data = await queue.get()
-                try:
-                    await ws.send(data)
-                finally:
-                    queue.task_done()  # shutdown() waits on queue.join()
-        except ConnectionClosed:
-            pass
-
     async def _on_message(
         self,
         raw: str | bytes,
-        queue: asyncio.Queue[str],
+        client: Client,
         requests: set[asyncio.Task[None]],
     ) -> None:
         def reply(event: BaseModel) -> None:
-            queue.put_nowait(dump(event))
+            client.put(dump(event))
 
         def request(work: Coroutine[Any, Any, None]) -> None:
             """It may take seconds: the client's other commands go on."""

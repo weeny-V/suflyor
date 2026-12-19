@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import get_args
 
@@ -10,6 +11,7 @@ from websockets.asyncio.client import connect
 
 from suflyor_engine import paths
 from suflyor_engine.adapters.audio.base import AudioSource, NoDevice
+from suflyor_engine.adapters.storage.settings import Settings, SettingsStore
 from suflyor_engine.adapters.stt.fake import FakeSttConnector
 from suflyor_engine.core.stt_types import SttEndpoint, SttError, SttUpdate
 from suflyor_engine.server import app
@@ -711,6 +713,40 @@ async def test_deleted_key_is_reported_once_for_all_sources(tmp_path, stt, monke
         await a.send('{"type":"keys.set","provider":"soniox","key":"s-key-2"}')
         await next_event(a, "stt.state", source="them", state="live")
         await next_event(a, "stt.state", source="me", state="live")
+
+
+class SlowSettings(SettingsStore):
+    """A write goes on until the test lets it finish."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path)
+        self.saving = threading.Event()
+        self.may_save = threading.Event()
+
+    def save(self, s: Settings) -> None:
+        self.saving.set()
+        self.may_save.wait(20)
+        super().save(s)
+
+
+async def test_change_back_while_the_first_is_being_saved_wins(tmp_path, stt):
+    settings = SlowSettings(stt.settings_path)
+    async with (
+        running(make_server(tmp_path, stt, settings_store=settings)) as srv,
+        await open_client(srv) as a,
+        await open_client(srv) as b,
+    ):
+        await a.send('{"type":"settings.set","overlay_size":"large"}')
+        await wait_for(settings.saving.is_set)
+        await b.send('{"type":"settings.set","overlay_size":"medium"}')  # as before
+        await snapshot(b)
+        await drain(b, 0.2)  # the server has seen it by now
+        settings.may_save.set()
+        await snapshot(a)
+        for size in ("large", "medium"):
+            await next_event(a, "settings.state", overlay_size=size)
+        saved = json.loads(stt.settings_path.read_text("utf-8"))
+        assert saved["overlay_size"] == "medium"
 
 
 async def test_settings_changed_by_two_clients_at_once_keep_both(tmp_path, stt):

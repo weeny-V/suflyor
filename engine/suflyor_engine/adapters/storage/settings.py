@@ -26,6 +26,15 @@ class Settings:
     active_profile: str | None = None  # profile id
 
 
+def _can_be_sent(text: str) -> bool:
+    """JSON allows half of a surrogate pair in a string, UTF-8 does not."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 class SettingsNotSaved(Exception):
     """The file could not be written; the settings are as they were."""
 
@@ -69,7 +78,7 @@ class SettingsStore:
                 log.warning("bad stt_languages in settings, using default")
         for name in ("answer_model", "detector_model", "active_profile"):
             value = data.get(name)
-            if isinstance(value, str) and value:
+            if isinstance(value, str) and value and _can_be_sent(value):
                 setattr(settings, name, value)
             elif value is not None:
                 log.warning("bad %s in settings, using default", name)

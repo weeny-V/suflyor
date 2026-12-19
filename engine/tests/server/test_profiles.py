@@ -107,6 +107,22 @@ class SlowStore(ProfileStore):
         return super().add_file(id, name, data)
 
 
+class HeldStore(ProfileStore):
+    """What the first `activate` has read is handed over only when the test lets it."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.has_read = threading.Event()
+        self.may_return = threading.Event()
+
+    def activate(self, id: str) -> ActiveProfile:
+        active = super().activate(id)
+        if not self.has_read.is_set():
+            self.has_read.set()
+            self.may_return.wait(20)
+        return active
+
+
 class FailingStore(ProfileStore):
     """The methods named in `broken` raise `failure`."""
 
@@ -377,6 +393,43 @@ async def test_selection_of_a_lost_profile_is_dropped(tmp_path, stt):
         assert (await next_event(c, "profiles.state"))["active_id"] is None
 
 
+@pytest.mark.parametrize("what", ["select", "select none", "delete", "edit"])
+async def test_command_during_the_start_is_not_undone(tmp_path, ready, what):
+    """The files of the saved profile may take seconds to read. What the user does
+    meanwhile wins: in the list, in the settings and in the prompts."""
+    old = ready.profiles.save(None, "Old", "OLD-NOTE", "all", (), None)
+    other = ready.profiles.save(None, "Other", "OTHER-NOTE", "all", (), None)
+    select_in_settings(ready, old.id)
+    profiles = HeldStore(tmp_path / "profiles")
+    raw, selected, used = {
+        "select": (command("select", id=other.id), other.id, "OTHER-NOTE"),
+        "select none": (command("select", id=None), None, None),
+        "delete": (command("delete", id=old.id), None, None),
+        "edit": (save("Old", old.id, note="NEW-NOTE"), old.id, "NEW-NOTE"),
+    }[what]
+    async with (
+        running(make_server(tmp_path, ready, profiles=profiles)) as srv,
+        await open_client(srv) as c,
+    ):
+        await wait_for(profiles.has_read.is_set)
+        await snapshot(c)
+        await c.send(raw)
+        await c.send('{"type":"ping"}')
+        await next_event(c, "pong")  # the command has been taken
+        await drain(c, 0.2)  # time enough for it to overtake
+        profiles.may_return.set()
+        states = [json.loads(m) for m in await drain(c, 0.5)]
+        state = [e for e in states if e["type"] == "profiles.state"][-1]
+        assert state["active_id"] == selected
+        assert (old.id in [p["id"] for p in state["items"]]) == (what != "delete")
+        assert saved_selection(ready) == selected
+        await listen(c, ready)
+        await wait_for(lambda: ready.llm.calls_to("warm_up"))
+        prompt = str(ready.llm.calls_to("warm_up")[-1].prompt)
+        for note in ("OLD-NOTE", "NEW-NOTE", "OTHER-NOTE"):
+            assert (note in prompt) == (note == used), note
+
+
 async def test_rapid_selection_ends_with_the_last(tmp_path, ready):
     profiles = store(ready, "A", "B", "C")
     for p in profiles:
@@ -497,6 +550,22 @@ async def test_profiles_that_cannot_be_listed_do_not_stop_the_engine(tmp_path, s
         await open_client(srv) as c,
     ):
         assert (await next_event(c, "profiles.state"))["items"] == []
+
+
+async def test_odd_profile_file_does_not_lock_the_clients_out(tmp_path, stt):
+    """Made by a newer version or by hand."""
+    (profile,) = store(stt, "Work")
+    stt.profiles.add_file(profile.id, "a.txt", b"FILE-A")
+    path = tmp_path / "profiles" / profile.id / "profile.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["files"][0]["problem"] = "FILE_FROM_FUTURE"
+    data["note"] = "half \ud800"
+    path.write_text(json.dumps(data), "utf-8")
+    async with running(make_server(tmp_path, stt)) as srv, await open_client(srv) as c:
+        (item,) = (await next_event(c, "profiles.state"))["items"]
+        assert item["files"][0]["problem"] == "FILE_BROKEN"
+        assert item["note"] == "half ?"
+        await next_event(c, "answer.history")
 
 
 # --- exit and log ---------------------------------------------------------------

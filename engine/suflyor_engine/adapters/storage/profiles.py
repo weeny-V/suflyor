@@ -31,6 +31,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
+from suflyor_engine.adapters.files.errors import FILE_PROBLEMS
 from suflyor_engine.adapters.files.parse import (
     FILE_KINDS,
     FileError,
@@ -231,13 +232,21 @@ class ProfileStore:
                 log.warning("profile %s has no profile.json, skipped", id)
             raise ProfileNotFound from None
         try:
-            profile = _PROFILE.validate_json(raw, strict=True)
+            text = _storable(json.dumps(json.loads(raw), ensure_ascii=False))
+            profile = _PROFILE.validate_json(text, strict=True)
             if not all(_ID.fullmatch(f.id) for f in profile.files):
                 raise ValueError("bad file id")
-        except ValueError:  # its message may quote the profile
+        # nested too deep or damaged; the message may quote the profile
+        except (ValueError, RecursionError):
             log.warning("profile %s is corrupt, skipped", id)
             raise ProfileNotFound from None
-        return replace(profile, id=id)
+        files = tuple(
+            f
+            if f.problem is None or f.problem in FILE_PROBLEMS
+            else replace(f, problem="FILE_BROKEN")  # from a newer version
+            for f in profile.files
+        )
+        return replace(profile, id=id, files=files)
 
     def _create(self, profile: Profile, source: Path | None = None) -> None:
         """Make the folder aside and put it in place when it is complete."""
@@ -276,8 +285,8 @@ class ProfileStore:
 
 
 def _storable(text: str) -> str:
-    """Windows allows half of a surrogate pair in a file name. It can be neither
-    stored nor sent, so it becomes "?"."""
+    """Windows allows half of a surrogate pair in a file name, and JSON allows it in
+    a string. It can be neither stored nor sent, so it becomes "?"."""
     return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
@@ -414,7 +423,7 @@ def _read_part(
     if "text" in item:
         if not isinstance(item["text"], str):
             raise TypeError("text is not a string")
-        return TextPart(item["text"])
+        return TextPart(_storable(item["text"]))
     media_type = item["media_type"]
     data = _retry(_image_path(folder, file_id, number, media_type).read_bytes)
     if zlib.crc32(data) != item["crc32"]:

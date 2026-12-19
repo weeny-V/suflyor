@@ -143,6 +143,40 @@ async def open_client(server: EngineServer) -> RecordingConnection:
     return ws
 
 
+@asynccontextmanager
+async def frozen_client(port: int, token: str) -> AsyncIterator[socket.socket]:
+    """A window that hangs: it is connected and takes nothing after its first event."""
+    loop = asyncio.get_running_loop()
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        sock.setblocking(False)
+        await loop.sock_connect(sock, ("127.0.0.1", port))
+        request = (
+            f"GET /?token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+        )
+        await loop.sock_sendall(sock, request.encode())
+        got = b""
+        async with asyncio.timeout(5):
+            while b"engine.ready" not in got:
+                got += await loop.sock_recv(sock, 64)
+        yield sock
+
+
+async def make_backlog(c: ClientConnection, count: int) -> None:
+    """`count` big events for every client, far more than the system buffers hold for
+    one that does not read. Returns when `c` has got them."""
+    for i in range(count):
+        profile = {"id": None, "name": f"P{i}", "note": "n" * 4000, "mode": "all"}
+        more = {"names": [], "answer_model": None}
+        await c.send(json.dumps({"type": "profiles.save", **profile, **more}))
+    last = 0
+    while last < count:
+        last = len((await next_event(c, "profiles.state"))["items"])
+
+
 async def next_event(
     c: ClientConnection,
     type_: str,

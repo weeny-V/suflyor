@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from server.harness import frozen_client, make_backlog
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
@@ -370,20 +371,28 @@ async def test_frozen_client_does_not_hold_the_exit(tmp_path: Path):
     try:
         async with await _connect(port):
             pass  # the engine listens
-        reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        writer.write(
-            b"GET /?token=t HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n"
-            b"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
-            b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
-        )
-        await asyncio.wait_for(reader.readuntil(b"answer.history"), 5)
-        os.write(w, b"SHUTDOWN\n")
-        started = time.monotonic()
-        await asyncio.wait_for(engine, 15)
-        elapsed = time.monotonic() - started
-        writer.close()
+        async with frozen_client(port, "t"):
+            os.write(w, b"SHUTDOWN\n")
+            started = time.monotonic()
+            await asyncio.wait_for(engine, 15)
+            elapsed = time.monotonic() - started
     finally:
         os.close(w)
         engine.cancel()
         await asyncio.gather(engine, return_exceptions=True)
     assert elapsed < 1.0
+
+
+async def test_frozen_client_with_a_backlog_does_not_hold_the_exit(tmp_path: Path):
+    """The shell kills the engine after 2 s, whatever it was about to save."""
+    port = _free_port()
+    proc = await asyncio.to_thread(_start_engine, tmp_path, port)
+    try:
+        async with frozen_client(port, "t"), await _connect(port) as ws:
+            await make_backlog(ws, 60)
+            assert await _seconds_to_exit(proc) < 1.9
+    finally:
+        proc.kill()
+        proc.wait()
+    log = (tmp_path / "Suflyor" / "logs" / "engine.log").read_text("utf-8")
+    assert "engine stopped" in log

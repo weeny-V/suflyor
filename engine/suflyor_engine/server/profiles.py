@@ -2,8 +2,9 @@
 
 The store reads and writes files, and parsing one may take seconds. So each command is
 a task of its own, not part of the client's message loop, and the store works in a
-thread. `_lock` runs the commands one at a time, in the order they came: the store
-needs that, and the last profile selected is the one that stays.
+thread. `_lock` runs the commands one at a time, in the order they came and after the
+selected profile has been read at the start: the store needs that, and the last profile
+selected is the one that stays.
 
 `active` is the profile for the prompts with its documents in memory. It is replaced as
 a whole, together with the snapshot that tells the clients about it.
@@ -93,7 +94,7 @@ class ProfilesController:
         self,
         store: ProfileStore,
         broadcast: Send,
-        save_selection: Callable[[str | None], Awaitable[None]],
+        save_selection: Callable[[str | None], Awaitable[object]],
         active_changed: Callable[[], Awaitable[None]],
     ) -> None:
         """`save_selection` raises SettingsNotSaved. `active_changed` is called when the
@@ -111,7 +112,8 @@ class ProfilesController:
 
     async def load(self, selected: str | None) -> None:
         """Before the first client. The files of the selected profile are read after
-        that, in the background."""
+        that, in the background, but before any command: a command must find the
+        profile active, and not be undone when the files are there at last."""
         try:
             profiles = await asyncio.to_thread(self._store.load_all)
         except Exception as e:
@@ -120,7 +122,7 @@ class ProfilesController:
         self._profiles = {p.id: p for p in profiles}
         if selected in self._profiles:
             self._active_id = selected
-            self._spawn(self._activate_selected(self._profiles[selected]))
+            self._spawn(self._activate_on_start(self._profiles[selected]))
 
     def state(self) -> ProfilesStateEvent:
         """The active profile is shown as it was read: with the files that are damaged."""
@@ -240,6 +242,10 @@ class ProfilesController:
             active = await asyncio.to_thread(self._store.activate, id)
         await self._save_selection(id)
         await self._set_active(active)
+
+    async def _activate_on_start(self, profile: Profile) -> None:
+        async with self._lock:
+            await self._activate_selected(profile)
 
     async def _activate_selected(self, profile: Profile) -> None:
         """Read the selected profile (again). Whatever happens, the prompts must not go

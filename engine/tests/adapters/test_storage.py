@@ -204,6 +204,9 @@ def test_settings_stage3_roundtrip(tmp_path: Path):
         {"overlay_size": "huge"},
         {"overlay_size": ["large"]},
         {"active_profile": 1},
+        {"answer_model": "\ud800"},  # cannot be sent to the clients
+        {"detector_model": "x\udc00"},
+        {"active_profile": "\ud800"},
     ],
 )
 def test_settings_bad_stage3_fields_fall_back_to_default(
