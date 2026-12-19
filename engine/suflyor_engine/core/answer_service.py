@@ -18,6 +18,7 @@ whatever is said next; only a card that replaces it, `start` and `aclose` cancel
 Tasks on the screen. `solve_screen` puts a `ScreenRun` among the cards; at most one of
 them is being written: a new one replaces it, finished ones stay. They have nothing to
 do with phrases: no question continues such a card, and `answer_last` does not see it.
+But every answer is told about `_solved`, the last solved one, while it is fresh.
 
 Modes. off <-> listening, then closed. Phrases are judged only while listening;
 `answer_last` and `solve_screen` work while off as well.
@@ -137,6 +138,7 @@ class AnswerService:
         self._them_spoke_at = 0.0  # last partial or final of the other side
         self._candidate: _Candidate | None = None
         self._cards: list[CardRun] = []
+        self._solved: ScreenRun | None = None  # may have left the cards already
         self._next_id = 1  # never starts over: the UI knows old cards by their ids
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -442,10 +444,10 @@ class AnswerService:
         self._next_id += 1
         self._access.note_request()
         context = self._said_before(question)
+        screen = self._solved.asked_about() if self._solved else None
+        epoch, block = self._access.epoch, self._access.blocked
         run.task = self._spawn(
-            self._write(
-                run, config.active, context, self._access.epoch, self._access.blocked
-            )
+            self._write(run, config.active, context, screen, epoch, block)
         )
         return run
 
@@ -463,6 +465,7 @@ class AnswerService:
         run: AnswerRun,
         active: ActiveProfile | None,
         context: list[Utterance],
+        screen: str | None,
         epoch: int,
         block: str | None,
     ) -> None:
@@ -473,7 +476,7 @@ class AnswerService:
             return now if now != block else None
 
         error = await run.write(
-            self._llm, self._access.get_key, active, context, new_block
+            self._llm, self._access.get_key, active, context, screen, new_block
         )
         if error is not None:
             self._access.block_on(error, epoch)
@@ -493,6 +496,8 @@ class AnswerService:
         error = await run.solve(
             self._llm, self._grabber, self._access.get_key, context, new_block
         )
+        if run.phase == "done":
+            self._solved = run
         if error is not None:
             if error.kind != "bad_model":
                 self._access.block_on(error, epoch)
@@ -556,6 +561,7 @@ class AnswerService:
         for run in self._cards:
             run.cancel()
         self._cards.clear()
+        self._solved = None
 
     # --- state --------------------------------------------------------
 

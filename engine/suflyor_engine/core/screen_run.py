@@ -15,6 +15,8 @@ It ends as failed
 - on a block that arrived before a request was sent;
 - after an error of the solution. What has come until then stays on the card.
 
+A solved task is what the next questions asked aloud may be about: `asked_about`.
+
 The picture lives only as long as `solve` runs. It, the texts and the names of files are
 never logged.
 """
@@ -27,6 +29,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing
 
 from suflyor_engine.core.answer_errors import ERROR_CODES, log_crash
+from suflyor_engine.core.answer_prompt import solved_task
 from suflyor_engine.core.answer_run import (
     AnswerRecord,
     AnswerSink,
@@ -55,6 +58,7 @@ START_LIMIT_S = 8.0  # from the picture to the last word of the start
 # A solution that fails later than this after its request is not asked for again: that
 # would double the wait and the price.
 REPEAT_WITHIN_S = 15.0
+ASKED_ABOUT_S = 600.0  # how long after its end questions may be about the task
 
 
 class ScreenRun(CardRun):
@@ -75,6 +79,7 @@ class ScreenRun(CardRun):
         self._start_spaces = ""  # held until more of the start follows
         self._parts: dict[ScreenPart, str] = {}  # of the solution, only what has come
         self._solution_sent_at = 0.0
+        self._solved_at: float | None = None
         # only for the log
         self._image_bytes: int | None = None
         self._grabbed_at: float | None = None
@@ -104,6 +109,15 @@ class ScreenRun(CardRun):
         self.shown = True
         self.shown_at = self._clock()
         tell(self._sink.screen_started, self.id, replaces)
+
+    def asked_about(self) -> str | None:
+        """The task for the prompt of a question asked aloud; None if it is not solved
+        or too old. Without the start and the spoken part: they say the same again."""
+        if self._solved_at is None or self._clock() - self._solved_at >= ASKED_ABOUT_S:
+            return None
+        return solved_task(
+            *(self._parts.get(part, "") for part in ("result", "bullets", "code"))
+        )
 
     # --- the work -----------------------------------------------------
 
@@ -137,6 +151,8 @@ class ScreenRun(CardRun):
             if (key := await allowed_key()) is not None:
                 await self._read_solution(llm, key, image, context)
                 self._end("done")
+                if self.phase == "done":
+                    self._solved_at = self._clock()
 
         error = await self._ask(
             "screen start", lambda: self._limited(start()), lambda: False

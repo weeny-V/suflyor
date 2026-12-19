@@ -310,14 +310,16 @@ class AnswerRun(CardRun):
         get_key: Callable[[], Awaitable[str]],
         active: ActiveProfile | None,
         context: Sequence[Utterance],
+        screen: str | None,
         new_block: Callable[[], str | None],
     ) -> LlmError | None:
         """Get the answer, with one retry if it fails before the first words.
-        Returns the error it ended with. `new_block` tells the code of a block that
+        Returns the error it ended with. `screen` is the task solved on the screen that
+        the question may be about. `new_block` tells the code of a block that
         arrived after the launch: then nothing more is sent."""
 
         async def request() -> None:
-            prompt = build_prompt(active, context, self.question)
+            prompt = build_prompt(active, context, self.question, screen)
             key = await get_key()
             if (code := new_block()) is not None:
                 self._end("failed", code)

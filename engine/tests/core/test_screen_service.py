@@ -26,6 +26,7 @@ from answer_rig import (
     MakeRig,
     Rig,
     StubbornLlm,
+    lines_of,
     profile,
     settle,
     until,
@@ -40,7 +41,7 @@ from suflyor_engine.core.answer_service import (
     AnswerService,
 )
 from suflyor_engine.core.llm_types import ImagePart, LlmError
-from suflyor_engine.core.screen_run import START_LIMIT_S
+from suflyor_engine.core.screen_run import ASKED_ABOUT_S, START_LIMIT_S
 from suflyor_engine.core.screen_types import ScreenError, ScreenRect
 
 RECT = ScreenRect(0, 0, 800, 600)
@@ -267,6 +268,126 @@ async def test_previous_question_pushed_out_by_pictures(make: MakeRig) -> None:
     await rig.clock.advance(1)
     assert rig.svc.history[-1].kind == "speech"
     assert rig.svc.history[-1].state == "done"
+
+
+# --- questions about the solved task ----------------------------------------
+
+SOLVED = "= O(n)\n- **хеш-таблица**\n```py\nfor x in xs:\n    f(x)\n```\n---\nВслух."
+
+
+def told(rig: Rig) -> list[str]:
+    """What the last voice answer was told about the task."""
+    return lines_of("screen_task", rig.volatile())
+
+
+async def test_question_after_the_solution_knows_the_task(make: MakeRig) -> None:
+    rig = make([[START], [SOLVED]], [verdict(question="Какая сложность?")])
+    await rig.start()
+    await solve(rig)
+    await settle()
+    await rig.say("а какая тут сложность?")
+    assert told(rig) == [
+        "answer: O(n)",
+        "steps:",
+        "**хеш-таблица**",
+        "code:",
+        "for x in xs:",
+        "    f(x)",
+    ]
+    assert rig.asked() == ["а какая тут сложность?"]
+    assert "screen_task" not in rig.checks[-1].user
+    assert "O(n)" not in rig.checks[-1].user
+    [started] = rig.sink.of("started")
+    assert started[2] == "Какая сложность?" and started[-1] is None
+
+
+async def test_task_is_known_for_ten_minutes_from_its_end(make: MakeRig) -> None:
+    rig = make([[START], [60.0, SOLVED]])
+    await rig.start()
+    await solve(rig)
+    await rig.clock.advance(60)
+    await rig.clock.advance(ASKED_ABOUT_S - 1)
+    await rig.say()
+    assert told(rig)[0] == "answer: O(n)"
+    await rig.clock.advance(1)
+    await rig.say()
+    assert "screen_task" not in rig.volatile()
+    assert ASKED_ABOUT_S == 600
+
+
+async def test_unfinished_task_is_not_known(make: MakeRig) -> None:
+    rig = make([[START], ["= O(n)\n- шаг\n", 5.0, "- ещё"]])
+    await rig.start()
+    await solve(rig)
+    await settle()
+    await rig.say()
+    assert "screen_task" not in rig.volatile()
+
+
+async def test_failed_task_is_not_known(make: MakeRig) -> None:
+    rig = make([[START], ["= O(n)\n- шаг\n", LlmError("network")]])
+    await rig.start()
+    await solve(rig)
+    await settle()
+    assert rig.svc.history[0].state == "failed"
+    await rig.say()
+    assert "screen_task" not in rig.volatile()
+
+
+@pytest.mark.parametrize("second", [LlmError("refused"), asyncio.Event()])
+async def test_newer_task_without_an_end_does_not_hide_the_solved_one(
+    make: MakeRig, second: AnswerStep
+) -> None:
+    rig = make([[START], [SOLVED], [START], ["= 2\n", second]])
+    await rig.start()
+    for _ in range(2):
+        await solve(rig)
+        await settle()
+    await rig.say()
+    assert told(rig)[0] == "answer: O(n)"
+
+
+async def test_the_last_solved_task_counts(make: MakeRig) -> None:
+    rig = make([[START], [SOLVED], [START], [SOLUTION]])
+    await rig.start()
+    for _ in range(2):
+        await solve(rig)
+        await settle()
+    await rig.say()
+    assert told(rig) == ["answer: 10"]
+
+
+async def test_task_stays_known_when_answers_push_its_card_out(make: MakeRig) -> None:
+    rig = make([[START], [SOLVED]])
+    await rig.start()
+    task = await solve(rig)
+    await settle()
+    for _ in range(HISTORY_SIZE + 1):
+        await rig.say()
+    assert task not in [r.id for r in rig.svc.history]
+    assert told(rig)[0] == "answer: O(n)"
+
+
+async def test_new_session_does_not_know_the_task(make: MakeRig) -> None:
+    rig = make([[START], [SOLVED]])
+    await solve(rig)
+    await settle()
+    await rig.start()
+    await rig.say()
+    assert "screen_task" not in rig.volatile()
+
+
+async def test_answer_last_knows_the_task(make: MakeRig) -> None:
+    """Often the phrase before the picture is the one that has set the task."""
+    rig = make([[ANSWER], [START], [SOLVED]])
+    await rig.start()
+    await rig.say("решите вот эту задачу")
+    assert "screen_task" not in rig.volatile()
+    await solve(rig)
+    await settle()
+    assert rig.svc.answer_last() is True
+    await settle()
+    assert told(rig)[0] == "answer: O(n)"
 
 
 # --- sessions ---------------------------------------------------------------
