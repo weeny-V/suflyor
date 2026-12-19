@@ -170,7 +170,9 @@ fn hide_from_share_pickers(_window: &tauri::WebviewWindow) {}
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
-        if let Err(e) = window.hide() {
+        if window.label() == OVERLAY {
+            hide_overlay(window.app_handle());
+        } else if let Err(e) = window.hide() {
             log::warn!("could not hide window {}: {e}", window.label());
         }
     }
@@ -192,20 +194,6 @@ pub fn show_main(app: &AppHandle) {
         .and_then(|()| window.set_focus());
     if let Err(e) = result {
         log::warn!("could not show the main window: {e}");
-    }
-}
-
-pub fn toggle_overlay(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(OVERLAY) else {
-        return;
-    };
-    let result = match window.is_visible() {
-        Ok(true) => window.hide(),
-        Ok(false) => window.show(),
-        Err(e) => Err(e),
-    };
-    if let Err(e) = result {
-        log::warn!("could not toggle the overlay: {e}");
     }
 }
 
@@ -285,6 +273,7 @@ pub fn set_overlay_size(app: AppHandle, size: OverlaySize) -> Result<(), String>
         .set_size(Size::Logical(LogicalSize::new(logical_w, logical_h)))
         .map_err(|e| fail("resize the overlay", e))?;
     let Some(monitor) = monitor else {
+        log::warn!("the overlay's monitor was not found: the position is not checked");
         return Ok(());
     };
     let area = monitor.work_area();
@@ -309,25 +298,91 @@ pub fn set_overlay_size(app: AppHandle, size: OverlaySize) -> Result<(), String>
     Ok(())
 }
 
-/// Shows the overlay without taking the focus from the call. tao activates a window it
-/// shows, except one that is not focusable, so it is made unfocusable for the moment of
-/// showing (the same flag as WS_EX_NOACTIVATE; the tool-window hook leaves it alone).
-pub fn show_overlay_without_focus(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(OVERLAY) else {
-        return;
+// The overlay is shown and hidden only by the three functions below, never by tao's
+// `show()`/`hide()`. tao activates a window it shows (its "don't focus" marker is cleared once
+// the window exists), and the overlay must never take the focus from the call. So the window
+// is shown with `SW_SHOWNOACTIVATE`, which tao does not see: its cached VISIBLE flag stays
+// `true` from the window's creation (`visible: true` in tauri.conf.json) and nothing may
+// change it, because any later flag change makes tao call `ShowWindow(SW_SHOW)` and
+// activate the window. Hence: no `show()`, `hide()`, `set_focusable()`, `set_always_on_top()`
+// and the like on the overlay anywhere else; closing it goes through `hide_overlay` too.
+
+/// What a toggle of the overlay should do: show it when it is hidden or minimised.
+/// `IsWindowVisible` is true for a minimised window, which nobody can see.
+pub fn overlay_should_show(visible: bool, minimized: bool) -> bool {
+    !visible || minimized
+}
+
+#[cfg(windows)]
+fn overlay_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    let hwnd = window.hwnd().ok()?.0;
+    // SAFETY: hwnd is the live overlay window; both calls only read its state and are
+    // allowed from any thread.
+    Some(unsafe { (IsWindowVisible(hwnd) != 0, IsIconic(hwnd) != 0) })
+}
+
+#[cfg(windows)]
+fn show_overlay_window(window: &tauri::WebviewWindow, show: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+    let hwnd = match window.hwnd() {
+        Ok(hwnd) => hwnd.0,
+        Err(e) => {
+            log::warn!("no window handle for the overlay: {e}");
+            return;
+        }
     };
-    if window.is_visible().unwrap_or(false) {
-        return;
+    // SAFETY: hwnd is the live overlay window and this runs on the thread that owns it
+    // (see `on_main_thread`). SW_SHOWNOACTIVATE shows the window in its last size and
+    // position, restores it when it is minimised, and does not activate it.
+    unsafe {
+        ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
-    if let Err(e) = window.set_focusable(false) {
-        log::warn!("could not make the overlay unfocusable: {e}");
+}
+
+#[cfg(not(windows))]
+fn overlay_state(window: &tauri::WebviewWindow) -> Option<(bool, bool)> {
+    Some((window.is_visible().ok()?, window.is_minimized().ok()?))
+}
+
+#[cfg(not(windows))]
+fn show_overlay_window(window: &tauri::WebviewWindow, show: bool) {
+    let result = if show { window.show() } else { window.hide() };
+    if let Err(e) = result {
+        log::warn!("could not change the overlay: {e}");
     }
-    if let Err(e) = window.show() {
-        log::warn!("could not show the overlay: {e}");
+}
+
+/// Runs `f` on the main thread, which owns the windows, and so in the order of the calls.
+fn on_main_thread(app: &AppHandle, f: impl FnOnce(&tauri::WebviewWindow) + Send + 'static) {
+    let handle = app.clone();
+    if let Err(e) = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(OVERLAY) {
+            f(&window);
+        }
+    }) {
+        log::warn!("could not reach the main thread: {e}");
     }
-    if let Err(e) = window.set_focusable(true) {
-        log::warn!("could not make the overlay focusable again: {e}");
-    }
+}
+
+/// Shows the overlay (restoring it when minimised) without taking the focus.
+pub fn show_overlay(app: &AppHandle) {
+    on_main_thread(app, |window| show_overlay_window(window, true));
+}
+
+pub fn hide_overlay(app: &AppHandle) {
+    on_main_thread(app, |window| show_overlay_window(window, false));
+}
+
+/// Ctrl+Shift+Space and the tray's «Показать/скрыть подсказки».
+pub fn toggle_overlay(app: &AppHandle) {
+    on_main_thread(app, |window| {
+        let Some((visible, minimized)) = overlay_state(window) else {
+            log::warn!("could not read the overlay state");
+            return;
+        };
+        show_overlay_window(window, overlay_should_show(visible, minimized));
+    });
 }
 
 #[cfg(test)]
@@ -426,5 +481,21 @@ mod tests {
         assert_eq!(OverlaySize::Medium.physical(1.0), (420, 600));
         assert_eq!(OverlaySize::Medium.physical(1.5), (630, 900));
         assert_eq!(OverlaySize::Small.physical(1.25), (450, 525));
+    }
+
+    #[test]
+    fn toggling_a_hidden_overlay_shows_it() {
+        assert!(overlay_should_show(false, false));
+    }
+
+    #[test]
+    fn toggling_a_shown_overlay_hides_it() {
+        assert!(!overlay_should_show(true, false));
+    }
+
+    #[test]
+    fn toggling_a_minimised_overlay_brings_it_back() {
+        // IsWindowVisible is true for a minimised window, but nobody can see it
+        assert!(overlay_should_show(true, true));
     }
 }

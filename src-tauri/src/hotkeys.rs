@@ -83,7 +83,7 @@ fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
         Action::ToggleOverlay => windows::toggle_overlay(app),
         Action::ToggleTray => windows::toggle_tray(app),
         Action::OpenMain => windows::show_main(app),
-        Action::AnswerLast => windows::show_overlay_without_focus(app),
+        Action::AnswerLast => windows::show_overlay(app),
         Action::ToggleListening => {}
     }
     // Only the overlay gets these: the main window has no use for them.
