@@ -105,6 +105,43 @@ test("the right button cancels a drag too, and the left one then sends nothing",
   expect(frame()).toBeNull();
 });
 
+// While any button is held the browser sends one pointerup only, for the last one released.
+test("the right button cancels a drag also when the left one is released first", () => {
+  const area = open();
+  fireEvent.pointerDown(area, at(30, 40));
+  fireEvent.mouseDown(area, at(30, 40));
+  fireEvent.pointerMove(area, at(130, 90));
+  fireEvent.pointerMove(area, at(130, 90, 2));
+  fireEvent.mouseDown(area, at(130, 90, 2));
+  expect(frame()).toBeNull();
+  expect(shell.cancelRegion).not.toHaveBeenCalled();
+  fireEvent.pointerMove(area, at(130, 90));
+  fireEvent.mouseUp(area, at(130, 90));
+  fireEvent.pointerUp(area, at(130, 90, 2));
+  fireEvent.mouseUp(area, at(130, 90, 2));
+  fireEvent.contextMenu(area, at(130, 90, 2));
+  expect(shell.cancelRegion).toHaveBeenCalledTimes(1);
+  expect(shell.finishRegion).not.toHaveBeenCalled();
+});
+
+test("only the release of the left button sends the rectangle", () => {
+  const area = open();
+  fireEvent.pointerDown(area, at(30, 40));
+  fireEvent.pointerMove(area, at(130, 90));
+  fireEvent.pointerUp(area, at(130, 90, 1));
+  expect(shell.finishRegion).not.toHaveBeenCalled();
+  expect(frame()).toBeNull();
+});
+
+test("the hint does not cover the task while it is being framed", () => {
+  const area = open();
+  fireEvent.pointerDown(area, at(30, 40));
+  fireEvent.pointerMove(area, at(130, 90));
+  expect(screen.queryByText(HINT)).toBeNull();
+  fireEvent.pointerCancel(area, at(130, 90));
+  expect(screen.getByText(HINT)).toBeTruthy();
+});
+
 test("a new selection starts without the frame of the last one", () => {
   const area = open();
   fireEvent.pointerDown(area, at(30, 40));

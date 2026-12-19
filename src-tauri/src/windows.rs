@@ -419,64 +419,100 @@ pub fn toggle_overlay(app: &AppHandle) {
 // capture.rs on the main thread; `hide_region` only by `capture::end`, which releases Esc.
 
 /// Covers `monitor` with the region window, above everything and without taking the focus.
-/// Returns false, with the window still hidden, when it could not be put there.
+/// Returns false when it could not be put there; the caller then ends the selection, which
+/// hides the window.
 pub fn show_region(window: &tauri::WebviewWindow, monitor: Rect) -> bool {
-    if !cover(window, monitor) {
-        log::error!("could not put the region window on the monitor");
+    if !settle(monitor, |to| place(window, to)) {
+        log::error!("region: the window does not fit the monitor");
         return false;
     }
     show_without_focus(window, true);
+    // a hidden window may learn the scale of its new monitor, and be resized, only now
+    if !settle(monitor, |to| place(window, to)) {
+        log::error!("region: the window does not fit the monitor once it is shown");
+        return false;
+    }
     true
 }
 
-pub fn hide_region(window: &tauri::WebviewWindow) {
-    show_without_focus(window, false);
-}
+const PLACE_ATTEMPTS: u32 = 4;
 
-#[cfg(windows)]
-fn cover(window: &tauri::WebviewWindow, area: Rect) -> bool {
-    use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
-    };
-    let Ok(hwnd) = window.hwnd().map(|h| h.0) else {
-        return false;
-    };
-    let (Ok(width), Ok(height)) = (i32::try_from(area.width), i32::try_from(area.height)) else {
-        return false;
-    };
-    let wanted = [area.x, area.y, area.x + width, area.y + height];
-    // Twice when needed: on the way to a monitor with another scale the window is resized
-    // once more by its WM_DPICHANGED. Already there, it keeps the size it is given.
-    for _ in 0..2 {
-        let mut now = RECT::default();
-        // SAFETY: hwnd is the live region window and this runs on the thread that owns it;
-        // `now` outlives the call that fills it.
-        let moved = unsafe {
-            SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                area.x,
-                area.y,
-                width,
-                height,
-                SWP_NOACTIVATE,
-            ) != 0
-                && GetWindowRect(hwnd, &mut now) != 0
-        };
-        if moved && [now.left, now.top, now.right, now.bottom] == wanted {
+/// Puts a window exactly on `area` with `place`, which returns where the window really is.
+///
+/// On its way to a monitor of another scale a window is resized by WM_DPICHANGED. From 100 %
+/// to 225 % the new size can spill back to the first monitor, and the same step would do the
+/// same again. So every further attempt goes through a small window in the middle of `area`:
+/// it stays on that monitor at any scale, and there the last step changes no scale.
+fn settle(area: Rect, mut place: impl FnMut(Rect) -> Option<Rect>) -> bool {
+    for attempt in 0..PLACE_ATTEMPTS {
+        if attempt > 0 {
+            place(middle_of(area));
+        }
+        if place(area) == Some(area) {
             return true;
         }
     }
     false
 }
 
+/// An eighth of each side: Windows scales by up to 500 %, and that still fits.
+fn middle_of(area: Rect) -> Rect {
+    let (width, height) = (area.width / 8, area.height / 8);
+    Rect {
+        x: area.x.saturating_add_unsigned((area.width - width) / 2),
+        y: area.y.saturating_add_unsigned((area.height - height) / 2),
+        width,
+        height,
+    }
+}
+
+pub fn hide_region(window: &tauri::WebviewWindow) {
+    show_without_focus(window, false);
+}
+
+/// Moves the window without activating it, to the top of the topmost ones. Returns where it
+/// is afterwards.
+#[cfg(windows)]
+fn place(window: &tauri::WebviewWindow, to: Rect) -> Option<Rect> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
+    };
+    let hwnd = window.hwnd().ok()?.0;
+    let (width, height) = (
+        i32::try_from(to.width).ok()?,
+        i32::try_from(to.height).ok()?,
+    );
+    let mut now = RECT::default();
+    // SAFETY: hwnd is the live region window and this runs on the thread that owns it;
+    // `now` outlives the call that fills it.
+    let placed = unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            to.x,
+            to.y,
+            width,
+            height,
+            SWP_NOACTIVATE,
+        ) != 0
+            && GetWindowRect(hwnd, &mut now) != 0
+    };
+    placed.then_some(Rect {
+        x: now.left,
+        y: now.top,
+        width: now.right.abs_diff(now.left),
+        height: now.bottom.abs_diff(now.top),
+    })
+}
+
 #[cfg(not(windows))]
-fn cover(window: &tauri::WebviewWindow, area: Rect) -> bool {
+fn place(window: &tauri::WebviewWindow, to: Rect) -> Option<Rect> {
     window
-        .set_position(PhysicalPosition::new(area.x, area.y))
-        .and_then(|()| window.set_size(tauri::PhysicalSize::new(area.width, area.height)))
-        .is_ok()
+        .set_position(PhysicalPosition::new(to.x, to.y))
+        .and_then(|()| window.set_size(tauri::PhysicalSize::new(to.width, to.height)))
+        .ok()?;
+    Some(to)
 }
 
 #[cfg(test)]
@@ -527,6 +563,80 @@ mod tests {
         assert!(!left.contains(0, 0));
         assert!(!left.contains(-1, 880));
         assert!(!left.contains(-1921, 0));
+    }
+
+    /// Two monitors side by side, the right one at 225 %. Like Windows with tao: a window whose
+    /// larger part comes to a monitor of another scale is resized by the ratio of the scales,
+    /// and if that makes it spill over, it ends up on the first monitor again.
+    struct TwoMonitors {
+        scale: f64,
+        calls: usize,
+    }
+
+    const FIRST: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    const SECOND: Rect = Rect {
+        x: 1920,
+        y: 0,
+        width: 3840,
+        height: 2160,
+    };
+
+    impl TwoMonitors {
+        fn place(&mut self, to: Rect) -> Option<Rect> {
+            self.calls += 1;
+            let middle = to.x + to.width as i32 / 2;
+            let scale = if middle >= SECOND.x { 2.25 } else { 1.0 };
+            if scale == self.scale {
+                return Some(to);
+            }
+            let ratio = scale / self.scale;
+            let grown = Rect {
+                width: (f64::from(to.width) * ratio) as u32,
+                height: (f64::from(to.height) * ratio) as u32,
+                ..to
+            };
+            if grown.width > SECOND.width {
+                return Some(FIRST); // spilled back, with its old scale
+            }
+            self.scale = scale;
+            Some(grown)
+        }
+    }
+
+    #[test]
+    fn a_window_settles_on_a_monitor_of_another_scale() {
+        let mut screens = TwoMonitors {
+            scale: 1.0,
+            calls: 0,
+        };
+        assert!(settle(SECOND, |r| screens.place(r)));
+        assert!(settle(FIRST, |r| screens.place(r)));
+    }
+
+    #[test]
+    fn a_window_that_fits_at_once_is_placed_once() {
+        let mut screens = TwoMonitors {
+            scale: 1.0,
+            calls: 0,
+        };
+        assert!(settle(FIRST, |r| screens.place(r)));
+        assert_eq!(screens.calls, 1);
+    }
+
+    #[test]
+    fn placing_gives_up_after_a_few_attempts() {
+        let mut calls = 0;
+        let nowhere = |_| {
+            calls += 1;
+            None
+        };
+        assert!(!settle(SECOND, nowhere));
+        assert!((2..=20).contains(&calls), "{calls}");
     }
 
     #[test]

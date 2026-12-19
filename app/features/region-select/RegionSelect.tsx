@@ -59,9 +59,15 @@ export function RegionSelect() {
         if (!start.current) return;
         const rect = between(start.current, pointOf(e));
         reset();
-        finishRegion(rect).catch(cancel);
+        // with several buttons held this comes once, for the last one released
+        if (e.button === 0) finishRegion(rect).catch(cancel);
       }}
       onPointerCancel={reset}
+      // The press of the right button already drops the drag: the left one may be released
+      // first. That press reaches the page as a mouse event only, there is no second pointerdown.
+      onMouseDown={(e) => {
+        if (e.button === 2) reset();
+      }}
       // On the release, not the press: the window goes at once, and a release that lands in
       // the program below would open its menu, which is seen in the share.
       onMouseUp={(e) => {
@@ -77,7 +83,8 @@ export function RegionSelect() {
           style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}
         />
       )}
-      <p className="region-hint">{strings.regionHint}</p>
+      {/* gone during a drag: the task may be under it */}
+      {!frame && <p className="region-hint">{strings.regionHint}</p>}
     </div>
   );
 }

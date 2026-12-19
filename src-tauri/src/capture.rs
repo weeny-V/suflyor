@@ -100,11 +100,20 @@ impl EscKey {
 
     /// Another program may own Esc already: the other ways to cancel remain.
     fn hold(app: &AppHandle) -> Self {
+        // still ours after a release that failed: take it over, so that it is released now
+        if app.global_shortcut().is_registered(Self::shortcut()) {
+            return Self {
+                app: app.clone(),
+                held: true,
+            };
+        }
         let result = app
             .global_shortcut()
             .on_shortcut(Self::shortcut(), |app, _, event| {
                 if event.state() == ShortcutState::Pressed {
-                    cancel(app, "Esc");
+                    on_main(app, |app| {
+                        esc_pressed(|| end(app).is_some(), || Self::release(app));
+                    });
                 }
             });
         if let Err(e) = &result {
@@ -115,16 +124,30 @@ impl EscKey {
             held: result.is_ok(),
         }
     }
+
+    fn release(app: &AppHandle) {
+        if let Err(e) = app.global_shortcut().unregister(Self::shortcut()) {
+            log::error!("region: could not release Esc: {e}");
+        }
+    }
 }
 
 impl Drop for EscKey {
     fn drop(&mut self) {
-        if !self.held {
-            return;
+        if self.held {
+            Self::release(&self.app);
         }
-        if let Err(e) = self.app.global_shortcut().unregister(Self::shortcut()) {
-            log::error!("region: could not release Esc: {e}");
-        }
+    }
+}
+
+/// Ends the open selection, which releases Esc. With none open Esc should not have come to us:
+/// an earlier release has failed, so it is tried again, or the key would stay taken for good.
+fn esc_pressed(end_selection: impl FnOnce() -> bool, release: impl FnOnce()) {
+    if end_selection() {
+        log::info!("region: cancelled (Esc)");
+    } else {
+        log::warn!("region: Esc was still taken with nothing open, releasing it again");
+        release();
     }
 }
 
@@ -411,6 +434,17 @@ mod tests {
         // the position is unknown, e.g. while the computer is locked
         let mut watch = IdleWatch::new(start, None, SCREEN);
         assert!(watch.is_idle(after(30), None));
+    }
+
+    #[test]
+    fn esc_cancels_an_open_selection_and_is_released_again_when_there_is_none() {
+        let released = std::cell::Cell::new(0);
+        let release = || released.set(released.get() + 1);
+        esc_pressed(|| true, release);
+        assert_eq!(released.get(), 0, "ending the selection has released it");
+        // nothing is open and yet Esc came to us: an earlier release has failed
+        esc_pressed(|| false, release);
+        assert_eq!(released.get(), 1);
     }
 
     #[test]
