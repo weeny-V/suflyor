@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Send } from "../../features/engine/request";
 import { useEngine } from "../../features/engine/store";
@@ -54,9 +54,10 @@ export function MainWindow({ send }: { send: Send }) {
   // so does the section after the wizard (it may be the one that was chosen all along)
   const page = useRef<HTMLDivElement>(null);
   const closed = wizard === "closed";
-  useLayoutEffect(() => {
+  const toTop = useCallback(() => {
     if (page.current) page.current.scrollTop = 0;
-  }, [section, step, closed]);
+  }, []);
+  useLayoutEffect(toTop, [toTop, section, step, closed]);
 
   let rail, keys, content;
   if (!loaded) content = <p>{strings.connecting}</p>;
@@ -67,7 +68,7 @@ export function MainWindow({ send }: { send: Send }) {
     );
   } else {
     const tabs: Tab[] = [
-      { id: "profiles", title: strings.tabProfiles, content: <ProfilesSection send={send} /> },
+      { id: "profiles", title: strings.tabProfiles, content: <ProfilesSection send={send} toTop={toTop} /> },
       {
         id: "settings",
         title: strings.tabSettings,

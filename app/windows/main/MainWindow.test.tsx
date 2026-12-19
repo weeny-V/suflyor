@@ -13,6 +13,7 @@ beforeEach(() => {
   quitApp.mockClear();
   resetStores();
   useEngine.setState({ ...initialView });
+  Object.assign(Element.prototype, { scrollIntoView: vi.fn() }); // jsdom has none
 });
 afterEach(cleanup);
 
@@ -212,6 +213,62 @@ describe("around them", () => {
       expect(page.scrollTop).toBe(0);
       page.scrollTop = 300;
     }
+  });
+
+  describe("the editor of a profile", () => {
+    const saved = { name: "", note: "", mode: "all" as const, names: [], answer_model: null, files: [], tokens: 0 };
+    const items = ["Экзамен", "Созвон"].map((name) => ({ ...saved, id: name, name }));
+    const list = () => apply({ type: "profiles.state", items, active_id: null });
+    const page = () => document.querySelector(".page")!;
+    const scrolled = (press: () => void) => {
+      page().scrollTop = 300;
+      press();
+      return page().scrollTop;
+    };
+
+    test("opens at its top, also from a list that was scrolled down", () => {
+      open();
+      list();
+      expect(scrolled(() => fireEvent.click(button("Изменить: Созвон")))).toBe(0);
+      fireEvent.click(button("К списку профилей"));
+      expect(scrolled(() => fireEvent.click(button("Новый профиль")))).toBe(0);
+    });
+
+    test("stays where it is while the user works in it", async () => {
+      open();
+      list();
+      fireEvent.click(button("Новый профиль"));
+      page().scrollTop = 300;
+      fireEvent.change(screen.getByLabelText("Название"), { target: { value: "Новый" } });
+      fireEvent.click(button("Сохранить"));
+      await act(async () =>
+        useEngine.getState().apply({
+          type: "profiles.state",
+          items: [...items, { ...saved, id: "new", name: "Новый" }],
+          active_id: null,
+        }),
+      );
+      expect(screen.getByText(/ещё не выбран/)).toBeTruthy();
+      act(() => useEngine.getState().setConn("closed"));
+      act(() => useEngine.getState().setConn("open"));
+      apply({ type: "engine.ready", version: "0" });
+      list();
+      expect(page().scrollTop).toBe(300);
+    });
+
+    test("leads back to the row it was about, or to the top of the list", () => {
+      open();
+      list();
+      fireEvent.click(button("Изменить: Созвон"));
+      const { scrollIntoView } = Element.prototype;
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      fireEvent.click(button("К списку профилей"));
+      const row = screen.getByText("Созвон").closest("li");
+      expect(vi.mocked(scrollIntoView).mock.contexts).toEqual([row]);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      fireEvent.click(button("Новый профиль")); // and left without a profile
+      expect(scrolled(() => fireEvent.click(button("К списку профилей")))).toBe(0);
+    });
   });
 
   test("the hotkeys have a tab", () => {

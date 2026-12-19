@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { KeyProvider } from "../../lib/ws/protocol";
 import { Field } from "../../ui/Field";
@@ -46,6 +46,13 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
     // oxlint-disable-next-line react/exhaustive-deps -- deliberate: once per answer, not per new callback
   }, [works]);
 
+  // in a low window its place is below the edge, under the button just pressed
+  const status = checking ? strings.keyChecking : failed ? keyCheckText(result.code, provider) : "";
+  const statusLine = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (status) statusLine.current?.scrollIntoView({ block: "nearest" });
+  }, [status]);
+
   const check = () => {
     onSubmit?.();
     clearKeyCheck();
@@ -62,41 +69,43 @@ function KeyStep({ provider, send, title, onSubmit, onWorks, onSkip, children }:
   };
 
   return (
-    <section className="form">
+    <section>
       {title}
-      {children}
-      <Field label={strings.sttKeyLabel} htmlFor={inputId}>
-        <KeyInput id={inputId} saved={saved} value={input.value} onChange={input.setValue} />
-        <p className="hint">{strings.sttKeyConsole(provider)}</p>
-        <KeyHint saved={saved} />
-      </Field>
-      <div className="row">
-        <WaitButton
-          className="primary"
-          waiting={saving || checking}
-          disabled={input.value.trim() === "" && !saved && !checking}
-          onClick={check}
-        >
-          {strings.wizardCheck}
-        </WaitButton>
-        {failed && saved && (
-          <button type="button" onClick={remove}>
-            {strings.sttKeyDelete}
-          </button>
-        )}
-        {unchecked && !onSkip && (
-          <button type="button" onClick={onWorks}>
-            {strings.wizardKeepKey}
-          </button>
-        )}
-        {onSkip && (
-          <button type="button" onClick={onSkip}>
-            {strings.wizardSkip}
-          </button>
-        )}
-      </div>
-      <div role="status" className={failed ? "result error" : "result"}>
-        {checking ? strings.keyChecking : failed ? keyCheckText(result.code, provider) : ""}
+      <div className="form">
+        {children}
+        <Field label={strings.sttKeyLabel} htmlFor={inputId}>
+          <KeyInput id={inputId} saved={saved} value={input.value} onChange={input.setValue} />
+          <p className="hint">{strings.sttKeyConsole(provider)}</p>
+          <KeyHint saved={saved} />
+        </Field>
+        <div className="row">
+          <WaitButton
+            className="primary"
+            waiting={saving || checking}
+            disabled={input.value.trim() === "" && !saved && !checking}
+            onClick={check}
+          >
+            {strings.wizardCheck}
+          </WaitButton>
+          {failed && saved && (
+            <button type="button" onClick={remove}>
+              {strings.sttKeyDelete}
+            </button>
+          )}
+          {unchecked && !onSkip && (
+            <button type="button" onClick={onWorks}>
+              {strings.wizardKeepKey}
+            </button>
+          )}
+          {onSkip && (
+            <button type="button" onClick={onSkip}>
+              {strings.wizardSkip}
+            </button>
+          )}
+        </div>
+        <div role="status" ref={statusLine} className={failed ? "result error" : "result"}>
+          {status}
+        </div>
       </div>
     </section>
   );

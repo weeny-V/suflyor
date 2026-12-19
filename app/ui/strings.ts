@@ -18,6 +18,11 @@ const PROVIDER_CONSOLE: Record<KeyProvider, string> = {
 function providerConsole(p?: KeyProvider): string {
   return p ? PROVIDER_CONSOLE[p] : PROVIDER_CONSOLE.gladia;
 }
+/** What to do with a key that the service has refused. */
+const enterAnotherKey = (p?: KeyProvider) => `Проверь его в консоли ${providerConsole(p)} и введи заново`;
+/** Next to words that say already that it was refused. */
+export const refusedKeyHint = (provider: KeyProvider) => `${enterAnotherKey(provider)}.`;
+
 export const languageNames: Record<SttLanguage, string> = { ru: "Русский", uk: "Украинский", en: "Английский" };
 // Order is the canonical order of the call languages (it is also the order they are sent in).
 export const languageOrder: SttLanguage[] = ["ru", "uk", "en"];
@@ -30,8 +35,7 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   BAD_MESSAGE: () => "Внутренняя ошибка связи с движком. Подробности — в логе.",
   RECORD_FAILED: () => "Не удалось сохранить запись. Подробности — в логе.",
   STT_NO_KEY: () => "Нужен ключ распознавания — Ctrl+Shift+Alt+O",
-  STT_BAD_KEY: (d) =>
-    `Ключ распознавания не подошёл. Проверь его в консоли ${providerConsole(d?.provider)} и введи заново (Ctrl+Shift+Alt+O).`,
+  STT_BAD_KEY: (d) => `Ключ распознавания не подошёл. ${enterAnotherKey(d?.provider)} (Ctrl+Shift+Alt+O).`,
   STT_NO_BALANCE: (d) =>
     `На счёте распознавания кончились деньги. Пополни его в консоли ${providerConsole(d?.provider)}.`,
   STT_RATE_LIMIT: () => "Сервис распознавания временно ограничил запросы, переподключусь сам.",
@@ -39,8 +43,7 @@ export const errorText: Record<ErrorCode, (d?: ErrorDetails) => string> = {
   STT_FAILED: () =>
     "Распознавание не работает из-за внутренней ошибки. Выключи и снова включи «Слушать»; подробности — в логе.",
   LLM_NO_KEY: () => "Чтобы получать ответы, добавь ключ Claude — Ctrl+Shift+Alt+O",
-  LLM_BAD_KEY: () =>
-    "Ключ Claude не подошёл. Проверь его в консоли platform.claude.com и введи заново (Ctrl+Shift+Alt+O).",
+  LLM_BAD_KEY: () => `Ключ Claude не подошёл. ${enterAnotherKey("anthropic")} (Ctrl+Shift+Alt+O).`,
   LLM_NO_BALANCE: () =>
     "На счёте Claude кончились деньги или достигнут месячный лимит. Проверь раздел Billing в консоли platform.claude.com.",
   LLM_RATE_LIMIT: () => "Слишком много запросов к Claude. Подожди минуту и нажми Ctrl+Shift+A.",
@@ -73,7 +76,7 @@ export function keyCheckText(code: ErrorCode | undefined, provider: KeyProvider)
       return "Ключ не сохранён. Введи его и проверь ещё раз.";
     case "STT_BAD_KEY":
     case "LLM_BAD_KEY":
-      return `Ключ не подошёл. Проверь его в консоли ${providerConsole(provider)} и введи заново.`;
+      return `Ключ не подошёл. ${refusedKeyHint(provider)}`;
     case "STT_RATE_LIMIT":
       return "Сервис распознавания временно ограничил запросы. Подожди минуту и проверь ещё раз.";
     case "STT_NETWORK":

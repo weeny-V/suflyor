@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { KeyProvider, SttProvider } from "../../lib/ws/protocol";
 import { RadioGroup } from "../../ui/RadioGroup";
-import { keyCheckText, keyStateText, providerNames, strings } from "../../ui/strings";
+import { keyCheckText, keyStateText, providerNames, refusedKeyHint, strings } from "../../ui/strings";
 import { WaitButton } from "../../ui/WaitButton";
 import { request, type Send } from "../engine/request";
 import { useEngine } from "../engine/store";
@@ -103,9 +103,11 @@ export function KeyForm({ provider, send }: { provider: KeyProvider; send: Send 
     void request(send, { type: "keys.set", provider, key: "" });
   };
 
+  const refused = state.state === "refused"; // the line of the state says it
   let problem = "";
-  if (result && !result.ok) problem = keyCheckText(result.code, provider);
-  else if (state.state === "refused") problem = keyCheckText("STT_BAD_KEY", provider);
+  if (result && !result.ok && !(refused && /_BAD_KEY$/.test(result.code ?? ""))) {
+    problem = keyCheckText(result.code, provider);
+  } else if (refused) problem = refusedKeyHint(provider);
   let status = problem;
   if (saving) status = strings.keySaving;
   else if (checking) status = strings.keyChecking;

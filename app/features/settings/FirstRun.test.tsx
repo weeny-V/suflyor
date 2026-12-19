@@ -6,7 +6,10 @@ import { initialView, useEngine } from "../engine/store";
 import { FirstRun } from "./FirstRun";
 import type { WizardStep } from "./WizardSteps";
 
-beforeEach(() => useEngine.setState({ ...initialView, received: { keys: true, settings: true } }));
+beforeEach(() => {
+  useEngine.setState({ ...initialView, received: { keys: true, settings: true } });
+  Object.assign(Element.prototype, { scrollIntoView: vi.fn() }); // jsdom has none
+});
 afterEach(cleanup);
 
 const apply = (e: Event) => act(() => useEngine.getState().apply(e));
@@ -252,6 +255,21 @@ describe("FirstRun", () => {
     expect(screen.queryByRole("button", { name: "Продолжить с сохранённым ключом" })).toBeNull();
   });
 
+  test("the result of a check is brought into view, and the focus stays", () => {
+    render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
+    const { scrollIntoView } = Element.prototype;
+    fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
+    expect(scrollIntoView).not.toHaveBeenCalled(); // there is nothing to see yet
+    button("Проверить").focus();
+    fireEvent.click(button("Проверить"));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    apply({ type: "keys.checked", provider: "gladia", ok: false, code: "STT_NETWORK" });
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    expect(vi.mocked(scrollIntoView).mock.contexts.at(-1)).toBe(screen.getByRole("status"));
+    expect(document.activeElement).toBe(button("Проверить"));
+  });
+
   test("a check cut off by a lost connection does not lock the step", async () => {
     render(<Wizard send={vi.fn(() => true)} onDone={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Ключ API"), { target: { value: "k" } });
@@ -277,6 +295,32 @@ describe("the sound step and a window that goes away", () => {
     all.send.mockClear();
     return all;
   };
+
+  const starts = () => apply({ type: "audio.state", running: true, device: "A" });
+
+  test("a double click on «Слушать» does not go on: «Дальше» stands before it and does not move", () => {
+    step2();
+    const order = button("Дальше").compareDocumentPosition(button("Слушать"));
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("«Слушать» hands the focus on when it goes away", () => {
+    step2();
+    button("Слушать").focus();
+    fireEvent.click(button("Слушать"));
+    apply({ type: "audio.level", db: -20 }); // not before
+    expect(document.activeElement).toBe(button("Слушать"));
+    starts();
+    expect(document.activeElement).toBe(button("Дальше"));
+  });
+
+  test("a focus that is elsewhere stays there", () => {
+    step2();
+    const title = screen.getByRole("heading", { name: "Включи любое видео" });
+    expect(document.activeElement).toBe(title);
+    starts(); // Ctrl+Shift+L
+    expect(document.activeElement).toBe(title);
+  });
 
   test("wizard stops listening when the window hides", () => {
     const { send } = listen();

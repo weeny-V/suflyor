@@ -6,6 +6,7 @@ import { ProfilesSection } from "./ProfilesSection";
 import { apply, file, mockSend, profile, profilesState, resetStores, settleStores } from "./testing";
 
 beforeEach(settleStores);
+beforeEach(() => void Object.assign(Element.prototype, { scrollIntoView: vi.fn() })); // jsdom has none
 afterEach(cleanup);
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
@@ -17,7 +18,7 @@ const click = (b: HTMLElement) => {
 };
 const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const setup = (send = mockSend()) => {
-  render(<ProfilesSection send={send} />);
+  render(<ProfilesSection send={send} toTop={vi.fn()} />);
   return send;
 };
 const last = (send: ReturnType<typeof mockSend>) => send.mock.calls.at(-1)?.[0];

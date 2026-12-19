@@ -114,6 +114,10 @@
   background: var(--white);
   padding: 8px 10px;
 }
+.app ::placeholder {
+  color: var(--mute);
+  opacity: 1;
+}
 /* one px more of border, one less of padding: the text stays where it is */
 .app input[aria-invalid="true"]:not([type="radio"]):not([type="checkbox"]),
 .app textarea[aria-invalid="true"] {

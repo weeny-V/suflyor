@@ -18,7 +18,7 @@ body {
   font-size: 25px;
   line-height: 31px;
 }
-.app h2:has(+ .hint) {
+.app h2:has(+ .hint, + .form > .hint:first-child) {
   margin-bottom: 4px;
 }
 /* a step that has just opened begins here: a mark for the keyboard, and not a ring, which

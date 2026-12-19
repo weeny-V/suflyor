@@ -20,7 +20,7 @@
   margin-top: 10px;
 }
 /* the three buttons of a key fit side by side */
-.setting .row {
+.app .setting .row {
   gap: 6px;
 }
 .app .setting .row button:not(.quiet) {

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Profile } from "../../lib/ws/protocol";
 import { Confirm } from "../../ui/Confirm";
@@ -14,12 +14,20 @@ import "./profiles.css";
 /** The editor (null: of a new profile), or the list and whose editor was left for it. */
 type Place = { editing: string | null } | { editing?: undefined; cameFrom?: string | null };
 
-export function ProfilesSection({ send }: { send: Send }) {
+/** `toTop` scrolls the page, which belongs to the window. */
+export function ProfilesSection({ send, toTop }: { send: Send; toTop: () => void }) {
   const [place, setPlace] = useState<Place>({});
-  if (place.editing !== undefined) {
-    return <ProfileEditor send={send} profileId={place.editing} onLeave={(id) => setPlace({ cameFrom: id })} />;
+  const { editing } = place;
+  // comes after the focus on the name field, which scrolls too
+  useLayoutEffect(() => {
+    if (editing !== undefined) toTop();
+  }, [editing, toTop]);
+
+  if (editing !== undefined) {
+    return <ProfileEditor send={send} profileId={editing} onLeave={(id) => setPlace({ cameFrom: id })} />;
   }
-  return <ProfileList send={send} cameFrom={place.cameFrom} onEdit={(id) => setPlace({ editing: id })} />;
+  const onEdit = (id: string | null) => setPlace({ editing: id });
+  return <ProfileList send={send} toTop={toTop} cameFrom={place.cameFrom} onEdit={onEdit} />;
 }
 
 function summary(p: Profile): string {
@@ -29,15 +37,22 @@ function summary(p: Profile): string {
   return parts.join(" · ");
 }
 
-type ListProps = { send: Send; cameFrom?: string | null; onEdit: (id: string | null) => void };
+type ListProps = { send: Send; toTop: () => void; cameFrom?: string | null; onEdit: (id: string | null) => void };
 
-function ProfileList({ send, cameFrom, onEdit }: ListProps) {
+function ProfileList({ send, toTop, cameFrom, onEdit }: ListProps) {
   const { profiles, pending } = useEngine(useShallow((s) => ({ profiles: s.profiles, pending: s.pending })));
   const { items, activeId } = profiles;
   const [asking, setAsking] = useState<string | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   // the focus returns to the profile that was edited, if it is still there
   const returnTo = cameFrom && !items.some((p) => p.id === cameFrom) ? null : cameFrom;
+
+  const returnRow = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    if (returnTo === null) toTop();
+    else returnRow.current?.scrollIntoView({ block: "nearest" });
+    // oxlint-disable-next-line react/exhaustive-deps -- deliberate: only when the list opens
+  }, []);
 
   const selecting = pending.map(({ cmd }) => cmd).find((cmd) => cmd.type === "profiles.select");
   const busy = (type: "profiles.duplicate" | "profiles.delete", id: string) =>
@@ -90,7 +105,11 @@ function ProfileList({ send, cameFrom, onEdit }: ListProps) {
           {selectButton(null, strings.profileNone)}
         </li>
         {items.map((p) => (
-          <li key={p.id} className={activeId === p.id ? "chosen" : undefined}>
+          <li
+            key={p.id}
+            ref={returnTo === p.id ? returnRow : undefined}
+            className={activeId === p.id ? "chosen" : undefined}
+          >
             <div className="about">
               <strong>{p.name}</strong>
               <span className="hint">{summary(p)}</span>
