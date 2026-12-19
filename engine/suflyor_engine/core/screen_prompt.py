@@ -116,7 +116,7 @@ The verdict, if an answer is wrong or missing: the right one after "= ", a line 
 ---
 2015 is the moment it started, and "for" needs a length of time.
 
-With several questions: one "=" line for each, the right ones too, starting with its number ("= 1 — B. goes", "= 2 — A. since").
+With several questions: one "=" line for each, the right ones too, starting with its number ("= 1 — B. goes", "= 2 — A. since"); the line --- and the sentence come once, after the last of them.
 If several options are right, all of them on the one "=" line of their question, each with its letter or number.
 
 - Correct only what is certainly wrong. If the task allows both answers, reply "+".
