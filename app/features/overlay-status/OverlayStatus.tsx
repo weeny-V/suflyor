@@ -63,8 +63,8 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
 
   const describe = (e: EngineError) => errorText[e.code]({ provider: settings.sttProvider, ...e.details });
 
-  // priority: the engine link, why recognition is down, the reconnect countdown, other problems,
-  // why there are no answers
+  // priority: the engine link, why recognition is down, the reconnect countdown, sound, why there
+  // are no answers, then what is over but stays here until the next such event (a failed recording)
   let status = "";
   let isError = false;
   let problem: EngineError | null = null;
@@ -77,9 +77,10 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
         ? errorText.STT_RATE_LIMIT() + strings.sttRetrySuffix(retryLeft)
         : strings.sttReconnecting(retryLeft);
     isError = true;
-  } else if (error) problem = error;
+  } else if (error?.code.startsWith("AUDIO_")) problem = error;
   else if (sttProblem) problem = sttProblem;
   else if (answersState.state === "blocked") problem = { code: answersState.code ?? "LLM_FAILED" };
+  else if (error) problem = error;
   else if (notice) status = strings[notice];
   else if (record.lastSaved) status = strings.saved(baseName(record.lastSaved));
   if (problem) {
@@ -107,11 +108,10 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
   };
 
   return (
-    <div className="overlay">
+    // a middle click would start autoscroll with its own cursor, and the cursor is seen in a screen share
+    <div className="overlay" onMouseDown={(e) => e.button === 1 && e.preventDefault()}>
       <div className="drag" data-tauri-drag-region />
-      <div className="device" title={audio.device ?? undefined}>
-        {audio.device ?? strings.noDevice}
-      </div>
+      <div className="device">{audio.device ?? strings.noDevice}</div>
       <LevelMeter db={audio.db} />
       <div className="buttons">
         <button
@@ -129,6 +129,8 @@ export function OverlayStatus({ send }: { send: (cmd: Command) => boolean }) {
           type="text"
           value={label}
           maxLength={40}
+          autoComplete="off"
+          spellCheck={false}
           placeholder={strings.recordLabelPlaceholder}
           aria-label={strings.recordLabel}
           disabled={!connected || record.recording}

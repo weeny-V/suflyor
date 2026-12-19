@@ -81,6 +81,8 @@
 }
 .spoken p {
   margin: 0;
+  /* a blank line between two paragraphs: half a line */
+  min-height: 0.7em;
 }
 .answer ul + .spoken {
   margin-top: 6px;

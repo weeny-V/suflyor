@@ -2,8 +2,10 @@ import { createRoot } from "react-dom/client";
 import { startEngine } from "../../features/engine/start";
 import { SttSection } from "../../features/settings/SttSection";
 import { quitApp } from "../../lib/tauri/engine";
+import { blockSystemWindows } from "../../ui/noSystemWindows";
 import { strings } from "../../ui/strings";
 
+blockSystemWindows();
 const { client } = startEngine();
 
 createRoot(document.getElementById("root")!).render(

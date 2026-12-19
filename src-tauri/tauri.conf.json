@@ -23,6 +23,8 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "contentProtected": true,
+        "generalAutofillEnabled": false,
+        "browserAcceleratorKeys": false,
         "resizable": false,
         "focus": false,
         "visible": true
@@ -35,7 +37,9 @@
         "height": 640,
         "visible": false,
         "skipTaskbar": true,
-        "contentProtected": true
+        "contentProtected": true,
+        "generalAutofillEnabled": false,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {

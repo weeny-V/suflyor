@@ -413,6 +413,58 @@ describe("OverlayStatus: answers", () => {
     expect(screen.getByRole("status").textContent).toBe("Сохранено: call.wav");
   });
 
+  test.each(["RECORD_FAILED", "BAD_MESSAGE"] as const)("an old %s does not hide why there are no answers", (code) => {
+    useEngine.setState({ ...open, error: { code } });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByRole("status").textContent).toBe(errorText[code]());
+    apply(blocked("LLM_NO_KEY"));
+    expect(screen.getByRole("status").textContent).toBe(errorText.LLM_NO_KEY());
+    expect(screen.getByRole("button", { name: "Настроить" })).toBeTruthy();
+    apply({ type: "answers.state", state: "ready", code: null });
+    expect(screen.getByRole("status").textContent).toBe(errorText[code]());
+  });
+
+  test("sound problems come before blocked answers", () => {
+    useEngine.setState({ ...open, error: { code: "AUDIO_NO_DEVICE" } });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply(blocked("LLM_NO_KEY"));
+    expect(screen.getByRole("status").textContent).toBe(errorText.AUDIO_NO_DEVICE());
+    expect(screen.queryByRole("button", { name: "Настроить" })).toBeNull();
+  });
+
+  test("a middle click does not start autoscroll, which has its own cursor", () => {
+    useEngine.setState({ ...open });
+    render(<OverlayStatus send={vi.fn(() => true)} />);
+    apply({
+      type: "answer.started",
+      id: 1,
+      utterance_ids: [1],
+      question: "Кто ты?",
+      lang: "ru",
+      forced: false,
+      replaces: null,
+    });
+    for (const el of [
+      screen.getByRole("region", { name: "Ответы" }),
+      screen.getByText("«Кто ты?»"),
+      screen.getByRole("status"),
+    ]) {
+      expect(fireEvent.mouseDown(el, { button: 1 })).toBe(false); // false: prevented
+      expect(fireEvent.mouseDown(el, { button: 0 })).toBe(true);
+    }
+  });
+
+  test("nothing here opens a window of its own: no tooltips, no suggestions", () => {
+    const device = "Наушники (Realtek High Definition Audio)";
+    useEngine.setState({ ...open, audio: { running: true, device, db: -30 } });
+    const { container } = render(<OverlayStatus send={vi.fn(() => true)} />);
+    expect(screen.getByText(device)).toBeTruthy();
+    expect(container.querySelector("[title]")).toBeNull();
+    const label = screen.getByLabelText("Метка записи");
+    expect(label.getAttribute("autocomplete")).toBe("off");
+    expect(label.getAttribute("spellcheck")).toBe("false");
+  });
+
   test("hotkey events send commands", () => {
     useEngine.setState({ ...open });
     const send = vi.fn(() => true);

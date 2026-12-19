@@ -19,6 +19,16 @@ test.each<[SkipReason, string | null, string]>([
   expect(screen.getByText(text)).toBeTruthy();
 });
 
+test("a very long name is cut, the hotkey stays", () => {
+  const addressee = "Александра Константиновна Верещагина-Преображенская из отдела сопровождения проектов";
+  render(<SkipNote skipped={{ utteranceId: 1, reason: "other_person", addressee }} />);
+  expect(
+    screen.getByText(
+      "Вопрос адресован другому: Александра Константиновна Верещ… (режим „Только мне“). Ответить всё равно — Ctrl+Shift+A",
+    ),
+  ).toBeTruthy();
+});
+
 test("nothing without a skipped phrase", () => {
   const { container } = render(<SkipNote skipped={null} />);
   expect(container.firstChild).toBeNull();

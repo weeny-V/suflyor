@@ -27,6 +27,16 @@ describe("BoldText", () => {
     expect(show("****")).toMatchObject({ text: "", bold: [] });
   });
 
+  test("three stars in a row are a marker too; a star that belongs to the text stays", () => {
+    expect(show("это ***важно*** знать")).toMatchObject({ text: "это важно знать", bold: ["важно"] });
+    expect(show("***важ", true)).toMatchObject({ text: "важ", bold: ["важ"] });
+    expect(show("не бери **SELECT ***, бери столбцы")).toMatchObject({
+      text: "не бери SELECT *, бери столбцы",
+      bold: ["SELECT *"],
+    });
+    expect(show("**а****б** в")).toMatchObject({ text: "аб в", bold: ["аб"] });
+  });
+
   test("half a marker at the end of unfinished text waits for the other half", () => {
     expect(show("слово *", true).text).toBe("слово ");
     expect(show("**ключ*", true)).toMatchObject({ text: "ключ", bold: ["ключ"] });
