@@ -8,6 +8,7 @@ import { useEngine } from "../engine/store";
 import { addFiles, forgetUpload, useUploads, type UploadProblem } from "./uploads";
 
 const BIG_PROFILE_TOKENS = 150_000;
+const MANY_IMAGES = 5; // all of them go with every question
 const ACCEPT = ".pdf,.docx,.txt,.md,.png,.jpg,.jpeg";
 
 function problemText(problem: UploadProblem): string {
@@ -43,6 +44,9 @@ export function FileDrop({ send, profile }: { send: Send; profile: Profile | nul
     (u) => (u.problem === "noConnection" || u.problem === "noAnswer") && profile?.files.some((f) => f.name === u.name),
   );
   useEffect(() => arrived.forEach((u) => forgetUpload(u.id)));
+
+  // a file with a problem is not sent
+  const images = profile?.files.reduce((sum, f) => sum + (f.problem ? 0 : f.images), 0) ?? 0;
 
   const add = (files: File[], folders: string[] = []) => {
     if (profile) addFiles(send, profile.id, files, folders);
@@ -114,6 +118,7 @@ export function FileDrop({ send, profile }: { send: Send; profile: Profile | nul
       )}
       {profile && profile.files.length > 0 && <p>{strings.profileSize(strings.tokens(profile.tokens))}</p>}
       {profile && profile.tokens > BIG_PROFILE_TOKENS && <p className="warning">{strings.profileTooBig}</p>}
+      {images > MANY_IMAGES && <p className="warning">{strings.profileManyImages}</p>}
       <div
         className={over ? "drop over" : "drop"}
         onDragOver={onDragOver}

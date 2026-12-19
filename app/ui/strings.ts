@@ -288,6 +288,7 @@ export const strings = {
   tokens: (n: number) => (n < 1000 ? "меньше 1 тыс. токенов" : `≈ ${Math.round(n / 1000)} тыс. токенов`),
   profileSize: (tokens: string) => `Объём профиля: ${tokens}`,
   profileTooBig: "Профиль большой: ответы будут медленнее и дороже",
+  profileManyImages: "Сканы и фото сильно замедляют ответы. Лучше PDF или DOCX с текстом.",
   overlayTitle: "Суфлёр — оверлей",
   hotkeysTitle: "Горячие клавиши",
   // keep in step with src-tauri/src/hotkeys.rs

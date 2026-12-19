@@ -593,6 +593,20 @@ describe("the files", () => {
     expect(screen.getByText("Профиль большой: ответы будут медленнее и дороже")).toBeTruthy();
   });
 
+  test("many pictures warning: those of all usable files together", async () => {
+    const warning = "Сканы и фото сильно замедляют ответы. Лучше PDF или DOCX с текстом.";
+    const broken = file("broken.pdf", { images: 40, problem: "FILE_BROKEN" });
+    open({ files: [file("scan.pdf", { images: 4 }), file("photo.jpg", { images: 1 }), broken] });
+    expect(screen.queryByText(warning)).toBeNull();
+    const files = [file("scan.pdf", { images: 4 }), file("more.pdf", { images: 2 })];
+    await profilesState([profile("a", { files })]);
+    expect(screen.getByText(warning)).toBeTruthy();
+    expect(screen.queryByText(/Профиль большой/)).toBeNull();
+    await profilesState([profile("a", { files, tokens: 150_001 })]);
+    expect(screen.getByText(warning)).toBeTruthy();
+    expect(screen.getByText(/Профиль большой/)).toBeTruthy();
+  });
+
   test("the two warnings about files are there", () => {
     open();
     expect(screen.getByText("Окно выбора файла видно в демонстрации экрана — добавляй файлы до созвона")).toBeTruthy();
