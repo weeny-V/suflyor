@@ -45,6 +45,17 @@ def test_documents_are_numbered_and_names_escaped():
     assert prompt.system == ANSWER_SYSTEM
 
 
+def test_language_rules_for_ukrainian_written_as_russian():
+    """The recogniser may write Ukrainian speech with Russian words; that must not
+    turn real Russian or English questions into Ukrainian ones."""
+    rules = [x for x in ANSWER_SYSTEM.splitlines() if x.startswith("- ")]
+    [written_as_russian] = [x for x in rules if "Ukrainian speech" in x]
+    assert "with Russian words" in written_as_russian
+    assert "answer in Ukrainian" in written_as_russian
+    [switching] = [x for x in rules if "may change during the call" in x]
+    assert "really asked in Russian or English" in switching
+
+
 def test_stable_is_identical_between_questions():
     a = active([("cv.txt", (TextPart("Python"),), None)], note="Be brief")
     p1 = build_prompt(a, [utt("one")], [utt("question one")])
