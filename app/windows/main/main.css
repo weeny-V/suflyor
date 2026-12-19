@@ -1,6 +1,6 @@
 /* what gets the focus must not hide under the two strips that stay in place */
 html {
-  scroll-padding: 56px 0 64px;
+  scroll-padding: 56px 0 96px;
 }
 main {
   font-family: "Segoe UI", system-ui, sans-serif;
@@ -42,6 +42,11 @@ main footer {
   margin-top: 24px;
   padding: 12px 0;
   background: Canvas;
+}
+main footer p {
+  margin: 6px 0 0;
+  font-size: 0.875em;
+  opacity: 0.8;
 }
 main footer .confirm {
   max-width: 480px;

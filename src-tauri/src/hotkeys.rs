@@ -75,10 +75,20 @@ fn action_for(shortcut: &Shortcut) -> Option<Action> {
         .map(|(_, action)| action)
 }
 
+/// For the log: whether a press has reached the app, and which. Only the action's name.
+fn pressed_line(action: Action) -> String {
+    format!("hotkey: {action:?}")
+}
+
+fn registered_line(count: usize) -> String {
+    format!("hotkeys: {count} of {} registered", bindings().len())
+}
+
 fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
     let Some(action) = action_for(shortcut) else {
         return;
     };
+    log::info!("{}", pressed_line(action));
     match action {
         Action::ToggleOverlay => windows::toggle_overlay(app),
         Action::ToggleTray => windows::toggle_tray(app),
@@ -106,11 +116,14 @@ pub fn register(app: &App) -> tauri::Result<()> {
             .build(),
     )?;
     // Another app may own a combination already: run without it, and with the others.
+    let mut registered = 0;
     for (shortcut, _) in bindings() {
-        if let Err(e) = app.global_shortcut().register(shortcut) {
-            log::warn!("could not register hotkey {shortcut}: {e}");
+        match app.global_shortcut().register(shortcut) {
+            Ok(()) => registered += 1,
+            Err(e) => log::warn!("could not register hotkey {shortcut}: {e}"),
         }
     }
+    log::info!("{}", registered_line(registered));
     Ok(())
 }
 
@@ -158,6 +171,27 @@ mod tests {
         assert_eq!(
             action_for(&Shortcut::new(with_alt, Code::KeyO)),
             Some(Action::OpenMain)
+        );
+    }
+
+    #[test]
+    fn the_log_tells_how_many_hotkeys_work() {
+        assert_eq!(registered_line(5), "hotkeys: 5 of 5 registered");
+        assert_eq!(registered_line(3), "hotkeys: 3 of 5 registered");
+    }
+
+    #[test]
+    fn a_press_is_logged_by_the_name_of_its_action() {
+        let names = bindings().map(|(_, action)| pressed_line(action));
+        assert_eq!(
+            names,
+            [
+                "hotkey: ToggleOverlay",
+                "hotkey: ToggleTray",
+                "hotkey: OpenMain",
+                "hotkey: AnswerLast",
+                "hotkey: ToggleListening",
+            ]
         );
     }
 

@@ -121,9 +121,15 @@ describe("around them", () => {
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
+  test("what quitting means is in sight next to the button", () => {
+    open();
+    expect(screen.getByText(/горячие клавиши перестанут работать.*закрой его крестиком/)).toBeTruthy();
+  });
+
   test("the hotkeys have a tab", () => {
     open();
     fireEvent.click(tab("Клавиши"));
+    expect(screen.getByText(/только пока Суфлёр запущен/)).toBeTruthy();
     expect(screen.getByText("Ctrl+Shift+A")).toBeTruthy();
     expect(screen.getByText(/значок и это окно вернутся/)).toBeTruthy();
   });

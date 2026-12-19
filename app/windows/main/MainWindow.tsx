@@ -32,6 +32,7 @@ function Hotkeys() {
           ))}
         </tbody>
       </table>
+      <p>{strings.hotkeysOnlyRunning}</p>
       <p>{strings.relaunchHint}</p>
     </section>
   );
@@ -103,9 +104,10 @@ function Quit() {
           onCancel={() => setStep(null)}
         />
       )}
-      <WaitButton ref={button} waiting={waiting} onClick={start}>
+      <WaitButton ref={button} aria-describedby="quit-hint" waiting={waiting} onClick={start}>
         {waiting ? strings.savingAndQuitting : strings.quit}
       </WaitButton>
+      <p id="quit-hint">{strings.quitHint}</p>
     </footer>
   );
 }
