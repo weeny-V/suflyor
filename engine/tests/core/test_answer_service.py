@@ -16,6 +16,7 @@ from suflyor_engine.adapters.storage.keys import MemoryKeyStore
 from suflyor_engine.core.answer_service import (
     CLOSE_TIMEOUT_S,
     CONTINUES_WITHIN_S,
+    CONVERSATION_SIZE,
     ERROR_CODES,
     HISTORY_SIZE,
     AnswerConfig,
@@ -622,6 +623,36 @@ async def test_answer_last_after_skip(make: MakeRig) -> None:
     assert rig.sink.of("slow") == []  # waiting is counted from the key press
     assert len(rig.sink.of("done")) == 1
     assert len(rig.checks) == 1
+
+
+async def test_answer_last_takes_only_what_was_said_before_the_question(
+    make: MakeRig,
+) -> None:
+    rig = make()
+    await rig.start()
+    await rig.say("Добрый день", "me")
+    u = await rig.say()
+    assert len(rig.sink.of("done")) == 1
+    await rig.say("Я сделал сервис доставки", "me")
+    assert rig.svc.answer_last() is True
+    await settle()
+    assert rig.sink.of("started")[1][1] == (u.id,)
+    assert rig.asked() == [QUESTION]
+    assert lines_of("conversation", rig.volatile()) == ["me: Добрый день"]
+
+
+async def test_answer_last_to_a_question_the_conversation_has_outgrown(
+    make: MakeRig,
+) -> None:
+    rig = make()
+    await rig.start()
+    await rig.say()
+    for n in range(CONVERSATION_SIZE):
+        await rig.say(f"фраза {n}", "me")
+    assert rig.svc.answer_last() is True
+    await settle()
+    assert rig.asked() == [QUESTION]
+    assert lines_of("conversation", rig.volatile()) == []
 
 
 @pytest.mark.parametrize("reply", [SKIP, LlmError("failed")])

@@ -389,13 +389,22 @@ class AnswerService:
         )
         self._next_id += 1
         self._access.note_request()
-        context = [u for u in self._conversation if u not in question]
+        context = self._said_before(question)
         run.task = self._spawn(
             self._write(
                 run, config.active, context, self._access.epoch, self._access.blocked
             )
         )
         return run
+
+    def _said_before(self, question: tuple[Utterance, ...]) -> list[Utterance]:
+        """The conversation up to the end of the question, without the question itself.
+        What was said later is no context for it: an answer may be asked for again long
+        after the question."""
+        said = list(self._conversation)
+        while said and said[-1] != question[-1]:
+            said.pop()
+        return [u for u in said if u not in question]
 
     async def _write(
         self,
