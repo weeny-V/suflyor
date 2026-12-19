@@ -432,46 +432,18 @@ async def test_correction_stands_next_to_the_quick_answer() -> None:
     assert card.run.asked_about() is None
 
 
+async def test_correction_of_one_question_is_the_whole_answer() -> None:
+    card = Card(["= 1 — B\n= 2 — A"], ["Перше так.\n= 60 / 5\nДруге ні.\n===\n= 2 — D"])
+    await card.finish()
+    assert verdicts(card)[-1] == ("corrected", "1 — B\n2 — D", "")
+    assert card.run.record().fix_result == "1 — B\n2 — D"
+    assert card.run.asked_about() == "answer: 1 — B\n2 — D"
+
+
 async def test_confirmed_answer_is_what_is_asked_about() -> None:
     card = Card([QUICK], ["+"])
     await card.finish()
     assert card.run.asked_about() == "answer: C. is cooking\nsaid:\nБо є слово now."
-
-
-@pytest.mark.parametrize(
-    ("quick", "fix", "state"),
-    [
-        ("C. is cooking", "**c)** Is Cooking.", "confirmed"),
-        ("1 — B\n= 2 — A", "1 - B\n= 2: A", "confirmed"),
-        ("2,5", "2,5.", "confirmed"),
-        ("B. cooks", "C. cooks", "corrected"),
-        ("5", "-5", "corrected"),
-        ("25", "2.5", "corrected"),
-        ("x > 3", "x < 3", "corrected"),
-        ("x - 5", "x + 5", "corrected"),
-    ],
-)
-async def test_the_same_answer_written_otherwise_is_no_correction(
-    quick: str, fix: str, state: str
-) -> None:
-    card = Card([f"= {quick}\n---\nТак."], [f"= {fix}\n---\nОсь так."])
-    await card.finish()
-    assert verdicts(card)[-1][0] == state
-    assert card.run.record().check == state
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        ["\n+ \n"],
-        ["+", " правильно"],
-        [LlmUsage(1, 0, 0, 1), " ", "+"],
-    ],
-)
-async def test_confirming_replies(reply: list[AnswerStep]) -> None:
-    card = Card([QUICK], reply)
-    await card.finish()
-    assert verdicts(card)[-1] == ("confirmed", "", "")
 
 
 @pytest.mark.parametrize(

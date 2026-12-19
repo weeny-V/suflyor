@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing
 from typing import Literal
@@ -62,6 +61,7 @@ from suflyor_engine.core.llm_types import (
     LlmUsage,
 )
 from suflyor_engine.core.profile import ActiveProfile
+from suflyor_engine.core.screen_check import read_verdict
 from suflyor_engine.core.screen_format import ScreenParser, ScreenPart
 from suflyor_engine.core.screen_prompt import (
     build_check_prompt,
@@ -83,16 +83,6 @@ ASKED_ABOUT_S = 600.0  # how long after its end questions may be about the task
 # What the quick look turned out to be; "none": nothing has come of it.
 _LookKind = Literal["none", "quick", "pass", "start"]
 _LOOKS: dict[str, _LookKind] = {"=": "quick", "?": "pass"}  # by the first character
-
-# How two ways to write one answer may differ. Every other character counts: "-5" is not
-# "5", "2.5" is not "25", "x > 3" is not "x < 3".
-_PUNCTUATION = re.compile(
-    r"""[\s*_`"'«»“”„’()\[\]:;—–]|(?<!\d)[.,]|[.,](?!\d)|(?<!\S)[-−](?!\S)"""
-)
-
-
-def _same_answer(a: str, b: str) -> bool:
-    return _PUNCTUATION.sub("", a.casefold()) == _PUNCTUATION.sub("", b.casefold())
 
 
 class ScreenRun(CardRun):
@@ -375,30 +365,11 @@ class ScreenRun(CardRun):
                 lambda: not has_text and self._sent_lately(),
             ),
         )
-        self._read_verdict(verdict)
-        return error
-
-    def _read_verdict(self, reply: str) -> None:
-        """ "" if there is none."""
-        if reply.startswith("+"):
-            self._tell_check("confirmed")
-            return
-        if reply.startswith("="):
-            parser = ScreenParser()
-            pieces = parser.feed(reply) + parser.finish()[0]
-            result, why = (
-                "".join(text for part, text in pieces if part == wanted)
-                for wanted in ("result", "body")
-            )
-            if result and _same_answer(result, self._parts.get("result", "")):
-                self._tell_check("confirmed")
-                return
-            if result:
-                self._tell_check("corrected", result, why)
-                return
-        if reply:
+        found = read_verdict(verdict, self._parts.get("result", ""))
+        if found.state == "failed" and verdict:
             log.warning("screen id=%d: the verdict has no form", self.id)
-        self._tell_check("failed")
+        self._tell_check(found.state, found.result, found.why)
+        return error
 
     def _tell_check(self, state: CheckState, result: str = "", why: str = "") -> None:
         if self.phase != "writing":

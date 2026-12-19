@@ -17,32 +17,43 @@ function Part({ title, children }: { title: string | null; children: ReactNode }
   );
 }
 
-/** `unfinished`: more text will follow. */
-function Result({ text, unfinished }: { text: string; unfinished: boolean }) {
+/** `unfinished`: more text will follow. `wrong`: the numbers of the lines to strike through. */
+function Result({ text, unfinished, wrong = [] }: { text: string; unfinished: boolean; wrong?: number[] }) {
   const lines = text.split("\n");
   return (
     <div className="screen-result">
-      {lines.map((line, i) => (
-        <p key={i}>
-          <BoldText text={line} unfinished={unfinished && i === lines.length - 1} />
-        </p>
-      ))}
+      {lines.map((line, i) => {
+        const shown = <BoldText text={line} unfinished={unfinished && i === lines.length - 1} />;
+        return <p key={i}>{wrong.includes(i) ? <del>{shown}</del> : shown}</p>;
+      })}
     </div>
   );
 }
 
-/** What came of looking at a quick answer again: a line under it, or the right answer. */
-function Check({ answer }: { answer: AnswerView }) {
+/** Which answers of several were corrected; none when the two cannot be told apart line by line.
+ * The engine keeps the wording of a line that was right. */
+function wrongLines({ check, result, fix_result }: AnswerView): number[] {
+  const was = result.split("\n");
+  const now = fix_result.split("\n");
+  if (check !== "corrected" || was.length < 2 || was.length !== now.length) return [];
+  return was.flatMap((line, i) => (line.trim() === now[i]!.trim() ? [] : [i]));
+}
+
+/** What came of looking at a quick answer again: a line under it, or the right answer; of
+ * several only the `wrong` ones. */
+function Check({ answer, wrong }: { answer: AnswerView; wrong: number[] }) {
   switch (answer.check) {
     case null:
       return null;
-    case "corrected":
+    case "corrected": {
+      const lines = answer.fix_result.split("\n").filter((_, i) => wrong.length === 0 || wrong.includes(i));
       return (
         <Part title={strings.screenFix}>
-          <Result text={answer.fix_result} unfinished={false} />
+          <Result text={lines.join("\n")} unfinished={false} />
           {answer.fix_why && <SpokenText text={answer.fix_why} unfinished={false} />}
         </Part>
       );
+    }
     case "checking":
       return <div className="source">{strings.screenChecking}</div>;
     case "failed":
@@ -74,7 +85,9 @@ export const ScreenCard = memo(function ScreenCard({ answer, autoOpen }: { answe
   const solving = writing && start !== "" && !solved;
   const peek = (answer.fix_result || result).split("\n")[0];
   // struck through it stays where it is, and a screen reader can tell that it is wrong
-  const Answer = check === "corrected" ? "del" : "div";
+  const wrong = wrongLines(answer);
+  const Answer = check === "corrected" && wrong.length === 0 ? "del" : "div";
+  const Why = wrong.length > 0 ? "del" : "div";
 
   return (
     <article className={`card screen-card${open ? " open" : ""}${writing ? " writing" : ""}`}>
@@ -102,7 +115,7 @@ export const ScreenCard = memo(function ScreenCard({ answer, autoOpen }: { answe
             <Answer className="screen-answer">
               {result && (
                 <Part title={start ? strings.screenResult : null}>
-                  <Result text={result} unfinished={growing && !bullets && !code_text && !body} />
+                  <Result text={result} unfinished={growing && !bullets && !code_text && !body} wrong={wrong} />
                 </Part>
               )}
               {stepLines.length > 0 && (
@@ -122,12 +135,14 @@ export const ScreenCard = memo(function ScreenCard({ answer, autoOpen }: { answe
               )}
               {body && (
                 <Part title={start ? strings.screenSpoken : null}>
-                  <SpokenText text={body} unfinished={growing} />
+                  <Why>
+                    <SpokenText text={body} unfinished={growing} />
+                  </Why>
                 </Part>
               )}
             </Answer>
           )}
-          <Check answer={answer} />
+          <Check answer={answer} wrong={wrong} />
           {state === "failed" && <div className="failed">{errorText[code ?? "LLM_FAILED"]({ onScreen: true })}</div>}
           <Sources sources={sources} />
         </div>

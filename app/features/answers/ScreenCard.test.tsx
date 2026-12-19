@@ -277,6 +277,40 @@ describe("a task on the screen: an answer without a start", () => {
     expect(screen.queryByText(/Перепровер/)).toBeNull();
   });
 
+  test("of several answers only the wrong ones are struck through and corrected", () => {
+    render(<AnswerList />);
+    apply(
+      started(1),
+      part(1, "result", "1 — B. is\n2 — A. went\n3 — **C.** the"),
+      check(1, "corrected", "1 — B. is\n2 — B. goes\n3 — **D.** an", "Бо every day."),
+      done(1),
+    );
+    expect(screen.getAllByRole("deletion").map((x) => x.textContent)).toEqual(["2 — A. went", "3 — C. the"]);
+    expect([...document.querySelectorAll("p")].map((x) => x.textContent)).toEqual([
+      "1 — B. is",
+      "2 — A. went",
+      "3 — C. the",
+      "2 — B. goes",
+      "3 — D. an",
+      "Бо every day.",
+    ]);
+    expect(headings()).toEqual(["Поправка"]);
+  });
+
+  test("why of the wrong answers goes with them", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "1 — B\n2 — A"), part(1, "body", "Бо так."));
+    apply(check(1, "corrected", "1 — B\n2 — C"));
+    expect(screen.getAllByRole("deletion").map((x) => x.textContent)).toEqual(["2 — A", "Бо так."]);
+  });
+
+  test("another number of lines: the whole answer is struck through", () => {
+    render(<AnswerList />);
+    apply(started(1), part(1, "result", "1 — B\n2 — A"), check(1, "corrected", "1 — B\n2 — C\n3 — D"));
+    expect(screen.getAllByRole("deletion")).toHaveLength(1);
+    expect(document.querySelectorAll("p")).toHaveLength(5);
+  });
+
   test("the folded title tells the right answer", () => {
     render(<AnswerList />);
     apply(...quick(), check(1, "checking"));
